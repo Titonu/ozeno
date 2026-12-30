@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <defs>
+    <linearGradient id="g-stu-1" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#8B93FF"/>
+      <stop offset="100%" stop-color="#4F46E5"/>
+    </linearGradient>
+    <linearGradient id="g-stu-2" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#E879F9"/>
+      <stop offset="100%" stop-color="#9333EA"/>
+    </linearGradient>
+  </defs>
+  <g transform="translate(128, 128) scale(1.18) translate(-128, -128)">
+    <!-- 3 Anchored Foundation Zenblocks -->
+    <rect x="56" y="64" width="60" height="60" rx="16" fill="url(#g-stu-1)"/>
+    <rect x="56" y="138" width="60" height="60" rx="16" fill="url(#g-stu-1)"/>
+    <rect x="130" y="138" width="60" height="60" rx="16" fill="url(#g-stu-1)"/>
+    <!-- Top-Right Generative Levitating Zenblock (rotated 14 deg) -->
+    <rect x="138" y="54" width="58" height="58" rx="16" transform="rotate(14 167 83)" fill="url(#g-stu-2)"/>
+  </g>
+</svg>

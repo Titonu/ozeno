@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <defs>
+    <linearGradient id="g-inv-top" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FDE68A"/>
+      <stop offset="100%" stop-color="#F59E0B"/>
+    </linearGradient>
+    <linearGradient id="g-inv-left" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#F59E0B"/>
+      <stop offset="100%" stop-color="#B45309"/>
+    </linearGradient>
+    <linearGradient id="g-inv-right" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FBBF24"/>
+      <stop offset="100%" stop-color="#D97706"/>
+    </linearGradient>
+  </defs>
+  <g transform="translate(128, 128) scale(1.18) translate(-128, -128)">
+    <!-- Top Facet -->
+    <path d="M 128 52 L 196 89 L 128 125 L 60 89 Z" fill="url(#g-inv-top)" stroke="url(#g-inv-top)" stroke-width="10" stroke-linejoin="round"/>
+    <!-- Left Facet (separated cleanly by 10px optical gap) -->
+    <path d="M 58 103 L 120 136 L 120 202 L 58 168 Z" fill="url(#g-inv-left)" stroke="url(#g-inv-left)" stroke-width="10" stroke-linejoin="round"/>
+    <!-- Right Facet -->
+    <path d="M 198 103 L 136 136 L 136 202 L 198 168 Z" fill="url(#g-inv-right)" stroke="url(#g-inv-right)" stroke-width="10" stroke-linejoin="round"/>
+    <!-- Crisp Barcode Cutout Accent on Right Face -->
+    <path d="M 154 148 L 154 176 M 168 140 L 168 168 M 182 132 L 182 160" stroke="#451A03" stroke-opacity="0.5" stroke-width="7" stroke-linecap="round"/>
+  </g>
+</svg>

@@ -1,0 +1,1926 @@
+{
+  "$schema": "https://tr.designtools.io/dtcg/1.0/schema.json",
+  "meta": {
+    "name": "Ozeno ZenUI Design Tokens",
+    "version": "1.0.0",
+    "standard": "W3C DTCG 3-Tier Architecture (OKLCH + Radix 12-Step)",
+    "brand": "ozeno \u2014 The AI-First Open Business OS",
+    "logoWordmark": "Plus Jakarta Sans wght=680 (Option 3)"
+  },
+  "primitive": {
+    "color": {
+      "dark": {
+        "neutral": {
+          "1": {
+            "$type": "color",
+            "$value": "#0B0F14",
+            "$description": "Dark Neutral Step 1: App canvas background",
+            "$extensions": {
+              "dev.ozeno.oklch": "oklch(0.167 0.012 254.2)"
+            }
+          },
+          "2": {
+            "$type": "color",
+            "$value": "#11161D",
+            "$description": "Dark Neutral Step 2: Subtle secondary surface / zebra row",
+            "$extensions": {
+              "dev.ozeno.oklch": "oklch(0.198 0.016 256.8)"
+            }
+          },
+          "3": {
+            "$type": "color",
+            "$value": "#161D26",
+            "$description": "Dark Neutral Step 3: Component surface default",
+            "$extensions": {
+              "dev.ozeno.oklch": "oklch(0.228 0.020 254.9)"
+            }
+          },
+          "4": {
+            "$type": "color",
+            "$value": "#1C2430",
+            "$description": "Dark Neutral Step 4: Component surface hover",
+            "$extensions": {
+              "dev.ozeno.oklch": "oklch(0.258 0.025 258.3)"
+            }
+          },
+          "5": {
+            "$type": "color",
+            "$value": "#222C3A",
+            "$description": "Dark Neutral Step 5: Component surface active / selected",
+            "$extensions": {
+              "dev.ozeno.oklch": "oklch(0.290 0.029 256.8)"
+            }
+          },
+          "6": {
+            "$type": "color",
+            "$value": "#2B3748",
+            "$description": "Dark Neutral Step 6: Subtle border & divider hairline",
+            "$extensions": {
+              "dev.ozeno.oklch": "oklch(0.334 0.034 257.1)"
+            }
+          },
+          "7": {
+            "$type": "color",
+            "$value": "#38465A",
+            "$description": "Dark Neutral Step 7: Default component border",
+            "$extensions": {
+              "dev.ozeno.oklch": "oklch(0.390 0.039 257.3)"
+            }
+          },
+          "8": {
+            "$type": "color",
+            "$value": "#4B5C74",
+            "$description": "Dark Neutral Step 8: Strong border & focus-ring outer",
+            "$extensions": {
+              "dev.ozeno.oklch": "oklch(0.470 0.044 257.0)"
+            }
+          },
+          "9": {
+            "$type": "color",
+            "$value": "#64748B",
+            "$description": "Dark Neutral Step 9: Solid brand / status fill",
+            "$extensions": {
+              "dev.ozeno.oklch": "oklch(0.554 0.041 257.4)"
+            }
+          },
+          "10": {
+            "$type": "color",
+            "$value": "#7C8EA6",
+            "$description": "Dark Neutral Step 10: Solid fill hover / high-contrast button",
+            "$extensions": {
+              "dev.ozeno.oklch": "oklch(0.641 0.042 255.7)"
+            }
+          },
+          "11": {
+            "$type": "color",
+            "$value": "#A3B1C6",
+            "$description": "Dark Neutral Step 11: Accessible low-emphasis / accent text",
+            "$extensions": {
+              "dev.ozeno.oklch": "oklch(0.756 0.034 258.4)"
+            }
+          },
+          "12": {
+            "$type": "color",
+            "$value": "#F8F9FA",
+            "$description": "Dark Neutral Step 12: High-contrast primary text & headings",
+            "$extensions": {
+              "dev.ozeno.oklch": "oklch(0.982 0.002 247.8)"
+            }
+          }
+        },
+        "jade": {
+          "1": {
+            "$type": "color",
+            "$value": "#061411",
+            "$description": "Dark Jade Step 1: App canvas background",
+            "$extensions": {
+              "dev.ozeno.oklch": "oklch(0.177 0.021 178.8)"
+            }
+          },
+          "2": {
+            "$type": "color",
+            "$value": "#081F1A",
+            "$description": "Dark Jade Step 2: Subtle secondary surface / zebra row",
+            "$extensions": {
+              "dev.ozeno.oklch": "oklch(0.219 0.031 176.9)"
+            }
+          },
+          "3": {
+            "$type": "color",
+            "$value": "#0B2F27",
+            "$description": "Dark Jade Step 3: Component surface default",
+            "$extensions": {
+              "dev.ozeno.oklch": "oklch(0.277 0.043 175.4)"
+            }
+          },
+          "4": {
+            "$type": "color",
+            "$value": "#0C3D32",
+            "$description": "Dark Jade Step 4: Component surface hover",
+            "$extensions": {
+              "dev.ozeno.oklch": "oklch(0.325 0.055 174.3)"
+            }
+          },
+          "5": {
+            "$type": "color",
+            "$value": "#0F4D3F",
+            "$description": "Dark Jade Step 5: Component surface active / selected",
+            "$extensions": {
+              "dev.ozeno.oklch": "oklch(0.378 0.065 173.8)"
+            }
+          },
+          "6": {
+            "$type": "color",
+            "$value": "#146150",
+            "$description": "Dark Jade Step 6: Subtle border & divider hairline",
+            "$extensions": {
+              "dev.ozeno.oklch": "oklch(0.443 0.077 174.0)"
+            }
+          },
+          "7": {
+            "$type": "color",
+            "$value": "#157B65",
+            "$description": "Dark Jade Step 7: Default component border",
+            "$extensions": {
+              "dev.ozeno.oklch": "oklch(0.523 0.094 173.6)"
+            }
+          },
+          "8": {
+            "$type": "color",
+            "$value": "#0E9E7F",
+            "$description": "Dark Jade Step 8: Strong border & focus-ring outer",
+            "$extensions": {
+              "dev.ozeno.oklch": "oklch(0.624 0.119 172.0)"
+            }
+          },
+          "9": {
+            "$type": "color",
+            "$value": "#00C896",
+            "$description": "Dark Jade Step 9: Solid brand / status fill",
+            "$extensions": {
+              "dev.ozeno.oklch": "oklch(0.739 0.152 166.9)"
+            }
+          },
+          "10": {
+            "$type": "color",
+            "$value": "#00B386",
+            "$description": "Dark Jade Step 10: Solid fill hover / high-contrast button",
+            "$extensions": {
+              "dev.ozeno.oklch": "oklch(0.680 0.139 167.0)"
+            }
+          },
+          "11": {
+            "$type": "color",
+            "$value": "#2EE6B5",
+            "$description": "Dark Jade Step 11: Accessible low-emphasis / accent text",
+            "$extensions": {
+              "dev.ozeno.oklch": "oklch(0.826 0.157 169.2)"
+            }
+          },
+          "12": {
+            "$type": "color",
+            "$value": "#B8FBE8",
+            "$description": "Dark Jade Step 12: High-contrast primary text & headings",
+            "$extensions": {
+              "dev.ozeno.oklch": "oklch(0.938 0.072 175.2)"
+            }
+          }
+        },
+        "indigo": {
+          "1": {
+            "$type": "color",
+            "$value": "#0D0E1D",
+            "$description": "Dark Indigo Step 1: App canvas background",
+            "$extensions": {
+              "dev.ozeno.oklch": "oklch(0.171 0.031 279.7)"
+            }
+          },
+          "2": {
+            "$type": "color",
+            "$value": "#12142B",
+            "$description": "Dark Indigo Step 2: Subtle secondary surface / zebra row",
+            "$extensions": {
+              "dev.ozeno.oklch": "oklch(0.203 0.046 277.8)"
+            }
+          },
+          "3": {
+            "$type": "color",
+            "$value": "#1A1C3F",
+            "$description": "Dark Indigo Step 3: Component surface default",
+            "$extensions": {
+              "dev.ozeno.oklch": "oklch(0.246 0.065 278.0)"
+            }
+          },
+          "4": {
+            "$type": "color",
+            "$value": "#232556",
+            "$description": "Dark Indigo Step 4: Component surface hover",
+            "$extensions": {
+              "dev.ozeno.oklch": "oklch(0.293 0.087 277.8)"
+            }
+          },
+          "5": {
+            "$type": "color",
+            "$value": "#2D306E",
+            "$description": "Dark Indigo Step 5: Component surface active / selected",
+            "$extensions": {
+              "dev.ozeno.oklch": "oklch(0.343 0.106 277.2)"
+            }
+          },
+          "6": {
+            "$type": "color",
+            "$value": "#383B88",
+            "$description": "Dark Indigo Step 6: Subtle border & divider hairline",
+            "$extensions": {
+              "dev.ozeno.oklch": "oklch(0.395 0.126 277.3)"
+            }
+          },
+          "7": {
+            "$type": "color",
+            "$value": "#4447A6",
+            "$description": "Dark Indigo Step 7: Default component border",
+            "$extensions": {
+              "dev.ozeno.oklch": "oklch(0.451 0.150 277.2)"
+            }
+          },
+          "8": {
+            "$type": "color",
+            "$value": "#5457CC",
+            "$description": "Dark Indigo Step 8: Strong border & focus-ring outer",
+            "$extensions": {
+              "dev.ozeno.oklch": "oklch(0.521 0.177 277.2)"
+            }
+          },
+          "9": {
+            "$type": "color",
+            "$value": "#6366F1",
+            "$description": "Dark Indigo Step 9: Solid brand / status fill",
+            "$extensions": {
+              "dev.ozeno.oklch": "oklch(0.585 0.204 277.1)"
+            }
+          },
+          "10": {
+            "$type": "color",
+            "$value": "#4F46E5",
+            "$description": "Dark Indigo Step 10: Solid fill hover / high-contrast button",
+            "$extensions": {
+              "dev.ozeno.oklch": "oklch(0.511 0.230 277.0)"
+            }
+          },
+          "11": {
+            "$type": "color",
+            "$value": "#A5B4FC",
+            "$description": "Dark Indigo Step 11: Accessible low-emphasis / accent text",
+            "$extensions": {
+              "dev.ozeno.oklch": "oklch(0.785 0.104 274.7)"
+            }
+          },
+          "12": {
+            "$type": "color",
+            "$value": "#E0E7FF",
+            "$description": "Dark Indigo Step 12: High-contrast primary text & headings",
+            "$extensions": {
+              "dev.ozeno.oklch": "oklch(0.930 0.033 272.8)"
+            }
+          }
+        },
+        "amber": {
+          "1": {
+            "$type": "color",
+            "$value": "#161005",
+            "$description": "Dark Amber Step 1: App canvas background",
+            "$extensions": {
+              "dev.ozeno.oklch": "oklch(0.177 0.024 83.4)"
+            }
+          },
+          "2": {
+            "$type": "color",
+            "$value": "#1E1607",
+            "$description": "Dark Amber Step 2: Subtle secondary surface / zebra row",
+            "$extensions": {
+              "dev.ozeno.oklch": "oklch(0.206 0.029 82.1)"
+            }
+          },
+          "3": {
+            "$type": "color",
+            "$value": "#2E2009",
+            "$description": "Dark Amber Step 3: Component surface default",
+            "$extensions": {
+              "dev.ozeno.oklch": "oklch(0.255 0.042 77.3)"
+            }
+          },
+          "4": {
+            "$type": "color",
+            "$value": "#3D2A0A",
+            "$description": "Dark Amber Step 4: Component surface hover",
+            "$extensions": {
+              "dev.ozeno.oklch": "oklch(0.301 0.053 76.8)"
+            }
+          },
+          "5": {
+            "$type": "color",
+            "$value": "#4E350B",
+            "$description": "Dark Amber Step 5: Component surface active / selected",
+            "$extensions": {
+              "dev.ozeno.oklch": "oklch(0.350 0.066 75.7)"
+            }
+          },
+          "6": {
+            "$type": "color",
+            "$value": "#63430D",
+            "$description": "Dark Amber Step 6: Subtle border & divider hairline",
+            "$extensions": {
+              "dev.ozeno.oklch": "oklch(0.409 0.079 75.0)"
+            }
+          },
+          "7": {
+            "$type": "color",
+            "$value": "#80560F",
+            "$description": "Dark Amber Step 7: Default component border",
+            "$extensions": {
+              "dev.ozeno.oklch": "oklch(0.487 0.097 74.0)"
+            }
+          },
+          "8": {
+            "$type": "color",
+            "$value": "#A67011",
+            "$description": "Dark Amber Step 8: Strong border & focus-ring outer",
+            "$extensions": {
+              "dev.ozeno.oklch": "oklch(0.587 0.120 74.1)"
+            }
+          },
+          "9": {
+            "$type": "color",
+            "$value": "#F59E0B",
+            "$description": "Dark Amber Step 9: Solid brand / status fill",
+            "$extensions": {
+              "dev.ozeno.oklch": "oklch(0.769 0.165 70.1)"
+            }
+          },
+          "10": {
+            "$type": "color",
+            "$value": "#D97706",
+            "$description": "Dark Amber Step 10: Solid fill hover / high-contrast button",
+            "$extensions": {
+              "dev.ozeno.oklch": "oklch(0.666 0.157 58.3)"
+            }
+          },
+          "11": {
+            "$type": "color",
+            "$value": "#FCD34D",
+            "$description": "Dark Amber Step 11: Accessible low-emphasis / accent text",
+            "$extensions": {
+              "dev.ozeno.oklch": "oklch(0.879 0.153 91.6)"
+            }
+          },
+          "12": {
+            "$type": "color",
+            "$value": "#FEF3C7",
+            "$description": "Dark Amber Step 12: High-contrast primary text & headings",
+            "$extensions": {
+              "dev.ozeno.oklch": "oklch(0.962 0.058 95.6)"
+            }
+          }
+        },
+        "crimson": {
+          "1": {
+            "$type": "color",
+            "$value": "#180A0A",
+            "$description": "Dark Crimson Step 1: App canvas background",
+            "$extensions": {
+              "dev.ozeno.oklch": "oklch(0.166 0.025 20.0)"
+            }
+          },
+          "2": {
+            "$type": "color",
+            "$value": "#230E0F",
+            "$description": "Dark Crimson Step 2: Subtle secondary surface / zebra row",
+            "$extensions": {
+              "dev.ozeno.oklch": "oklch(0.196 0.036 17.9)"
+            }
+          },
+          "3": {
+            "$type": "color",
+            "$value": "#361315",
+            "$description": "Dark Crimson Step 3: Component surface default",
+            "$extensions": {
+              "dev.ozeno.oklch": "oklch(0.242 0.056 18.8)"
+            }
+          },
+          "4": {
+            "$type": "color",
+            "$value": "#48171A",
+            "$description": "Dark Crimson Step 4: Component surface hover",
+            "$extensions": {
+              "dev.ozeno.oklch": "oklch(0.284 0.075 19.6)"
+            }
+          },
+          "5": {
+            "$type": "color",
+            "$value": "#5B1C20",
+            "$description": "Dark Crimson Step 5: Component surface active / selected",
+            "$extensions": {
+              "dev.ozeno.oklch": "oklch(0.327 0.092 20.2)"
+            }
+          },
+          "6": {
+            "$type": "color",
+            "$value": "#732328",
+            "$description": "Dark Crimson Step 6: Subtle border & divider hairline",
+            "$extensions": {
+              "dev.ozeno.oklch": "oklch(0.382 0.112 20.7)"
+            }
+          },
+          "7": {
+            "$type": "color",
+            "$value": "#912C33",
+            "$description": "Dark Crimson Step 7: Default component border",
+            "$extensions": {
+              "dev.ozeno.oklch": "oklch(0.449 0.135 20.7)"
+            }
+          },
+          "8": {
+            "$type": "color",
+            "$value": "#B93740",
+            "$description": "Dark Crimson Step 8: Strong border & focus-ring outer",
+            "$extensions": {
+              "dev.ozeno.oklch": "oklch(0.532 0.166 21.1)"
+            }
+          },
+          "9": {
+            "$type": "color",
+            "$value": "#EF4444",
+            "$description": "Dark Crimson Step 9: Solid brand / status fill",
+            "$extensions": {
+              "dev.ozeno.oklch": "oklch(0.637 0.208 25.3)"
+            }
+          },
+          "10": {
+            "$type": "color",
+            "$value": "#DC2626",
+            "$description": "Dark Crimson Step 10: Solid fill hover / high-contrast button",
+            "$extensions": {
+              "dev.ozeno.oklch": "oklch(0.577 0.215 27.3)"
+            }
+          },
+          "11": {
+            "$type": "color",
+            "$value": "#FCA5A5",
+            "$description": "Dark Crimson Step 11: Accessible low-emphasis / accent text",
+            "$extensions": {
+              "dev.ozeno.oklch": "oklch(0.808 0.103 19.6)"
+            }
+          },
+          "12": {
+            "$type": "color",
+            "$value": "#FEE2E2",
+            "$description": "Dark Crimson Step 12: High-contrast primary text & headings",
+            "$extensions": {
+              "dev.ozeno.oklch": "oklch(0.936 0.031 17.7)"
+            }
+          }
+        },
+        "sky": {
+          "1": {
+            "$type": "color",
+            "$value": "#07121A",
+            "$description": "Dark Sky Step 1: App canvas background",
+            "$extensions": {
+              "dev.ozeno.oklch": "oklch(0.176 0.023 240.7)"
+            }
+          },
+          "2": {
+            "$type": "color",
+            "$value": "#0B1B27",
+            "$description": "Dark Sky Step 2: Subtle secondary surface / zebra row",
+            "$extensions": {
+              "dev.ozeno.oklch": "oklch(0.215 0.032 242.7)"
+            }
+          },
+          "3": {
+            "$type": "color",
+            "$value": "#0F2A3E",
+            "$description": "Dark Sky Step 3: Component surface default",
+            "$extensions": {
+              "dev.ozeno.oklch": "oklch(0.275 0.050 243.5)"
+            }
+          },
+          "4": {
+            "$type": "color",
+            "$value": "#123752",
+            "$description": "Dark Sky Step 4: Component surface hover",
+            "$extensions": {
+              "dev.ozeno.oklch": "oklch(0.325 0.064 243.8)"
+            }
+          },
+          "5": {
+            "$type": "color",
+            "$value": "#154668",
+            "$description": "Dark Sky Step 5: Component surface active / selected",
+            "$extensions": {
+              "dev.ozeno.oklch": "oklch(0.379 0.078 243.3)"
+            }
+          },
+          "6": {
+            "$type": "color",
+            "$value": "#195882",
+            "$description": "Dark Sky Step 6: Subtle border & divider hairline",
+            "$extensions": {
+              "dev.ozeno.oklch": "oklch(0.442 0.093 242.8)"
+            }
+          },
+          "7": {
+            "$type": "color",
+            "$value": "#1A6FA6",
+            "$description": "Dark Sky Step 7: Default component border",
+            "$extensions": {
+              "dev.ozeno.oklch": "oklch(0.521 0.116 243.2)"
+            }
+          },
+          "8": {
+            "$type": "color",
+            "$value": "#168BD1",
+            "$description": "Dark Sky Step 8: Strong border & focus-ring outer",
+            "$extensions": {
+              "dev.ozeno.oklch": "oklch(0.612 0.142 242.9)"
+            }
+          },
+          "9": {
+            "$type": "color",
+            "$value": "#0EA5E9",
+            "$description": "Dark Sky Step 9: Solid brand / status fill",
+            "$extensions": {
+              "dev.ozeno.oklch": "oklch(0.685 0.148 237.3)"
+            }
+          },
+          "10": {
+            "$type": "color",
+            "$value": "#0284C7",
+            "$description": "Dark Sky Step 10: Solid fill hover / high-contrast button",
+            "$extensions": {
+              "dev.ozeno.oklch": "oklch(0.588 0.139 242.0)"
+            }
+          },
+          "11": {
+            "$type": "color",
+            "$value": "#7DD3FC",
+            "$description": "Dark Sky Step 11: Accessible low-emphasis / accent text",
+            "$extensions": {
+              "dev.ozeno.oklch": "oklch(0.828 0.101 230.3)"
+            }
+          },
+          "12": {
+            "$type": "color",
+            "$value": "#E0F2FE",
+            "$description": "Dark Sky Step 12: High-contrast primary text & headings",
+            "$extensions": {
+              "dev.ozeno.oklch": "oklch(0.951 0.025 236.8)"
+            }
+          }
+        }
+      },
+      "light": {
+        "neutral": {
+          "1": {
+            "$type": "color",
+            "$value": "#F8F9FA",
+            "$description": "Light Neutral Step 1: App canvas background",
+            "$extensions": {
+              "dev.ozeno.oklch": "oklch(0.982 0.002 247.8)"
+            }
+          },
+          "2": {
+            "$type": "color",
+            "$value": "#F1F3F6",
+            "$description": "Light Neutral Step 2: Subtle secondary surface / zebra row",
+            "$extensions": {
+              "dev.ozeno.oklch": "oklch(0.963 0.005 258.3)"
+            }
+          },
+          "3": {
+            "$type": "color",
+            "$value": "#E8ECF1",
+            "$description": "Light Neutral Step 3: Component surface default",
+            "$extensions": {
+              "dev.ozeno.oklch": "oklch(0.941 0.008 253.9)"
+            }
+          },
+          "4": {
+            "$type": "color",
+            "$value": "#DFE4EC",
+            "$description": "Light Neutral Step 4: Component surface hover",
+            "$extensions": {
+              "dev.ozeno.oklch": "oklch(0.917 0.012 259.8)"
+            }
+          },
+          "5": {
+            "$type": "color",
+            "$value": "#D4DBE6",
+            "$description": "Light Neutral Step 5: Component surface active / selected",
+            "$extensions": {
+              "dev.ozeno.oklch": "oklch(0.889 0.017 259.4)"
+            }
+          },
+          "6": {
+            "$type": "color",
+            "$value": "#C4CDDC",
+            "$description": "Light Neutral Step 6: Subtle border & divider hairline",
+            "$extensions": {
+              "dev.ozeno.oklch": "oklch(0.846 0.023 260.7)"
+            }
+          },
+          "7": {
+            "$type": "color",
+            "$value": "#AAB6CA",
+            "$description": "Light Neutral Step 7: Default component border",
+            "$extensions": {
+              "dev.ozeno.oklch": "oklch(0.773 0.032 260.7)"
+            }
+          },
+          "8": {
+            "$type": "color",
+            "$value": "#8494AD",
+            "$description": "Light Neutral Step 8: Strong border & focus-ring outer",
+            "$extensions": {
+              "dev.ozeno.oklch": "oklch(0.663 0.042 259.3)"
+            }
+          },
+          "9": {
+            "$type": "color",
+            "$value": "#64748B",
+            "$description": "Light Neutral Step 9: Solid brand / status fill",
+            "$extensions": {
+              "dev.ozeno.oklch": "oklch(0.554 0.041 257.4)"
+            }
+          },
+          "10": {
+            "$type": "color",
+            "$value": "#52627A",
+            "$description": "Light Neutral Step 10: Solid fill hover / high-contrast button",
+            "$extensions": {
+              "dev.ozeno.oklch": "oklch(0.492 0.043 258.3)"
+            }
+          },
+          "11": {
+            "$type": "color",
+            "$value": "#3D4C63",
+            "$description": "Light Neutral Step 11: Accessible low-emphasis / accent text",
+            "$extensions": {
+              "dev.ozeno.oklch": "oklch(0.413 0.043 258.8)"
+            }
+          },
+          "12": {
+            "$type": "color",
+            "$value": "#0B0F14",
+            "$description": "Light Neutral Step 12: High-contrast primary text & headings",
+            "$extensions": {
+              "dev.ozeno.oklch": "oklch(0.167 0.012 254.2)"
+            }
+          }
+        },
+        "jade": {
+          "1": {
+            "$type": "color",
+            "$value": "#F2FCF9",
+            "$description": "Light Jade Step 1: App canvas background",
+            "$extensions": {
+              "dev.ozeno.oklch": "oklch(0.983 0.011 176.3)"
+            }
+          },
+          "2": {
+            "$type": "color",
+            "$value": "#E5F8F2",
+            "$description": "Light Jade Step 2: Subtle secondary surface / zebra row",
+            "$extensions": {
+              "dev.ozeno.oklch": "oklch(0.963 0.021 175.0)"
+            }
+          },
+          "3": {
+            "$type": "color",
+            "$value": "#CCF1E6",
+            "$description": "Light Jade Step 3: Component surface default",
+            "$extensions": {
+              "dev.ozeno.oklch": "oklch(0.929 0.041 175.5)"
+            }
+          },
+          "4": {
+            "$type": "color",
+            "$value": "#ADE8D6",
+            "$description": "Light Jade Step 4: Component surface hover",
+            "$extensions": {
+              "dev.ozeno.oklch": "oklch(0.886 0.065 174.0)"
+            }
+          },
+          "5": {
+            "$type": "color",
+            "$value": "#86DCC3",
+            "$description": "Light Jade Step 5: Component surface active / selected",
+            "$extensions": {
+              "dev.ozeno.oklch": "oklch(0.833 0.091 173.4)"
+            }
+          },
+          "6": {
+            "$type": "color",
+            "$value": "#57CAA9",
+            "$description": "Light Jade Step 6: Subtle border & divider hairline",
+            "$extensions": {
+              "dev.ozeno.oklch": "oklch(0.764 0.116 171.4)"
+            }
+          },
+          "7": {
+            "$type": "color",
+            "$value": "#25B48D",
+            "$description": "Light Jade Step 7: Default component border",
+            "$extensions": {
+              "dev.ozeno.oklch": "oklch(0.688 0.129 169.1)"
+            }
+          },
+          "8": {
+            "$type": "color",
+            "$value": "#0B9C76",
+            "$description": "Light Jade Step 8: Strong border & focus-ring outer",
+            "$extensions": {
+              "dev.ozeno.oklch": "oklch(0.616 0.123 167.6)"
+            }
+          },
+          "9": {
+            "$type": "color",
+            "$value": "#00C896",
+            "$description": "Light Jade Step 9: Solid brand / status fill",
+            "$extensions": {
+              "dev.ozeno.oklch": "oklch(0.739 0.152 166.9)"
+            }
+          },
+          "10": {
+            "$type": "color",
+            "$value": "#00B386",
+            "$description": "Light Jade Step 10: Solid fill hover / high-contrast button",
+            "$extensions": {
+              "dev.ozeno.oklch": "oklch(0.680 0.139 167.0)"
+            }
+          },
+          "11": {
+            "$type": "color",
+            "$value": "#007A5A",
+            "$description": "Light Jade Step 11: Accessible low-emphasis / accent text",
+            "$extensions": {
+              "dev.ozeno.oklch": "oklch(0.514 0.106 166.8)"
+            }
+          },
+          "12": {
+            "$type": "color",
+            "$value": "#043326",
+            "$description": "Light Jade Step 12: High-contrast primary text & headings",
+            "$extensions": {
+              "dev.ozeno.oklch": "oklch(0.287 0.054 169.3)"
+            }
+          }
+        },
+        "indigo": {
+          "1": {
+            "$type": "color",
+            "$value": "#F7F8FE",
+            "$description": "Light Indigo Step 1: App canvas background",
+            "$extensions": {
+              "dev.ozeno.oklch": "oklch(0.980 0.008 278.6)"
+            }
+          },
+          "2": {
+            "$type": "color",
+            "$value": "#EEF0FD",
+            "$description": "Light Indigo Step 2: Subtle secondary surface / zebra row",
+            "$extensions": {
+              "dev.ozeno.oklch": "oklch(0.957 0.018 279.1)"
+            }
+          },
+          "3": {
+            "$type": "color",
+            "$value": "#E0E4FC",
+            "$description": "Light Indigo Step 3: Component surface default",
+            "$extensions": {
+              "dev.ozeno.oklch": "oklch(0.923 0.033 278.2)"
+            }
+          },
+          "4": {
+            "$type": "color",
+            "$value": "#CDD3FA",
+            "$description": "Light Indigo Step 4: Component surface hover",
+            "$extensions": {
+              "dev.ozeno.oklch": "oklch(0.875 0.054 278.3)"
+            }
+          },
+          "5": {
+            "$type": "color",
+            "$value": "#B4BDF7",
+            "$description": "Light Indigo Step 5: Component surface active / selected",
+            "$extensions": {
+              "dev.ozeno.oklch": "oklch(0.812 0.083 277.5)"
+            }
+          },
+          "6": {
+            "$type": "color",
+            "$value": "#97A2F3",
+            "$description": "Light Indigo Step 6: Subtle border & divider hairline",
+            "$extensions": {
+              "dev.ozeno.oklch": "oklch(0.736 0.118 277.2)"
+            }
+          },
+          "7": {
+            "$type": "color",
+            "$value": "#7A84EE",
+            "$description": "Light Indigo Step 7: Default component border",
+            "$extensions": {
+              "dev.ozeno.oklch": "oklch(0.654 0.157 277.1)"
+            }
+          },
+          "8": {
+            "$type": "color",
+            "$value": "#5E63E8",
+            "$description": "Light Indigo Step 8: Strong border & focus-ring outer",
+            "$extensions": {
+              "dev.ozeno.oklch": "oklch(0.570 0.197 276.5)"
+            }
+          },
+          "9": {
+            "$type": "color",
+            "$value": "#6366F1",
+            "$description": "Light Indigo Step 9: Solid brand / status fill",
+            "$extensions": {
+              "dev.ozeno.oklch": "oklch(0.585 0.204 277.1)"
+            }
+          },
+          "10": {
+            "$type": "color",
+            "$value": "#4F46E5",
+            "$description": "Light Indigo Step 10: Solid fill hover / high-contrast button",
+            "$extensions": {
+              "dev.ozeno.oklch": "oklch(0.511 0.230 277.0)"
+            }
+          },
+          "11": {
+            "$type": "color",
+            "$value": "#4338CA",
+            "$description": "Light Indigo Step 11: Accessible low-emphasis / accent text",
+            "$extensions": {
+              "dev.ozeno.oklch": "oklch(0.457 0.215 277.0)"
+            }
+          },
+          "12": {
+            "$type": "color",
+            "$value": "#1E1B4B",
+            "$description": "Light Indigo Step 12: High-contrast primary text & headings",
+            "$extensions": {
+              "dev.ozeno.oklch": "oklch(0.257 0.086 281.3)"
+            }
+          }
+        },
+        "amber": {
+          "1": {
+            "$type": "color",
+            "$value": "#FFFDF5",
+            "$description": "Light Amber Step 1: App canvas background",
+            "$extensions": {
+              "dev.ozeno.oklch": "oklch(0.993 0.011 95.2)"
+            }
+          },
+          "2": {
+            "$type": "color",
+            "$value": "#FEF8E3",
+            "$description": "Light Amber Step 2: Subtle secondary surface / zebra row",
+            "$extensions": {
+              "dev.ozeno.oklch": "oklch(0.978 0.028 93.7)"
+            }
+          },
+          "3": {
+            "$type": "color",
+            "$value": "#FDF0C4",
+            "$description": "Light Amber Step 3: Component surface default",
+            "$extensions": {
+              "dev.ozeno.oklch": "oklch(0.955 0.059 93.5)"
+            }
+          },
+          "4": {
+            "$type": "color",
+            "$value": "#FCE39A",
+            "$description": "Light Amber Step 4: Component surface hover",
+            "$extensions": {
+              "dev.ozeno.oklch": "oklch(0.920 0.096 91.3)"
+            }
+          },
+          "5": {
+            "$type": "color",
+            "$value": "#F9D269",
+            "$description": "Light Amber Step 5: Component surface active / selected",
+            "$extensions": {
+              "dev.ozeno.oklch": "oklch(0.877 0.131 89.1)"
+            }
+          },
+          "6": {
+            "$type": "color",
+            "$value": "#F5BD3B",
+            "$description": "Light Amber Step 6: Subtle border & divider hairline",
+            "$extensions": {
+              "dev.ozeno.oklch": "oklch(0.828 0.152 84.0)"
+            }
+          },
+          "7": {
+            "$type": "color",
+            "$value": "#EA9F18",
+            "$description": "Light Amber Step 7: Default component border",
+            "$extensions": {
+              "dev.ozeno.oklch": "oklch(0.758 0.156 74.1)"
+            }
+          },
+          "8": {
+            "$type": "color",
+            "$value": "#C87D0B",
+            "$description": "Light Amber Step 8: Strong border & focus-ring outer",
+            "$extensions": {
+              "dev.ozeno.oklch": "oklch(0.654 0.141 67.8)"
+            }
+          },
+          "9": {
+            "$type": "color",
+            "$value": "#F59E0B",
+            "$description": "Light Amber Step 9: Solid brand / status fill",
+            "$extensions": {
+              "dev.ozeno.oklch": "oklch(0.769 0.165 70.1)"
+            }
+          },
+          "10": {
+            "$type": "color",
+            "$value": "#D97706",
+            "$description": "Light Amber Step 10: Solid fill hover / high-contrast button",
+            "$extensions": {
+              "dev.ozeno.oklch": "oklch(0.666 0.157 58.3)"
+            }
+          },
+          "11": {
+            "$type": "color",
+            "$value": "#B45309",
+            "$description": "Light Amber Step 11: Accessible low-emphasis / accent text",
+            "$extensions": {
+              "dev.ozeno.oklch": "oklch(0.555 0.146 49.0)"
+            }
+          },
+          "12": {
+            "$type": "color",
+            "$value": "#451A03",
+            "$description": "Light Amber Step 12: High-contrast primary text & headings",
+            "$extensions": {
+              "dev.ozeno.oklch": "oklch(0.279 0.074 45.6)"
+            }
+          }
+        },
+        "crimson": {
+          "1": {
+            "$type": "color",
+            "$value": "#FEF7F7",
+            "$description": "Light Crimson Step 1: App canvas background",
+            "$extensions": {
+              "dev.ozeno.oklch": "oklch(0.982 0.007 17.3)"
+            }
+          },
+          "2": {
+            "$type": "color",
+            "$value": "#FDECEC",
+            "$description": "Light Crimson Step 2: Subtle secondary surface / zebra row",
+            "$extensions": {
+              "dev.ozeno.oklch": "oklch(0.957 0.018 17.5)"
+            }
+          },
+          "3": {
+            "$type": "color",
+            "$value": "#FCD6D6",
+            "$description": "Light Crimson Step 3: Component surface default",
+            "$extensions": {
+              "dev.ozeno.oklch": "oklch(0.908 0.043 18.0)"
+            }
+          },
+          "4": {
+            "$type": "color",
+            "$value": "#F9BCBC",
+            "$description": "Light Crimson Step 4: Component surface hover",
+            "$extensions": {
+              "dev.ozeno.oklch": "oklch(0.851 0.071 18.6)"
+            }
+          },
+          "5": {
+            "$type": "color",
+            "$value": "#F59B9B",
+            "$description": "Light Crimson Step 5: Component surface active / selected",
+            "$extensions": {
+              "dev.ozeno.oklch": "oklch(0.780 0.108 19.8)"
+            }
+          },
+          "6": {
+            "$type": "color",
+            "$value": "#EE7272",
+            "$description": "Light Crimson Step 6: Subtle border & divider hairline",
+            "$extensions": {
+              "dev.ozeno.oklch": "oklch(0.698 0.154 21.8)"
+            }
+          },
+          "7": {
+            "$type": "color",
+            "$value": "#E54C4C",
+            "$description": "Light Crimson Step 7: Default component border",
+            "$extensions": {
+              "dev.ozeno.oklch": "oklch(0.630 0.190 24.4)"
+            }
+          },
+          "8": {
+            "$type": "color",
+            "$value": "#D43030",
+            "$description": "Light Crimson Step 8: Strong border & focus-ring outer",
+            "$extensions": {
+              "dev.ozeno.oklch": "oklch(0.571 0.200 26.3)"
+            }
+          },
+          "9": {
+            "$type": "color",
+            "$value": "#EF4444",
+            "$description": "Light Crimson Step 9: Solid brand / status fill",
+            "$extensions": {
+              "dev.ozeno.oklch": "oklch(0.637 0.208 25.3)"
+            }
+          },
+          "10": {
+            "$type": "color",
+            "$value": "#DC2626",
+            "$description": "Light Crimson Step 10: Solid fill hover / high-contrast button",
+            "$extensions": {
+              "dev.ozeno.oklch": "oklch(0.577 0.215 27.3)"
+            }
+          },
+          "11": {
+            "$type": "color",
+            "$value": "#B91C1C",
+            "$description": "Light Crimson Step 11: Accessible low-emphasis / accent text",
+            "$extensions": {
+              "dev.ozeno.oklch": "oklch(0.505 0.190 27.5)"
+            }
+          },
+          "12": {
+            "$type": "color",
+            "$value": "#450A0A",
+            "$description": "Light Crimson Step 12: High-contrast primary text & headings",
+            "$extensions": {
+              "dev.ozeno.oklch": "oklch(0.258 0.089 26.0)"
+            }
+          }
+        },
+        "sky": {
+          "1": {
+            "$type": "color",
+            "$value": "#F4FBFF",
+            "$description": "Light Sky Step 1: App canvas background",
+            "$extensions": {
+              "dev.ozeno.oklch": "oklch(0.984 0.009 232.4)"
+            }
+          },
+          "2": {
+            "$type": "color",
+            "$value": "#E6F5FE",
+            "$description": "Light Sky Step 2: Subtle secondary surface / zebra row",
+            "$extensions": {
+              "dev.ozeno.oklch": "oklch(0.962 0.020 233.8)"
+            }
+          },
+          "3": {
+            "$type": "color",
+            "$value": "#CBEBFC",
+            "$description": "Light Sky Step 3: Component surface default",
+            "$extensions": {
+              "dev.ozeno.oklch": "oklch(0.922 0.041 231.0)"
+            }
+          },
+          "4": {
+            "$type": "color",
+            "$value": "#A6DDF9",
+            "$description": "Light Sky Step 4: Component surface hover",
+            "$extensions": {
+              "dev.ozeno.oklch": "oklch(0.869 0.068 230.6)"
+            }
+          },
+          "5": {
+            "$type": "color",
+            "$value": "#78CBF4",
+            "$description": "Light Sky Step 5: Component surface active / selected",
+            "$extensions": {
+              "dev.ozeno.oklch": "oklch(0.805 0.100 231.3)"
+            }
+          },
+          "6": {
+            "$type": "color",
+            "$value": "#44B5EC",
+            "$description": "Light Sky Step 6: Subtle border & divider hairline",
+            "$extensions": {
+              "dev.ozeno.oklch": "oklch(0.732 0.128 233.7)"
+            }
+          },
+          "7": {
+            "$type": "color",
+            "$value": "#1D9CE0",
+            "$description": "Light Sky Step 7: Default component border",
+            "$extensions": {
+              "dev.ozeno.oklch": "oklch(0.661 0.143 239.7)"
+            }
+          },
+          "8": {
+            "$type": "color",
+            "$value": "#0C83C7",
+            "$description": "Light Sky Step 8: Strong border & focus-ring outer",
+            "$extensions": {
+              "dev.ozeno.oklch": "oklch(0.586 0.139 243.0)"
+            }
+          },
+          "9": {
+            "$type": "color",
+            "$value": "#0EA5E9",
+            "$description": "Light Sky Step 9: Solid brand / status fill",
+            "$extensions": {
+              "dev.ozeno.oklch": "oklch(0.685 0.148 237.3)"
+            }
+          },
+          "10": {
+            "$type": "color",
+            "$value": "#0284C7",
+            "$description": "Light Sky Step 10: Solid fill hover / high-contrast button",
+            "$extensions": {
+              "dev.ozeno.oklch": "oklch(0.588 0.139 242.0)"
+            }
+          },
+          "11": {
+            "$type": "color",
+            "$value": "#0369A1",
+            "$description": "Light Sky Step 11: Accessible low-emphasis / accent text",
+            "$extensions": {
+              "dev.ozeno.oklch": "oklch(0.500 0.119 242.7)"
+            }
+          },
+          "12": {
+            "$type": "color",
+            "$value": "#082F49",
+            "$description": "Light Sky Step 12: High-contrast primary text & headings",
+            "$extensions": {
+              "dev.ozeno.oklch": "oklch(0.293 0.063 243.2)"
+            }
+          }
+        }
+      },
+      "dataviz": {
+        "jade": {
+          "$type": "color",
+          "$value": "#00C896",
+          "$description": "Data-Viz Categorical: Revenue / Verified",
+          "$extensions": {
+            "dev.ozeno.oklch": "oklch(0.739 0.152 166.9)"
+          }
+        },
+        "indigo": {
+          "$type": "color",
+          "$value": "#6366F1",
+          "$description": "Data-Viz Categorical: AI Forecast / Target",
+          "$extensions": {
+            "dev.ozeno.oklch": "oklch(0.585 0.204 277.1)"
+          }
+        },
+        "sky": {
+          "$type": "color",
+          "$value": "#0EA5E9",
+          "$description": "Data-Viz Categorical: Operating Cash",
+          "$extensions": {
+            "dev.ozeno.oklch": "oklch(0.685 0.148 237.3)"
+          }
+        },
+        "amber": {
+          "$type": "color",
+          "$value": "#F59E0B",
+          "$description": "Data-Viz Categorical: Pending / Variance",
+          "$extensions": {
+            "dev.ozeno.oklch": "oklch(0.769 0.165 70.1)"
+          }
+        },
+        "violet": {
+          "$type": "color",
+          "$value": "#A855F7",
+          "$description": "Data-Viz Categorical: Indirect Cost",
+          "$extensions": {
+            "dev.ozeno.oklch": "oklch(0.627 0.233 303.9)"
+          }
+        },
+        "slate": {
+          "$type": "color",
+          "$value": "#64748B",
+          "$description": "Data-Viz Categorical: Baseline / Prior Yr",
+          "$extensions": {
+            "dev.ozeno.oklch": "oklch(0.554 0.041 257.4)"
+          }
+        }
+      },
+      "base": {
+        "white": {
+          "$type": "color",
+          "$value": "#FFFFFF"
+        },
+        "black": {
+          "$type": "color",
+          "$value": "#000000"
+        },
+        "jadeInk": {
+          "$type": "color",
+          "$value": "#04221A",
+          "$description": "High-contrast ink for solid Ozeno Jade buttons"
+        }
+      }
+    },
+    "space": {
+      "0": {
+        "$type": "dimension",
+        "$value": "0px"
+      },
+      "0.5": {
+        "$type": "dimension",
+        "$value": "2px"
+      },
+      "1": {
+        "$type": "dimension",
+        "$value": "4px"
+      },
+      "1.5": {
+        "$type": "dimension",
+        "$value": "6px"
+      },
+      "2": {
+        "$type": "dimension",
+        "$value": "8px"
+      },
+      "3": {
+        "$type": "dimension",
+        "$value": "12px"
+      },
+      "4": {
+        "$type": "dimension",
+        "$value": "16px"
+      },
+      "5": {
+        "$type": "dimension",
+        "$value": "20px"
+      },
+      "6": {
+        "$type": "dimension",
+        "$value": "24px"
+      },
+      "8": {
+        "$type": "dimension",
+        "$value": "32px"
+      },
+      "10": {
+        "$type": "dimension",
+        "$value": "40px"
+      },
+      "12": {
+        "$type": "dimension",
+        "$value": "48px"
+      },
+      "16": {
+        "$type": "dimension",
+        "$value": "64px"
+      }
+    },
+    "radius": {
+      "xs": {
+        "$type": "dimension",
+        "$value": "4px"
+      },
+      "sm": {
+        "$type": "dimension",
+        "$value": "8px"
+      },
+      "md": {
+        "$type": "dimension",
+        "$value": "12px"
+      },
+      "lg": {
+        "$type": "dimension",
+        "$value": "16px"
+      },
+      "xl": {
+        "$type": "dimension",
+        "$value": "24px"
+      },
+      "pill": {
+        "$type": "dimension",
+        "$value": "9999px"
+      }
+    },
+    "fontFamily": {
+      "display": {
+        "$type": "fontFamily",
+        "$value": [
+          "Plus Jakarta Sans",
+          "Inter",
+          "system-ui",
+          "sans-serif"
+        ],
+        "$description": "Harmonized with finalized Option 3 ozeno wordmark"
+      },
+      "sans": {
+        "$type": "fontFamily",
+        "$value": [
+          "Inter",
+          "system-ui",
+          "-apple-system",
+          "sans-serif"
+        ],
+        "$description": "High-endurance ERP UI & data grids"
+      },
+      "mono": {
+        "$type": "fontFamily",
+        "$value": [
+          "JetBrains Mono",
+          "SF Mono",
+          "Menlo",
+          "monospace"
+        ],
+        "$description": "Tabular ledgers, GL codes, CLI & JSON diffs"
+      }
+    },
+    "fontSize": {
+      "2xs": {
+        "$type": "dimension",
+        "$value": "11px"
+      },
+      "xs": {
+        "$type": "dimension",
+        "$value": "12px"
+      },
+      "sm": {
+        "$type": "dimension",
+        "$value": "13px"
+      },
+      "md": {
+        "$type": "dimension",
+        "$value": "14px"
+      },
+      "lg": {
+        "$type": "dimension",
+        "$value": "16px"
+      },
+      "xl": {
+        "$type": "dimension",
+        "$value": "20px"
+      },
+      "2xl": {
+        "$type": "dimension",
+        "$value": "24px"
+      },
+      "3xl": {
+        "$type": "dimension",
+        "$value": "32px"
+      },
+      "4xl": {
+        "$type": "dimension",
+        "$value": "40px"
+      }
+    },
+    "motion": {
+      "duration": {
+        "calmFast": {
+          "$type": "duration",
+          "$value": "140ms"
+        },
+        "calmBase": {
+          "$type": "duration",
+          "$value": "200ms"
+        },
+        "calmSlow": {
+          "$type": "duration",
+          "$value": "320ms"
+        }
+      },
+      "easing": {
+        "calmVelocity": {
+          "$type": "cubicBezier",
+          "$value": [
+            0.22,
+            1,
+            0.36,
+            1
+          ],
+          "$description": "Critically damped ease-out \u2014 zero bounce, serene arrival"
+        },
+        "calmExit": {
+          "$type": "cubicBezier",
+          "$value": [
+            0.4,
+            0,
+            1,
+            1
+          ]
+        }
+      }
+    }
+  },
+  "semantic": {
+    "dark": {
+      "bg": {
+        "canvas": {
+          "$type": "color",
+          "$value": "{primitive.color.dark.neutral.1}"
+        },
+        "surface": {
+          "$type": "color",
+          "$value": "{primitive.color.dark.neutral.2}"
+        },
+        "elevated": {
+          "$type": "color",
+          "$value": "{primitive.color.dark.neutral.3}"
+        },
+        "overlay": {
+          "$type": "color",
+          "$value": "{primitive.color.dark.neutral.4}"
+        }
+      },
+      "border": {
+        "subtle": {
+          "$type": "color",
+          "$value": "{primitive.color.dark.neutral.6}"
+        },
+        "default": {
+          "$type": "color",
+          "$value": "{primitive.color.dark.neutral.7}"
+        },
+        "strong": {
+          "$type": "color",
+          "$value": "{primitive.color.dark.neutral.8}"
+        },
+        "focus": {
+          "$type": "color",
+          "$value": "{primitive.color.dark.jade.9}"
+        }
+      },
+      "text": {
+        "primary": {
+          "$type": "color",
+          "$value": "{primitive.color.dark.neutral.12}"
+        },
+        "secondary": {
+          "$type": "color",
+          "$value": "{primitive.color.dark.neutral.11}"
+        },
+        "muted": {
+          "$type": "color",
+          "$value": "{primitive.color.dark.neutral.9}"
+        }
+      },
+      "truth": {
+        "solid": {
+          "$type": "color",
+          "$value": "{primitive.color.dark.jade.9}",
+          "$description": "Deterministic system-of-record & primary action"
+        },
+        "solidHover": {
+          "$type": "color",
+          "$value": "{primitive.color.dark.jade.10}"
+        },
+        "onSolid": {
+          "$type": "color",
+          "$value": "{primitive.color.dark.neutral.1}",
+          "$description": "Obsidian ink on Jade achieves 9.1:1+ AAA"
+        },
+        "subtleBg": {
+          "$type": "color",
+          "$value": "{primitive.color.dark.jade.3}"
+        },
+        "border": {
+          "$type": "color",
+          "$value": "{primitive.color.dark.jade.6}"
+        },
+        "text": {
+          "$type": "color",
+          "$value": "{primitive.color.dark.jade.11}"
+        }
+      },
+      "agent": {
+        "solid": {
+          "$type": "color",
+          "$value": "{primitive.color.dark.indigo.10}",
+          "$description": "Autonomous AI & Ozeno Studio primary fill (#4F46E5 for WCAG AA white ink)"
+        },
+        "solidHover": {
+          "$type": "color",
+          "$value": "{primitive.color.dark.indigo.9}"
+        },
+        "accent": {
+          "$type": "color",
+          "$value": "{primitive.color.dark.indigo.9}",
+          "$description": "AI focus halos, icons, strokes (#6366F1)"
+        },
+        "onSolid": {
+          "$type": "color",
+          "$value": "{primitive.color.base.white}"
+        },
+        "subtleBg": {
+          "$type": "color",
+          "$value": "{primitive.color.dark.indigo.2}"
+        },
+        "border": {
+          "$type": "color",
+          "$value": "{primitive.color.dark.indigo.6}"
+        },
+        "text": {
+          "$type": "color",
+          "$value": "{primitive.color.dark.indigo.11}"
+        }
+      },
+      "status": {
+        "warning": {
+          "solid": {
+            "$type": "color",
+            "$value": "{primitive.color.dark.amber.9}"
+          },
+          "onSolid": {
+            "$type": "color",
+            "$value": "{primitive.color.dark.neutral.1}"
+          },
+          "subtleBg": {
+            "$type": "color",
+            "$value": "{primitive.color.dark.amber.3}"
+          },
+          "border": {
+            "$type": "color",
+            "$value": "{primitive.color.dark.amber.6}"
+          },
+          "text": {
+            "$type": "color",
+            "$value": "{primitive.color.dark.amber.11}"
+          }
+        },
+        "danger": {
+          "solid": {
+            "$type": "color",
+            "$value": "{primitive.color.dark.crimson.9}"
+          },
+          "onSolid": {
+            "$type": "color",
+            "$value": "{primitive.color.base.white}"
+          },
+          "subtleBg": {
+            "$type": "color",
+            "$value": "{primitive.color.dark.crimson.3}"
+          },
+          "border": {
+            "$type": "color",
+            "$value": "{primitive.color.dark.crimson.6}"
+          },
+          "text": {
+            "$type": "color",
+            "$value": "{primitive.color.dark.crimson.11}"
+          }
+        },
+        "info": {
+          "solid": {
+            "$type": "color",
+            "$value": "{primitive.color.dark.sky.9}"
+          },
+          "onSolid": {
+            "$type": "color",
+            "$value": "{primitive.color.dark.neutral.1}"
+          },
+          "subtleBg": {
+            "$type": "color",
+            "$value": "{primitive.color.dark.sky.3}"
+          },
+          "border": {
+            "$type": "color",
+            "$value": "{primitive.color.dark.sky.6}"
+          },
+          "text": {
+            "$type": "color",
+            "$value": "{primitive.color.dark.sky.11}"
+          }
+        }
+      }
+    },
+    "light": {
+      "bg": {
+        "canvas": {
+          "$type": "color",
+          "$value": "{primitive.color.light.neutral.1}"
+        },
+        "surface": {
+          "$type": "color",
+          "$value": "{primitive.color.base.white}"
+        },
+        "elevated": {
+          "$type": "color",
+          "$value": "{primitive.color.light.neutral.2}"
+        },
+        "overlay": {
+          "$type": "color",
+          "$value": "{primitive.color.light.neutral.3}"
+        }
+      },
+      "border": {
+        "subtle": {
+          "$type": "color",
+          "$value": "{primitive.color.light.neutral.5}"
+        },
+        "default": {
+          "$type": "color",
+          "$value": "{primitive.color.light.neutral.6}"
+        },
+        "strong": {
+          "$type": "color",
+          "$value": "{primitive.color.light.neutral.8}"
+        },
+        "focus": {
+          "$type": "color",
+          "$value": "{primitive.color.light.jade.11}"
+        }
+      },
+      "text": {
+        "primary": {
+          "$type": "color",
+          "$value": "{primitive.color.light.neutral.12}"
+        },
+        "secondary": {
+          "$type": "color",
+          "$value": "{primitive.color.light.neutral.11}"
+        },
+        "muted": {
+          "$type": "color",
+          "$value": "{primitive.color.light.neutral.10}"
+        }
+      },
+      "truth": {
+        "solid": {
+          "$type": "color",
+          "$value": "{primitive.color.light.jade.9}"
+        },
+        "solidHover": {
+          "$type": "color",
+          "$value": "{primitive.color.light.jade.10}"
+        },
+        "onSolid": {
+          "$type": "color",
+          "$value": "{primitive.color.light.neutral.12}"
+        },
+        "subtleBg": {
+          "$type": "color",
+          "$value": "{primitive.color.light.jade.2}"
+        },
+        "border": {
+          "$type": "color",
+          "$value": "{primitive.color.light.jade.5}"
+        },
+        "text": {
+          "$type": "color",
+          "$value": "{primitive.color.light.jade.11}"
+        }
+      },
+      "agent": {
+        "solid": {
+          "$type": "color",
+          "$value": "{primitive.color.light.indigo.10}"
+        },
+        "solidHover": {
+          "$type": "color",
+          "$value": "{primitive.color.light.indigo.11}"
+        },
+        "accent": {
+          "$type": "color",
+          "$value": "{primitive.color.light.indigo.9}"
+        },
+        "onSolid": {
+          "$type": "color",
+          "$value": "{primitive.color.base.white}"
+        },
+        "subtleBg": {
+          "$type": "color",
+          "$value": "{primitive.color.light.indigo.2}"
+        },
+        "border": {
+          "$type": "color",
+          "$value": "{primitive.color.light.indigo.5}"
+        },
+        "text": {
+          "$type": "color",
+          "$value": "{primitive.color.light.indigo.11}"
+        }
+      },
+      "status": {
+        "warning": {
+          "solid": {
+            "$type": "color",
+            "$value": "{primitive.color.light.amber.9}"
+          },
+          "onSolid": {
+            "$type": "color",
+            "$value": "{primitive.color.light.neutral.12}"
+          },
+          "subtleBg": {
+            "$type": "color",
+            "$value": "{primitive.color.light.amber.2}"
+          },
+          "border": {
+            "$type": "color",
+            "$value": "{primitive.color.light.amber.5}"
+          },
+          "text": {
+            "$type": "color",
+            "$value": "{primitive.color.light.amber.11}"
+          }
+        },
+        "danger": {
+          "solid": {
+            "$type": "color",
+            "$value": "{primitive.color.light.crimson.9}"
+          },
+          "onSolid": {
+            "$type": "color",
+            "$value": "{primitive.color.base.white}"
+          },
+          "subtleBg": {
+            "$type": "color",
+            "$value": "{primitive.color.light.crimson.2}"
+          },
+          "border": {
+            "$type": "color",
+            "$value": "{primitive.color.light.crimson.5}"
+          },
+          "text": {
+            "$type": "color",
+            "$value": "{primitive.color.light.crimson.11}"
+          }
+        },
+        "info": {
+          "solid": {
+            "$type": "color",
+            "$value": "{primitive.color.light.sky.9}"
+          },
+          "onSolid": {
+            "$type": "color",
+            "$value": "{primitive.color.light.neutral.12}"
+          },
+          "subtleBg": {
+            "$type": "color",
+            "$value": "{primitive.color.light.sky.2}"
+          },
+          "border": {
+            "$type": "color",
+            "$value": "{primitive.color.light.sky.5}"
+          },
+          "text": {
+            "$type": "color",
+            "$value": "{primitive.color.light.sky.11}"
+          }
+        }
+      }
+    }
+  },
+  "component": {
+    "density": {
+      "compact": {
+        "rowHeight": {
+          "$type": "dimension",
+          "$value": "32px"
+        },
+        "cellPadX": {
+          "$type": "dimension",
+          "$value": "10px"
+        },
+        "cellPadY": {
+          "$type": "dimension",
+          "$value": "4px"
+        },
+        "fontSize": {
+          "$type": "dimension",
+          "$value": "{primitive.fontSize.xs}"
+        }
+      },
+      "default": {
+        "rowHeight": {
+          "$type": "dimension",
+          "$value": "40px"
+        },
+        "cellPadX": {
+          "$type": "dimension",
+          "$value": "14px"
+        },
+        "cellPadY": {
+          "$type": "dimension",
+          "$value": "8px"
+        },
+        "fontSize": {
+          "$type": "dimension",
+          "$value": "{primitive.fontSize.sm}"
+        }
+      },
+      "comfortable": {
+        "rowHeight": {
+          "$type": "dimension",
+          "$value": "48px"
+        },
+        "cellPadX": {
+          "$type": "dimension",
+          "$value": "16px"
+        },
+        "cellPadY": {
+          "$type": "dimension",
+          "$value": "12px"
+        },
+        "fontSize": {
+          "$type": "dimension",
+          "$value": "{primitive.fontSize.md}"
+        }
+      }
+    },
+    "dataGrid": {
+      "headerHeight": {
+        "$type": "dimension",
+        "$value": "36px"
+      },
+      "numericFont": {
+        "$type": "fontFamily",
+        "$value": "{primitive.fontFamily.mono}"
+      },
+      "rowRadius": {
+        "$type": "dimension",
+        "$value": "{primitive.radius.xs}"
+      }
+    },
+    "agentCard": {
+      "radius": {
+        "$type": "dimension",
+        "$value": "{primitive.radius.md}"
+      },
+      "borderWidth": {
+        "$type": "dimension",
+        "$value": "1px"
+      },
+      "padding": {
+        "$type": "dimension",
+        "$value": "{primitive.space.5}"
+      },
+      "confidenceThresholdHigh": {
+        "$type": "number",
+        "$value": 95
+      },
+      "confidenceThresholdMedium": {
+        "$type": "number",
+        "$value": 75
+      }
+    },
+    "commandBar": {
+      "maxWidth": {
+        "$type": "dimension",
+        "$value": "640px"
+      },
+      "radius": {
+        "$type": "dimension",
+        "$value": "{primitive.radius.lg}"
+      },
+      "inputHeight": {
+        "$type": "dimension",
+        "$value": "52px"
+      }
+    },
+    "zenblock": {
+      "radius": {
+        "$type": "dimension",
+        "$value": "{primitive.radius.md}"
+      },
+      "gap": {
+        "$type": "dimension",
+        "$value": "{primitive.space.4}"
+      },
+      "minTouchTarget": {
+        "$type": "dimension",
+        "$value": "24px"
+      }
+    }
+  }
+}

@@ -1,0 +1,391 @@
+/* ==========================================================================
+   Ozeno ZenUI — Production Design Tokens (CSS Custom Properties)
+   Generated from W3C DTCG 3-Tier Source: ozeno-tokens.dtcg.json
+   Architecture: Primitive (12-step) -> Semantic (Epistemic) -> Component
+   ========================================================================== */
+
+:root {
+  /* Typography Families (Option 3 harmonized) */
+  --oz-font-display: "Plus Jakarta Sans", "Inter", system-ui, -apple-system, sans-serif;
+  --oz-font-sans: "Inter", system-ui, -apple-system, sans-serif;
+  --oz-font-mono: "JetBrains Mono", "SF Mono", Menlo, Monaco, monospace;
+
+  /* Type Scale */
+  --oz-text-2xs: 11px;
+  --oz-text-xs: 12px;
+  --oz-text-sm: 13px;
+  --oz-text-md: 14px;
+  --oz-text-lg: 16px;
+  --oz-text-xl: 20px;
+  --oz-text-2xl: 24px;
+  --oz-text-3xl: 32px;
+  --oz-text-4xl: 40px;
+
+  /* 4px Spatial Scale */
+  --oz-space-0: 0px;
+  --oz-space-0-5: 2px;
+  --oz-space-1: 4px;
+  --oz-space-1-5: 6px;
+  --oz-space-2: 8px;
+  --oz-space-3: 12px;
+  --oz-space-4: 16px;
+  --oz-space-5: 20px;
+  --oz-space-6: 24px;
+  --oz-space-8: 32px;
+  --oz-space-10: 40px;
+  --oz-space-12: 48px;
+  --oz-space-16: 64px;
+
+  /* Radius Scale */
+  --oz-radius-xs: 4px;
+  --oz-radius-sm: 8px;
+  --oz-radius-md: 12px;
+  --oz-radius-lg: 16px;
+  --oz-radius-xl: 24px;
+  --oz-radius-pill: 9999px;
+
+  /* Calm Velocity Motion */
+  --oz-duration-fast: 140ms;
+  --oz-duration-base: 200ms;
+  --oz-duration-slow: 320ms;
+  --oz-ease-calm: cubic-bezier(0.22, 1, 0.36, 1);
+
+  /* Data-Viz Categorical Palette (6 OKLCH-balanced hues) */
+  --oz-viz-1: #00C896;
+  --oz-viz-2: #6366F1;
+  --oz-viz-3: #0EA5E9;
+  --oz-viz-4: #F59E0B;
+  --oz-viz-5: #A855F7;
+  --oz-viz-6: #64748B;
+
+  /* Modular App Icon Domain Family Anchors (Doc 15) */
+  --oz-app-finance: #00C896;
+  --oz-app-revenue: #0EA5E9;
+  --oz-app-supply: #F59E0B;
+  --oz-app-supply-alt: #F97316;
+  --oz-app-people: #06B6D4;
+  --oz-app-people-alt: #F43F5E;
+  --oz-app-ai: #6366F1;
+  --oz-app-studio: #9333EA;
+  --oz-app-hub: #A855F7;
+  --oz-app-commerce: #EC4899;
+  --oz-app-tile-radius-ratio: 22.65%;
+
+  /* Default Component Density (ERP Default = 40px rows) */
+  --oz-row-height: 40px;
+  --oz-cell-pad-x: 14px;
+  --oz-cell-pad-y: 8px;
+  --oz-cell-font-size: var(--oz-text-sm);
+  --oz-grid-header-height: 36px;
+  --oz-focus-ring: 0 0 0 2px var(--oz-bg-canvas), 0 0 0 4px var(--oz-border-focus);
+}
+
+/* =========================
+   LIGHT THEME (Warm Alabaster)
+   ========================= */
+:root,
+[data-theme="light"] {
+  /* Neutral 12-Step Perceptual Scale */
+  --oz-neutral-1: #F8F9FA;
+  --oz-neutral-2: #F1F3F6;
+  --oz-neutral-3: #E8ECF1;
+  --oz-neutral-4: #DFE4EC;
+  --oz-neutral-5: #D4DBE6;
+  --oz-neutral-6: #C4CDDC;
+  --oz-neutral-7: #AAB6CA;
+  --oz-neutral-8: #8494AD;
+  --oz-neutral-9: #64748B;
+  --oz-neutral-10: #52627A;
+  --oz-neutral-11: #3D4C63;
+  --oz-neutral-12: #0B0F14;
+  /* Jade 12-Step Perceptual Scale */
+  --oz-jade-1: #F2FCF9;
+  --oz-jade-2: #E5F8F2;
+  --oz-jade-3: #CCF1E6;
+  --oz-jade-4: #ADE8D6;
+  --oz-jade-5: #86DCC3;
+  --oz-jade-6: #57CAA9;
+  --oz-jade-7: #25B48D;
+  --oz-jade-8: #0B9C76;
+  --oz-jade-9: #00C896;
+  --oz-jade-10: #00B386;
+  --oz-jade-11: #007A5A;
+  --oz-jade-12: #043326;
+  /* Indigo 12-Step Perceptual Scale */
+  --oz-indigo-1: #F7F8FE;
+  --oz-indigo-2: #EEF0FD;
+  --oz-indigo-3: #E0E4FC;
+  --oz-indigo-4: #CDD3FA;
+  --oz-indigo-5: #B4BDF7;
+  --oz-indigo-6: #97A2F3;
+  --oz-indigo-7: #7A84EE;
+  --oz-indigo-8: #5E63E8;
+  --oz-indigo-9: #6366F1;
+  --oz-indigo-10: #4F46E5;
+  --oz-indigo-11: #4338CA;
+  --oz-indigo-12: #1E1B4B;
+  /* Amber 12-Step Perceptual Scale */
+  --oz-amber-1: #FFFDF5;
+  --oz-amber-2: #FEF8E3;
+  --oz-amber-3: #FDF0C4;
+  --oz-amber-4: #FCE39A;
+  --oz-amber-5: #F9D269;
+  --oz-amber-6: #F5BD3B;
+  --oz-amber-7: #EA9F18;
+  --oz-amber-8: #C87D0B;
+  --oz-amber-9: #F59E0B;
+  --oz-amber-10: #D97706;
+  --oz-amber-11: #B45309;
+  --oz-amber-12: #451A03;
+  /* Crimson 12-Step Perceptual Scale */
+  --oz-crimson-1: #FEF7F7;
+  --oz-crimson-2: #FDECEC;
+  --oz-crimson-3: #FCD6D6;
+  --oz-crimson-4: #F9BCBC;
+  --oz-crimson-5: #F59B9B;
+  --oz-crimson-6: #EE7272;
+  --oz-crimson-7: #E54C4C;
+  --oz-crimson-8: #D43030;
+  --oz-crimson-9: #EF4444;
+  --oz-crimson-10: #DC2626;
+  --oz-crimson-11: #B91C1C;
+  --oz-crimson-12: #450A0A;
+  /* Sky 12-Step Perceptual Scale */
+  --oz-sky-1: #F4FBFF;
+  --oz-sky-2: #E6F5FE;
+  --oz-sky-3: #CBEBFC;
+  --oz-sky-4: #A6DDF9;
+  --oz-sky-5: #78CBF4;
+  --oz-sky-6: #44B5EC;
+  --oz-sky-7: #1D9CE0;
+  --oz-sky-8: #0C83C7;
+  --oz-sky-9: #0EA5E9;
+  --oz-sky-10: #0284C7;
+  --oz-sky-11: #0369A1;
+  --oz-sky-12: #082F49;
+
+  --oz-bg-canvas: var(--oz-neutral-1);
+  --oz-bg-surface: #FFFFFF;
+  --oz-bg-elevated: var(--oz-neutral-2);
+  --oz-bg-overlay: var(--oz-neutral-3);
+
+  --oz-border-subtle: var(--oz-neutral-5);
+  --oz-border-default: var(--oz-neutral-6);
+  --oz-border-strong: var(--oz-neutral-8);
+  --oz-border-focus: var(--oz-jade-11);
+
+  --oz-text-primary: var(--oz-neutral-12);
+  --oz-text-secondary: var(--oz-neutral-11);
+  --oz-text-muted: var(--oz-neutral-10);
+
+  /* Epistemic Split: Deterministic Truth (Jade) */
+  --oz-truth-solid: var(--oz-jade-9);
+  --oz-truth-solid-hover: var(--oz-jade-10);
+  --oz-truth-on-solid: #0B0F14;
+  --oz-truth-subtle-bg: var(--oz-jade-2);
+  --oz-truth-border: var(--oz-jade-5);
+  --oz-truth-text: var(--oz-jade-11);
+
+  /* Epistemic Split: Autonomous AI & Studio (Indigo) */
+  --oz-agent-solid: var(--oz-indigo-10);
+  --oz-agent-solid-hover: var(--oz-indigo-11);
+  --oz-agent-accent: var(--oz-indigo-9);
+  --oz-agent-on-solid: #FFFFFF;
+  --oz-agent-subtle-bg: var(--oz-indigo-2);
+  --oz-agent-border: var(--oz-indigo-5);
+  --oz-agent-text: var(--oz-indigo-11);
+
+  /* Semantic Statuses */
+  --oz-warning-solid: var(--oz-amber-9);
+  --oz-warning-on-solid: #0B0F14;
+  --oz-warning-subtle-bg: var(--oz-amber-2);
+  --oz-warning-border: var(--oz-amber-5);
+  --oz-warning-text: var(--oz-amber-11);
+
+  --oz-danger-solid: var(--oz-crimson-9);
+  --oz-danger-on-solid: #FFFFFF;
+  --oz-danger-subtle-bg: var(--oz-crimson-2);
+  --oz-danger-border: var(--oz-crimson-5);
+  --oz-danger-text: var(--oz-crimson-11);
+
+  --oz-info-solid: var(--oz-sky-9);
+  --oz-info-on-solid: #0B0F14;
+  --oz-info-subtle-bg: var(--oz-sky-2);
+  --oz-info-border: var(--oz-sky-5);
+  --oz-info-text: var(--oz-sky-11);
+
+  --oz-shadow-elevated: 0 1px 2px rgba(11, 15, 20, 0.05), 0 8px 24px rgba(11, 15, 20, 0.06);
+}
+
+/* =========================
+   DARK THEME (Zen Obsidian — Primary)
+   ========================= */
+[data-theme="dark"] {
+  /* Neutral 12-Step Perceptual Scale */
+  --oz-neutral-1: #0B0F14;
+  --oz-neutral-2: #11161D;
+  --oz-neutral-3: #161D26;
+  --oz-neutral-4: #1C2430;
+  --oz-neutral-5: #222C3A;
+  --oz-neutral-6: #2B3748;
+  --oz-neutral-7: #38465A;
+  --oz-neutral-8: #4B5C74;
+  --oz-neutral-9: #64748B;
+  --oz-neutral-10: #7C8EA6;
+  --oz-neutral-11: #A3B1C6;
+  --oz-neutral-12: #F8F9FA;
+  /* Jade 12-Step Perceptual Scale */
+  --oz-jade-1: #061411;
+  --oz-jade-2: #081F1A;
+  --oz-jade-3: #0B2F27;
+  --oz-jade-4: #0C3D32;
+  --oz-jade-5: #0F4D3F;
+  --oz-jade-6: #146150;
+  --oz-jade-7: #157B65;
+  --oz-jade-8: #0E9E7F;
+  --oz-jade-9: #00C896;
+  --oz-jade-10: #00B386;
+  --oz-jade-11: #2EE6B5;
+  --oz-jade-12: #B8FBE8;
+  /* Indigo 12-Step Perceptual Scale */
+  --oz-indigo-1: #0D0E1D;
+  --oz-indigo-2: #12142B;
+  --oz-indigo-3: #1A1C3F;
+  --oz-indigo-4: #232556;
+  --oz-indigo-5: #2D306E;
+  --oz-indigo-6: #383B88;
+  --oz-indigo-7: #4447A6;
+  --oz-indigo-8: #5457CC;
+  --oz-indigo-9: #6366F1;
+  --oz-indigo-10: #4F46E5;
+  --oz-indigo-11: #A5B4FC;
+  --oz-indigo-12: #E0E7FF;
+  /* Amber 12-Step Perceptual Scale */
+  --oz-amber-1: #161005;
+  --oz-amber-2: #1E1607;
+  --oz-amber-3: #2E2009;
+  --oz-amber-4: #3D2A0A;
+  --oz-amber-5: #4E350B;
+  --oz-amber-6: #63430D;
+  --oz-amber-7: #80560F;
+  --oz-amber-8: #A67011;
+  --oz-amber-9: #F59E0B;
+  --oz-amber-10: #D97706;
+  --oz-amber-11: #FCD34D;
+  --oz-amber-12: #FEF3C7;
+  /* Crimson 12-Step Perceptual Scale */
+  --oz-crimson-1: #180A0A;
+  --oz-crimson-2: #230E0F;
+  --oz-crimson-3: #361315;
+  --oz-crimson-4: #48171A;
+  --oz-crimson-5: #5B1C20;
+  --oz-crimson-6: #732328;
+  --oz-crimson-7: #912C33;
+  --oz-crimson-8: #B93740;
+  --oz-crimson-9: #EF4444;
+  --oz-crimson-10: #DC2626;
+  --oz-crimson-11: #FCA5A5;
+  --oz-crimson-12: #FEE2E2;
+  /* Sky 12-Step Perceptual Scale */
+  --oz-sky-1: #07121A;
+  --oz-sky-2: #0B1B27;
+  --oz-sky-3: #0F2A3E;
+  --oz-sky-4: #123752;
+  --oz-sky-5: #154668;
+  --oz-sky-6: #195882;
+  --oz-sky-7: #1A6FA6;
+  --oz-sky-8: #168BD1;
+  --oz-sky-9: #0EA5E9;
+  --oz-sky-10: #0284C7;
+  --oz-sky-11: #7DD3FC;
+  --oz-sky-12: #E0F2FE;
+
+  --oz-bg-canvas: var(--oz-neutral-1);
+  --oz-bg-surface: var(--oz-neutral-2);
+  --oz-bg-elevated: var(--oz-neutral-3);
+  --oz-bg-overlay: var(--oz-neutral-4);
+
+  --oz-border-subtle: var(--oz-neutral-6);
+  --oz-border-default: var(--oz-neutral-7);
+  --oz-border-strong: var(--oz-neutral-8);
+  --oz-border-focus: var(--oz-jade-9);
+
+  --oz-text-primary: var(--oz-neutral-12);
+  --oz-text-secondary: var(--oz-neutral-11);
+  --oz-text-muted: var(--oz-neutral-9);
+
+  /* Epistemic Split: Deterministic Truth (Jade) */
+  --oz-truth-solid: var(--oz-jade-9);
+  --oz-truth-solid-hover: var(--oz-jade-10);
+  --oz-truth-on-solid: #0B0F14;
+  --oz-truth-subtle-bg: var(--oz-jade-3);
+  --oz-truth-border: var(--oz-jade-6);
+  --oz-truth-text: var(--oz-jade-11);
+
+  /* Epistemic Split: Autonomous AI & Studio (Indigo) */
+  --oz-agent-solid: var(--oz-indigo-10);
+  --oz-agent-solid-hover: var(--oz-indigo-9);
+  --oz-agent-accent: var(--oz-indigo-9);
+  --oz-agent-on-solid: #FFFFFF;
+  --oz-agent-subtle-bg: var(--oz-indigo-2);
+  --oz-agent-border: var(--oz-indigo-6);
+  --oz-agent-text: var(--oz-indigo-11);
+
+  /* Semantic Statuses */
+  --oz-warning-solid: var(--oz-amber-9);
+  --oz-warning-on-solid: #0B0F14;
+  --oz-warning-subtle-bg: var(--oz-amber-3);
+  --oz-warning-border: var(--oz-amber-6);
+  --oz-warning-text: var(--oz-amber-11);
+
+  --oz-danger-solid: var(--oz-crimson-9);
+  --oz-danger-on-solid: #FFFFFF;
+  --oz-danger-subtle-bg: var(--oz-crimson-3);
+  --oz-danger-border: var(--oz-crimson-6);
+  --oz-danger-text: var(--oz-crimson-11);
+
+  --oz-info-solid: var(--oz-sky-9);
+  --oz-info-on-solid: #0B0F14;
+  --oz-info-subtle-bg: var(--oz-sky-3);
+  --oz-info-border: var(--oz-sky-6);
+  --oz-info-text: var(--oz-sky-11);
+
+  --oz-shadow-elevated: 0 0 0 1px rgba(255, 255, 255, 0.04), 0 16px 40px rgba(0, 0, 0, 0.55);
+}
+
+/* Multi-Density ERP Table Modes */
+[data-density="compact"] {
+  --oz-row-height: 32px;
+  --oz-cell-pad-x: 10px;
+  --oz-cell-pad-y: 4px;
+  --oz-cell-font-size: var(--oz-text-xs);
+}
+
+[data-density="default"] {
+  --oz-row-height: 40px;
+  --oz-cell-pad-x: 14px;
+  --oz-cell-pad-y: 8px;
+  --oz-cell-font-size: var(--oz-text-sm);
+}
+
+[data-density="comfortable"] {
+  --oz-row-height: 48px;
+  --oz-cell-pad-x: 16px;
+  --oz-cell-pad-y: 12px;
+  --oz-cell-font-size: var(--oz-text-md);
+}
+
+/* Mandatory Financial & Ledger Alignment Utility */
+.tabular-nums {
+  font-family: var(--oz-font-mono);
+  font-variant-numeric: tabular-nums lining-nums slashed-zero;
+}
+
+/* Respect OS Accessibility Motion Preferences */
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --oz-duration-fast: 0ms;
+    --oz-duration-base: 0ms;
+    --oz-duration-slow: 0ms;
+  }
+}

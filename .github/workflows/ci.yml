@@ -1,0 +1,39 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Hygiene, Typecheck & Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Reject committed secrets or private founder rules
+        run: |
+          if git ls-files | grep -Eq '(^\.env($|\.[^e])|\.pem$|\.key$|\.p12$|^\.agents/rules/founder-)'; then
+            echo "ERROR: Prohibited secret or private founder file tracked in Git!"
+            exit 1
+          fi
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Run workspace verification
+        run: |
+          pnpm run typecheck
+          pnpm run lint
+          pnpm run test

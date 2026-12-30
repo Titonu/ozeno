@@ -1,0 +1,16 @@
+{
+  "secret-guard": {
+    "PreToolUse": [
+      {
+        "matcher": "read_file|write_file|edit_file|run_command",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "./hooks/block-secrets.sh",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  }
+}

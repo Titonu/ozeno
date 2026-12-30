@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <defs>
+    <linearGradient id="g-sub-1" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#00F0B5"/>
+      <stop offset="100%" stop-color="#00A87E"/>
+    </linearGradient>
+    <linearGradient id="g-sub-2" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#38BDF8"/>
+      <stop offset="100%" stop-color="#0284C7"/>
+    </linearGradient>
+  </defs>
+  <g transform="translate(128, 128) scale(1.18) translate(-128, -128)">
+    <!-- Upper-Right Jade Sweeping Arc + Arrowhead -->
+    <path d="M 62 112 A 68 68 0 0 1 186 88 L 198 76 A 6 6 0 0 1 208 81 L 204 120 A 6 6 0 0 1 198 125 L 159 121 A 6 6 0 0 1 156 111 L 166 101 A 42 42 0 0 0 88 116 A 13 13 0 0 1 62 112 Z" fill="url(#g-sub-1)"/>
+    <!-- Lower-Left Sky Sweeping Arc + Arrowhead (180 deg symmetry) -->
+    <path d="M 194 144 A 68 68 0 0 1 70 168 L 58 180 A 6 6 0 0 1 48 175 L 52 136 A 6 6 0 0 1 58 131 L 97 135 A 6 6 0 0 1 100 145 L 90 155 A 42 42 0 0 0 168 140 A 13 13 0 0 1 194 144 Z" fill="url(#g-sub-2)"/>
+    <!-- Central Recurring Core Dot -->
+    <circle cx="128" cy="128" r="16" fill="url(#g-sub-1)"/>
+  </g>
+</svg>

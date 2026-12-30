@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <radialGradient id="tileBg" cx="35%" cy="25%" r="80%">
+      <stop offset="0%" stop-color="#16202C"/>
+      <stop offset="100%" stop-color="#0B0F14"/>
+    </radialGradient>
+    <linearGradient id="iconJade" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#00F0B5"/>
+      <stop offset="100%" stop-color="#00B887"/>
+    </linearGradient>
+    <linearGradient id="iconIndigo" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#8B93FF"/>
+      <stop offset="100%" stop-color="#5558E6"/>
+    </linearGradient>
+  </defs>
+  <rect x="0" y="0" width="1024" height="1024" rx="228" fill="url(#tileBg)"/>
+  <rect x="6" y="6" width="1012" height="1012" rx="222" fill="none" stroke="#FFFFFF" stroke-opacity="0.07" stroke-width="12"/>
+  <g transform="translate(512, 512) scale(3.05)">
+    <path d="M -80.73 -53.00 A 2.20 2.20 0 0 1 -82.55 -56.44 A 100.00 100.00 0 0 1 97.24 23.31 A 2.20 2.20 0 0 1 95.11 25.00 L 9.28 25.00 A 6.00 6.00 0 0 1 5.04 14.76 L 48.90 -29.10 A 14.00 14.00 0 0 0 39.00 -53.00 Z" fill="url(#iconJade)"/>
+    <path d="M -80.73 -53.00 A 2.20 2.20 0 0 1 -82.55 -56.44 A 100.00 100.00 0 0 1 97.24 23.31 A 2.20 2.20 0 0 1 95.11 25.00 L 9.28 25.00 A 6.00 6.00 0 0 1 5.04 14.76 L 48.90 -29.10 A 14.00 14.00 0 0 0 39.00 -53.00 Z" fill="url(#iconIndigo)" transform="rotate(180)"/>
+  </g>
+</svg>

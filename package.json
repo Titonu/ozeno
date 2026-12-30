@@ -1,0 +1,17 @@
+{
+  "name": "ozeno",
+  "version": "0.0.1-prealpha",
+  "private": true,
+  "description": "Ozeno — The AI-First Open Business OS",
+  "homepage": "https://ozeno.id",
+  "license": "AGPL-3.0-only",
+  "packageManager": "pnpm@10.0.0",
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "scripts": {
+    "typecheck": "echo 'Pre-Alpha: workspace packages not yet initialized'",
+    "lint": "echo 'Pre-Alpha: linter not yet initialized'",
+    "test": "echo 'Pre-Alpha: test suite not yet initialized'"
+  }
+}

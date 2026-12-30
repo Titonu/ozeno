@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <defs>
+    <linearGradient id="g-hr-1" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FB7185"/>
+      <stop offset="100%" stop-color="#E11D48"/>
+    </linearGradient>
+    <linearGradient id="g-hr-2" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FDE68A"/>
+      <stop offset="100%" stop-color="#F59E0B"/>
+    </linearGradient>
+  </defs>
+  <g transform="translate(128, 128) scale(1.18) translate(-128, -128)">
+    <!-- Companion Person (Back-Right, Warm Amber-Gold) -->
+    <circle cx="164" cy="86" r="24" fill="url(#g-hr-2)"/>
+    <path d="M 134 146 A 38 38 0 0 1 202 162 L 202 184 A 16 16 0 0 1 186 200 L 148 200 Z" fill="url(#g-hr-2)"/>
+    <!-- Primary Person (Front-Left, Rose Coral) -->
+    <circle cx="104" cy="86" r="28" fill="url(#g-hr-1)"/>
+    <path d="M 54 184 A 50 50 0 0 1 154 184 L 154 188 A 12 12 0 0 1 142 200 L 66 200 A 12 12 0 0 1 54 188 Z" fill="url(#g-hr-1)"/>
+  </g>
+</svg>

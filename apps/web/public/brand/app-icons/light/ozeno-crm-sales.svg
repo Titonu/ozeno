@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <defs>
+    <linearGradient id="tileLight-crm-sales" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="100%" stop-color="#EBF8FF"/>
+    </linearGradient>
+    <linearGradient id="g-crm-1" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#38BDF8"/>
+      <stop offset="100%" stop-color="#0284C7"/>
+    </linearGradient>
+    <linearGradient id="g-crm-2" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#7DD3FC"/>
+      <stop offset="100%" stop-color="#0EA5E9"/>
+    </linearGradient>
+    <linearGradient id="g-crm-3" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#00F0B5"/>
+      <stop offset="100%" stop-color="#00B887"/>
+    </linearGradient>
+  </defs>
+  <rect x="2" y="2" width="252" height="252" rx="56" fill="url(#tileLight-crm-sales)" stroke="#D4DBE6" stroke-width="3"/>
+  <g>
+    <!-- Top Pipeline Stage (Lead Intake) -->
+    <path d="M 54 68 A 14 14 0 0 1 68 54 L 188 54 A 14 14 0 0 1 202 68 L 195 86 A 14 14 0 0 1 182 95 L 74 95 A 14 14 0 0 1 61 86 Z" fill="url(#g-crm-2)"/>
+    <!-- Mid Pipeline Stage (Qualified Quote) -->
+    <path d="M 78 109 L 178 109 A 10 10 0 0 1 187 123 L 173 143 A 12 12 0 0 1 163 148 L 93 148 A 12 12 0 0 1 83 143 L 69 123 A 10 10 0 0 1 78 109 Z" fill="url(#g-crm-1)"/>
+    <!-- Bottom Closed-Won Jade Diamond -->
+    <rect x="108" y="160" width="40" height="40" rx="10" transform="rotate(45 128 180)" fill="url(#g-crm-3)"/>
+  </g>
+</svg>

@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <defs>
+    <radialGradient id="tileBg-studio" cx="35%" cy="22%" r="82%">
+      <stop offset="0%" stop-color="#192330"/>
+      <stop offset="100%" stop-color="#0B0F14"/>
+    </radialGradient>
+    <radialGradient id="aura-studio" cx="50%" cy="48%" r="48%">
+      <stop offset="0%" stop-color="#9333EA" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#9333EA" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="g-stu-1" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#8B93FF"/>
+      <stop offset="100%" stop-color="#4F46E5"/>
+    </linearGradient>
+    <linearGradient id="g-stu-2" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#E879F9"/>
+      <stop offset="100%" stop-color="#9333EA"/>
+    </linearGradient>
+  </defs>
+  <rect x="0" y="0" width="256" height="256" rx="58" fill="url(#tileBg-studio)"/>
+  <rect x="0" y="0" width="256" height="256" rx="58" fill="url(#aura-studio)"/>
+  <rect x="2" y="2" width="252" height="252" rx="56" fill="none" stroke="#FFFFFF" stroke-opacity="0.09" stroke-width="3"/>
+  <g>
+    <!-- 3 Anchored Foundation Zenblocks -->
+    <rect x="56" y="64" width="60" height="60" rx="16" fill="url(#g-stu-1)"/>
+    <rect x="56" y="138" width="60" height="60" rx="16" fill="url(#g-stu-1)"/>
+    <rect x="130" y="138" width="60" height="60" rx="16" fill="url(#g-stu-1)"/>
+    <!-- Top-Right Generative Levitating Zenblock (rotated 14 deg) -->
+    <rect x="138" y="54" width="58" height="58" rx="16" transform="rotate(14 167 83)" fill="url(#g-stu-2)"/>
+  </g>
+</svg>
