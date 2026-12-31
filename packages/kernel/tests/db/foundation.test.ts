@@ -79,6 +79,16 @@ function normalizeDecimal(text: string): string {
   return text.includes(".") ? text.replace(/0+$/, "").replace(/\.$/, "") : text;
 }
 
+// pool.end() resolves before the server backends exit; forcing the drop early kills live sockets.
+async function dropDatabase(name: string): Promise<void> {
+  for (let attempt = 0; attempt < 100; attempt++) {
+    const open = await admin.query("SELECT 1 FROM pg_stat_activity WHERE datname = $1", [name]);
+    if (open.rowCount === 0) break;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  await admin.query(`DROP DATABASE IF EXISTS "${name}" WITH (FORCE)`);
+}
+
 async function provision(ctx: SecurityContext): Promise<void> {
   await withCompanyTransaction(app, ctx, async (db) => {
     await createCompany(db, ctx, { name: "Foundation Test Co", functionalCurrency: "USD", scale: 2 });
@@ -911,7 +921,7 @@ describe("migrations", () => {
       expect(check.rows[0]?.rolsuper).toBe(false);
     } finally {
       await probe.end();
-      await admin.query(`DROP DATABASE IF EXISTS "${probeDb}" WITH (FORCE)`);
+      await dropDatabase(probeDb);
       await admin.query(`DROP ROLE IF EXISTS "${probeRole}"`);
     }
   });
@@ -939,7 +949,7 @@ afterAll(async () => {
   await app?.end();
   await owner?.end();
   if (admin !== undefined) {
-    await admin.query(`DROP DATABASE IF EXISTS "${dbName}" WITH (FORCE)`);
+    await dropDatabase(dbName);
     await admin.end();
   }
 });
