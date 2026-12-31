@@ -6,7 +6,8 @@
   "license": "AGPL-3.0-only",
   "exports": {
     ".": "./src/index.ts",
-    "./bank-reconciliation": "./src/bank-reconciliation.ts"
+    "./bank-reconciliation": "./src/bank-reconciliation.ts",
+    "./multi-currency-fx": "./src/multi-currency-fx.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
