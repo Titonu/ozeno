@@ -166,6 +166,43 @@ importers:
         specifier: ^3.0.0
         version: 3.2.7(@types/node@24.19.5)(tsx@4.23.18)
 
+  modules/pulse:
+    dependencies:
+      '@ozeno/accounting':
+        specifier: workspace:*
+        version: link:../accounting
+      '@ozeno/crm':
+        specifier: workspace:*
+        version: link:../crm
+      '@ozeno/inventory':
+        specifier: workspace:*
+        version: link:../inventory
+      '@ozeno/kernel':
+        specifier: workspace:*
+        version: link:../../packages/kernel
+      '@ozeno/purchase':
+        specifier: workspace:*
+        version: link:../purchase
+      decimal.js:
+        specifier: ^10.5.0
+        version: 10.6.0
+      zod:
+        specifier: ^3.24.0
+        version: 3.25.76
+    devDependencies:
+      '@types/node':
+        specifier: ^24.0.0
+        version: 24.19.5
+      fast-check:
+        specifier: ^3.23.2
+        version: 3.23.2
+      typescript:
+        specifier: ^5.8.0
+        version: 5.9.3
+      vitest:
+        specifier: ^3.0.0
+        version: 3.2.7(@types/node@24.19.5)(tsx@4.23.18)
+
   modules/purchase:
     dependencies:
       '@ozeno/accounting':

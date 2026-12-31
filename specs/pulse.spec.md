@@ -62,6 +62,7 @@ Open items are **not** historical: payments carry no date on the invoice, so `as
 - `dimensions` and `measures`: per-dataset allowlists; `currency`/`scale` is an implicit group key for money measures.
 - `filters` (`eq | in | between`), `timeGrain` (`day | month | quarter | year`), `orderBy`, `limit <= 1000`.
 - No raw SQL, expressions, or free-form field names anywhere.
+- *Amendment (founder-approved):* `draft`/`voided` invoices and `cancelled` purchase orders are excluded unless the query filters on `status`. Duplicate measures are rejected.
 
 ### 3.4 Anomaly Detectors (thresholds configurable; defaults shown)
 | Code | Rule | Severity |
