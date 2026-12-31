@@ -8,10 +8,10 @@
  */
 
 import { createHash, randomUUID } from "node:crypto";
+import { readFile, realpath, stat } from "node:fs/promises";
+import path from "node:path";
 import {
   appendAuditEvent,
-  approveProposal,
-  assertTenantScope,
   compileZenblockMcpTools,
   createMoney,
   CurrencyMismatchError,
@@ -95,6 +95,29 @@ import {
 import { Hono, type Context } from "hono";
 import { cors } from "hono/cors";
 import { z } from "zod";
+import {
+  CodecError,
+  decodeJsonWithBigInt,
+  decodeWorkspaceState,
+  encodeJsonWithBigInt,
+  encodeWorkspaceState,
+  initServerPgSchema,
+  MemoryWorkspaceStore,
+  PgWorkspaceStore,
+  type WorkspaceStore,
+} from "./store.js";
+
+export {
+  CodecError,
+  decodeJsonWithBigInt,
+  decodeWorkspaceState,
+  encodeJsonWithBigInt,
+  encodeWorkspaceState,
+  initServerPgSchema,
+  MemoryWorkspaceStore,
+  PgWorkspaceStore,
+  type WorkspaceStore,
+};
 
 /* -------------------------------------------------------------------------- */
 /* Workspace State Contract                                                   */
@@ -132,6 +155,8 @@ export interface WorkspaceState {
 
 export interface OzenoAppOptions {
   readonly initialState?: WorkspaceState;
+  readonly store?: WorkspaceStore;
+  readonly staticDir?: string;
   readonly allowCorsOrigin?: string;
   /** Must be explicitly enabled by policy before agents can commit directly in autopilot mode. */
   readonly allowAutopilot?: boolean;
@@ -139,6 +164,7 @@ export interface OzenoAppOptions {
 
 export interface OzenoServerInstance {
   readonly app: Hono;
+  readonly store: WorkspaceStore;
   readonly getState: () => WorkspaceState;
 }
 
@@ -203,49 +229,56 @@ function resolveActorId(c: Context): string {
   return trimmed && trimmed.length > 0 ? trimmed : "api-user";
 }
 
-function assertRequestScope(c: Context, state: WorkspaceState): Response | null {
+const SCOPE_ID_REGEX = /^[\x21-\x7E]{1,128}$/;
+
+function extractRequestContext(c: Context): SecurityContext | Response {
   const tenantId = c.req.header("x-tenant-id");
   const companyId = c.req.header("x-company-id");
 
-  if (
-    tenantId === undefined ||
-    companyId === undefined ||
-    tenantId.trim().length === 0 ||
-    companyId.trim().length === 0
-  ) {
+  if (tenantId === undefined || companyId === undefined) {
     return c.json(
       { error: "Missing or blank X-Tenant-Id / X-Company-Id header" },
       400,
     );
   }
 
-  const ctx: SecurityContext = {
-    tenantId,
-    companyId,
+  const trimmedTenant = tenantId.trim();
+  const trimmedCompany = companyId.trim();
+
+  if (!SCOPE_ID_REGEX.test(trimmedTenant) || !SCOPE_ID_REGEX.test(trimmedCompany)) {
+    return c.json(
+      { error: "Invalid X-Tenant-Id / X-Company-Id header (must be 1-128 printable ASCII chars)" },
+      400,
+    );
+  }
+
+  return {
+    tenantId: trimmedTenant,
+    companyId: trimmedCompany,
     actorType: "human",
     actorId: resolveActorId(c),
     grantedPermissions: new Map(),
   };
-
-  try {
-    assertTenantScope(ctx, {
-      tenantId: state.tenantId,
-      companyId: state.companyId,
-    });
-  } catch (err) {
-    if (err instanceof TenantIsolationError) {
-      return c.json({ error: err.message }, 403);
-    }
-    throw err;
-  }
-  return null;
 }
+
+const MIME_TYPES: Readonly<Record<string, string>> = {
+  ".html": "text/html; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".mjs": "text/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".svg": "image/svg+xml",
+  ".png": "image/png",
+  ".ico": "image/x-icon",
+  ".json": "application/json; charset=utf-8",
+  ".woff2": "font/woff2",
+  ".txt": "text/plain; charset=utf-8",
+};
 
 function mapDomainError(c: Context, err: unknown): Response {
   const message = err instanceof Error ? err.message : "Unexpected server error";
 
-  if (err instanceof SyntaxError) {
-    return c.json({ error: "Invalid JSON request body" }, 400);
+  if (err instanceof SyntaxError || err instanceof CodecError) {
+    return c.json({ error: err instanceof CodecError ? message : "Invalid JSON request body" }, 400);
   }
   if (err instanceof z.ZodError) {
     return c.json({ error: "Validation failed", details: err.issues }, 400);
@@ -288,7 +321,7 @@ function mapDomainError(c: Context, err: unknown): Response {
   ) {
     return c.json({ error: message }, 400);
   }
-  return c.json({ error: message }, 500);
+  return c.json({ error: "Internal server error" }, 500);
 }
 
 /* -------------------------------------------------------------------------- */
@@ -724,7 +757,9 @@ const ApproveProposalSchema = z.object({
 /* -------------------------------------------------------------------------- */
 
 export function createOzenoApp(options?: OzenoAppOptions): OzenoServerInstance {
-  let state: WorkspaceState = options?.initialState ?? createSeededWorkspaceState();
+  const store: WorkspaceStore =
+    options?.store ??
+    new MemoryWorkspaceStore(options?.initialState ?? createSeededWorkspaceState());
   const app = new Hono();
 
   const mcpTools: readonly CompiledMcpTool[] = P1_ZENBLOCKS.flatMap((zb) =>
@@ -747,6 +782,7 @@ export function createOzenoApp(options?: OzenoAppOptions): OzenoServerInstance {
     c.json({
       status: "ok",
       version: "0.0.1-prealpha",
+      persistence: store.kind,
       zenblocks: P1_ZENBLOCKS.map((zb) => zb.name),
       mcpToolCount: mcpTools.length,
     }),
@@ -764,126 +800,143 @@ export function createOzenoApp(options?: OzenoAppOptions): OzenoServerInstance {
   );
 
   /* ---- Unified Workspace Snapshot ---- */
-  app.get("/api/v1/dashboard", (c) => {
-    const scopeError = assertRequestScope(c, state);
-    if (scopeError) {
-      return scopeError;
+  app.get("/api/v1/dashboard", async (c) => {
+    const ctxOrErr = extractRequestContext(c);
+    if (ctxOrErr instanceof Response) {
+      return ctxOrErr;
     }
 
-    const trialBalance = computeTrialBalance(state.journalEntries);
-    const weightedPipeline =
-      state.opportunities.length > 0
-        ? computeWeightedPipeline(state.opportunities, state.pipelineStages)
-        : null;
-
-    const activeInternalLocations = state.inventory.locations.filter(
-      (loc) => loc.type === "internal" && loc.isActive,
-    );
-    const inventoryAvailability = state.inventory.products.flatMap((product) =>
-      activeInternalLocations.map((loc) => {
-        const avail = computeStockAvailability(
-          state.inventory.moves,
-          state.inventory.reservations,
-          state.tenantId,
-          state.companyId,
-          product.id,
-          loc.id,
+    try {
+      const state = await store.read(ctxOrErr);
+      if (!state) {
+        return c.json(
+          { error: `Workspace not accessible for tenant "${ctxOrErr.tenantId}" / company "${ctxOrErr.companyId}"` },
+          403,
         );
-        return {
-          productId: product.id,
-          sku: product.sku,
-          name: product.name,
-          costingMethod: product.costingMethod,
-          locationId: loc.id,
-          locationCode: loc.code,
-          locationName: loc.name,
-          ...avail,
-        };
-      }),
-    );
+      }
 
-    return c.json(
-      toJsonSafe({
-        tenantId: state.tenantId,
-        companyId: state.companyId,
-        currency: state.currency,
-        scale: state.scale,
-        parties: state.parties,
-        accounts: state.accounts,
-        invoices: state.invoices,
-        journalEntries: state.journalEntries,
-        trialBalance,
-        pipelineStages: state.pipelineStages,
-        opportunities: state.opportunities,
-        weightedPipeline,
-        stageEvents: state.stageEvents,
-        salesOrders: state.salesOrders,
-        inventory: state.inventory,
-        inventoryAvailability,
-        purchaseOrders: state.purchaseOrders,
-        proposals: state.proposals,
-        auditChain: state.auditChain,
-        auditChainValid: verifyAuditChain(state.auditChain),
-        mcpToolCount: mcpTools.length,
-      }),
-    );
+      const trialBalance = computeTrialBalance(state.journalEntries);
+      const weightedPipeline =
+        state.opportunities.length > 0
+          ? computeWeightedPipeline(state.opportunities, state.pipelineStages)
+          : null;
+
+      const activeInternalLocations = state.inventory.locations.filter(
+        (loc) => loc.type === "internal" && loc.isActive,
+      );
+      const inventoryAvailability = state.inventory.products.flatMap((product) =>
+        activeInternalLocations.map((loc) => {
+          const avail = computeStockAvailability(
+            state.inventory.moves,
+            state.inventory.reservations,
+            state.tenantId,
+            state.companyId,
+            product.id,
+            loc.id,
+          );
+          return {
+            productId: product.id,
+            sku: product.sku,
+            name: product.name,
+            costingMethod: product.costingMethod,
+            locationId: loc.id,
+            locationCode: loc.code,
+            locationName: loc.name,
+            ...avail,
+          };
+        }),
+      );
+
+      return c.json(
+        toJsonSafe({
+          tenantId: state.tenantId,
+          companyId: state.companyId,
+          currency: state.currency,
+          scale: state.scale,
+          parties: state.parties,
+          accounts: state.accounts,
+          invoices: state.invoices,
+          journalEntries: state.journalEntries,
+          trialBalance,
+          pipelineStages: state.pipelineStages,
+          opportunities: state.opportunities,
+          weightedPipeline,
+          stageEvents: state.stageEvents,
+          salesOrders: state.salesOrders,
+          inventory: state.inventory,
+          inventoryAvailability,
+          purchaseOrders: state.purchaseOrders,
+          proposals: state.proposals,
+          auditChain: state.auditChain,
+          auditChainValid: verifyAuditChain(state.auditChain),
+          mcpToolCount: mcpTools.length,
+        }),
+      );
+    } catch (err) {
+      return mapDomainError(c, err);
+    }
   });
 
   /* ---- CRM: Advance Opportunity Stage ---- */
   app.post("/api/v1/crm/opportunities/:id/advance", async (c) => {
-    const scopeError = assertRequestScope(c, state);
-    if (scopeError) {
-      return scopeError;
+    const ctxOrErr = extractRequestContext(c);
+    if (ctxOrErr instanceof Response) {
+      return ctxOrErr;
     }
 
     try {
       const oppId = c.req.param("id");
-      const idx = state.opportunities.findIndex((o) => o.id === oppId);
-      if (idx === -1) {
-        return c.json({ error: `Opportunity "${oppId}" not found` }, 404);
-      }
       const rawBody: unknown = await c.req.json();
       const body = AdvanceOppSchema.parse(rawBody);
-      const actorId = resolveActorId(c);
 
-      const result = advanceOpportunityStage(
-        state.opportunities[idx]!,
-        body.targetStageId,
-        state.pipelineStages,
-        {
-          ...(body.probabilityBps !== undefined ? { probabilityBps: body.probabilityBps } : {}),
-          ...(body.probabilitySource !== undefined
-            ? { probabilitySource: body.probabilitySource }
-            : {}),
-          ...(body.lostReason !== undefined ? { lostReason: body.lostReason } : {}),
-        },
-      );
+      const outcome = await store.transact(ctxOrErr, (state) => {
+        const idx = state.opportunities.findIndex((o) => o.id === oppId);
+        if (idx === -1) {
+          return { nextState: state, result: null };
+        }
+        const result = advanceOpportunityStage(
+          state.opportunities[idx]!,
+          body.targetStageId,
+          state.pipelineStages,
+          {
+            ...(body.probabilityBps !== undefined ? { probabilityBps: body.probabilityBps } : {}),
+            ...(body.probabilitySource !== undefined
+              ? { probabilitySource: body.probabilitySource }
+              : {}),
+            ...(body.lostReason !== undefined ? { lostReason: body.lostReason } : {}),
+          },
+        );
+        const nextOpps = state.opportunities.map((o, i) =>
+          i === idx ? result.opportunity : o,
+        );
+        const nextAudit = appendAudit(
+          state.auditChain,
+          "opportunity",
+          oppId,
+          ctxOrErr.actorId,
+          "advance_stage",
+          result.event,
+        );
+        const nextState: WorkspaceState = {
+          ...state,
+          opportunities: nextOpps,
+          stageEvents: [...state.stageEvents, result.event],
+          auditChain: nextAudit,
+        };
+        return {
+          nextState,
+          result: {
+            opportunity: result.opportunity,
+            event: result.event,
+            auditChainValid: verifyAuditChain(nextState.auditChain),
+          },
+        };
+      });
 
-      const nextOpps = state.opportunities.map((o, i) =>
-        i === idx ? result.opportunity : o,
-      );
-      const nextAudit = appendAudit(
-        state.auditChain,
-        "opportunity",
-        oppId,
-        actorId,
-        "advance_stage",
-        result.event,
-      );
-      state = {
-        ...state,
-        opportunities: nextOpps,
-        stageEvents: [...state.stageEvents, result.event],
-        auditChain: nextAudit,
-      };
-
-      return c.json(
-        toJsonSafe({
-          opportunity: result.opportunity,
-          event: result.event,
-          auditChainValid: verifyAuditChain(state.auditChain),
-        }),
-      );
+      if (outcome === null) {
+        return c.json({ error: `Opportunity "${oppId}" not found` }, 404);
+      }
+      return c.json(toJsonSafe(outcome));
     } catch (err) {
       return mapDomainError(c, err);
     }
@@ -891,75 +944,78 @@ export function createOzenoApp(options?: OzenoAppOptions): OzenoServerInstance {
 
   /* ---- CRM: Convert Confirmed Sales Order to Posted Accounting Invoice ---- */
   app.post("/api/v1/crm/orders/:id/invoice", async (c) => {
-    const scopeError = assertRequestScope(c, state);
-    if (scopeError) {
-      return scopeError;
+    const ctxOrErr = extractRequestContext(c);
+    if (ctxOrErr instanceof Response) {
+      return ctxOrErr;
     }
 
     try {
       const orderId = c.req.param("id");
-      const idx = state.salesOrders.findIndex((o) => o.id === orderId);
-      if (idx === -1) {
-        return c.json({ error: `SalesOrder "${orderId}" not found` }, 404);
-      }
       const rawBody: unknown = await c.req.json();
       const body = InvoiceOrderSchema.parse(rawBody);
-      const actorId = resolveActorId(c);
       const entryId = `je-${body.invoiceId}`;
 
-      if (
-        state.invoices.some((inv) => inv.id === body.invoiceId) ||
-        state.journalEntries.some((je) => je.id === entryId)
-      ) {
-        return c.json(
-          { error: `Invoice id "${body.invoiceId}" already exists` },
-          409,
+      const outcome = await store.transact(ctxOrErr, (state) => {
+        const idx = state.salesOrders.findIndex((o) => o.id === orderId);
+        if (idx === -1) {
+          return { nextState: state, result: null };
+        }
+        if (
+          state.invoices.some((inv) => inv.id === body.invoiceId) ||
+          state.journalEntries.some((je) => je.id === entryId)
+        ) {
+          throw new ProposalStateError(`Invoice id "${body.invoiceId}" already exists`);
+        }
+
+        const converted = convertOrderToDraftInvoice(
+          state.salesOrders[idx]!,
+          body.invoiceId,
+          body.issueDate,
         );
+        const posted = postInvoice(
+          converted.draftInvoice,
+          body.issueDate,
+          state.postingAccounts,
+          state.fiscalPeriods,
+          entryId,
+        );
+
+        const nextOrders = state.salesOrders.map((o, i) =>
+          i === idx ? converted.order : o,
+        );
+        const nextEntries = [...state.journalEntries, posted.entry];
+        const nextAudit = appendAudit(
+          state.auditChain,
+          "sales_order",
+          orderId,
+          ctxOrErr.actorId,
+          "convert_and_post_invoice",
+          { invoiceId: posted.invoice.id, entryId: posted.entry.id },
+        );
+        const nextState: WorkspaceState = {
+          ...state,
+          salesOrders: nextOrders,
+          invoices: [...state.invoices, posted.invoice],
+          journalEntries: nextEntries,
+          auditChain: nextAudit,
+        };
+        return {
+          nextState,
+          newJournalEntries: [posted.entry],
+          result: {
+            order: converted.order,
+            invoice: posted.invoice,
+            entry: posted.entry,
+            trialBalance: computeTrialBalance(nextState.journalEntries),
+            auditChainValid: verifyAuditChain(nextState.auditChain),
+          },
+        };
+      });
+
+      if (outcome === null) {
+        return c.json({ error: `SalesOrder "${orderId}" not found` }, 404);
       }
-
-      const converted = convertOrderToDraftInvoice(
-        state.salesOrders[idx]!,
-        body.invoiceId,
-        body.issueDate,
-      );
-      const posted = postInvoice(
-        converted.draftInvoice,
-        body.issueDate,
-        state.postingAccounts,
-        state.fiscalPeriods,
-        entryId,
-      );
-
-      const nextOrders = state.salesOrders.map((o, i) =>
-        i === idx ? converted.order : o,
-      );
-      const nextEntries = [...state.journalEntries, posted.entry];
-      const nextAudit = appendAudit(
-        state.auditChain,
-        "sales_order",
-        orderId,
-        actorId,
-        "convert_and_post_invoice",
-        { invoiceId: posted.invoice.id, entryId: posted.entry.id },
-      );
-
-      state = {
-        ...state,
-        salesOrders: nextOrders,
-        invoices: [...state.invoices, posted.invoice],
-        journalEntries: nextEntries,
-        auditChain: nextAudit,
-      };
-
-      return c.json(
-        toJsonSafe({
-          order: converted.order,
-          invoice: posted.invoice,
-          entry: posted.entry,
-          trialBalance: computeTrialBalance(state.journalEntries),
-          auditChainValid: verifyAuditChain(state.auditChain),
-        }),
-      );
+      return c.json(toJsonSafe(outcome));
     } catch (err) {
       return mapDomainError(c, err);
     }
@@ -967,68 +1023,73 @@ export function createOzenoApp(options?: OzenoAppOptions): OzenoServerInstance {
 
   /* ---- Purchase: Receive PO Line into FIFO Inventory ---- */
   app.post("/api/v1/purchase/orders/:id/receive", async (c) => {
-    const scopeError = assertRequestScope(c, state);
-    if (scopeError) {
-      return scopeError;
+    const ctxOrErr = extractRequestContext(c);
+    if (ctxOrErr instanceof Response) {
+      return ctxOrErr;
     }
 
     try {
       const poId = c.req.param("id");
-      const idx = state.purchaseOrders.findIndex((p) => p.id === poId);
-      if (idx === -1) {
-        return c.json({ error: `PurchaseOrder "${poId}" not found` }, 404);
-      }
       const rawBody: unknown = await c.req.json();
       const body = ReceivePoSchema.parse(rawBody);
-      const actorId = resolveActorId(c);
       const suffix = randomUUID().slice(0, 8);
 
-      const res = receivePurchaseOrderLine(
-        state.purchaseOrders[idx]!,
-        state.inventory,
-        {
-          lineId: body.lineId,
-          quantity: toDecimalString(body.quantity),
-          receiveDate: body.receiveDate,
-          moveId: `mv-${poId}-${suffix}`,
-          vendorLocationId: "loc-vendor",
-          destLocationId: "loc-wh-main",
-          accounts: state.valuationAccounts,
-          periods: state.fiscalPeriods,
-          entryId: `je-rec-${poId}-${suffix}`,
-          layerId: `layer-${poId}-${suffix}`,
-          ...(body.lotNumber !== undefined ? { lotNumber: body.lotNumber } : {}),
-        },
-      );
+      const outcome = await store.transact(ctxOrErr, (state) => {
+        const idx = state.purchaseOrders.findIndex((p) => p.id === poId);
+        if (idx === -1) {
+          return { nextState: state, result: null };
+        }
+        const res = receivePurchaseOrderLine(
+          state.purchaseOrders[idx]!,
+          state.inventory,
+          {
+            lineId: body.lineId,
+            quantity: toDecimalString(body.quantity),
+            receiveDate: body.receiveDate,
+            moveId: `mv-${poId}-${suffix}`,
+            vendorLocationId: "loc-vendor",
+            destLocationId: "loc-wh-main",
+            accounts: state.valuationAccounts,
+            periods: state.fiscalPeriods,
+            entryId: `je-rec-${poId}-${suffix}`,
+            layerId: `layer-${poId}-${suffix}`,
+            ...(body.lotNumber !== undefined ? { lotNumber: body.lotNumber } : {}),
+          },
+        );
+        const nextPos = state.purchaseOrders.map((p, i) => (i === idx ? res.order : p));
+        const nextEntries = [...state.journalEntries, res.entry];
+        const nextAudit = appendAudit(
+          state.auditChain,
+          "purchase_order",
+          poId,
+          ctxOrErr.actorId,
+          "receive_goods",
+          { moveId: res.move.id, entryId: res.entry.id, qty: res.move.quantity },
+        );
+        const nextState: WorkspaceState = {
+          ...state,
+          purchaseOrders: nextPos,
+          inventory: res.inventoryState,
+          journalEntries: nextEntries,
+          auditChain: nextAudit,
+        };
+        return {
+          nextState,
+          newJournalEntries: [res.entry],
+          result: {
+            order: res.order,
+            move: res.move,
+            entry: res.entry,
+            trialBalance: computeTrialBalance(nextState.journalEntries),
+            auditChainValid: verifyAuditChain(nextState.auditChain),
+          },
+        };
+      });
 
-      const nextPos = state.purchaseOrders.map((p, i) => (i === idx ? res.order : p));
-      const nextEntries = [...state.journalEntries, res.entry];
-      const nextAudit = appendAudit(
-        state.auditChain,
-        "purchase_order",
-        poId,
-        actorId,
-        "receive_goods",
-        { moveId: res.move.id, entryId: res.entry.id, qty: res.move.quantity },
-      );
-
-      state = {
-        ...state,
-        purchaseOrders: nextPos,
-        inventory: res.inventoryState,
-        journalEntries: nextEntries,
-        auditChain: nextAudit,
-      };
-
-      return c.json(
-        toJsonSafe({
-          order: res.order,
-          move: res.move,
-          entry: res.entry,
-          trialBalance: computeTrialBalance(state.journalEntries),
-          auditChainValid: verifyAuditChain(state.auditChain),
-        }),
-      );
+      if (outcome === null) {
+        return c.json({ error: `PurchaseOrder "${poId}" not found` }, 404);
+      }
+      return c.json(toJsonSafe(outcome));
     } catch (err) {
       return mapDomainError(c, err);
     }
@@ -1036,94 +1097,97 @@ export function createOzenoApp(options?: OzenoAppOptions): OzenoServerInstance {
 
   /* ---- Purchase: 3-Way Match & Post Vendor Bill (Clears Stock Interim) ---- */
   app.post("/api/v1/purchase/orders/:id/bill", async (c) => {
-    const scopeError = assertRequestScope(c, state);
-    if (scopeError) {
-      return scopeError;
+    const ctxOrErr = extractRequestContext(c);
+    if (ctxOrErr instanceof Response) {
+      return ctxOrErr;
     }
 
     try {
       const poId = c.req.param("id");
-      const idx = state.purchaseOrders.findIndex((p) => p.id === poId);
-      if (idx === -1) {
-        return c.json({ error: `PurchaseOrder "${poId}" not found` }, 404);
-      }
       const rawBody: unknown = await c.req.json();
       const body = BillPoSchema.parse(rawBody);
-      const actorId = resolveActorId(c);
       const entryId = `je-${body.billId}`;
 
-      if (
-        state.invoices.some((inv) => inv.id === body.billId) ||
-        state.journalEntries.some((je) => je.id === entryId)
-      ) {
-        return c.json(
-          { error: `Bill id "${body.billId}" already exists` },
-          409,
+      const outcome = await store.transact(ctxOrErr, (state) => {
+        const idx = state.purchaseOrders.findIndex((p) => p.id === poId);
+        if (idx === -1) {
+          return { nextState: state, result: null };
+        }
+        if (
+          state.invoices.some((inv) => inv.id === body.billId) ||
+          state.journalEntries.some((je) => je.id === entryId)
+        ) {
+          throw new ProposalStateError(`Bill id "${body.billId}" already exists`);
+        }
+
+        const matchLines = body.lines.map((l) => ({
+          lineId: l.lineId,
+          billedQty: toDecimalString(l.billedQty),
+          billedUnitPrice: createMoney(
+            BigInt(l.billedUnitPriceMinor),
+            state.currency,
+            state.scale,
+          ),
+        }));
+
+        const matched = createMatchedVendorBill(
+          state.purchaseOrders[idx]!,
+          body.billId,
+          body.issueDate,
+          matchLines,
+          {
+            maxPriceVarianceBps: body.maxPriceVarianceBps,
+            ...(body.allowOverReceiptBilling !== undefined
+              ? { allowOverReceiptBilling: body.allowOverReceiptBilling }
+              : {}),
+          },
         );
+
+        const posted = postInvoice(
+          matched.draftBill,
+          body.issueDate,
+          state.postingAccounts,
+          state.fiscalPeriods,
+          entryId,
+        );
+
+        const nextPos = state.purchaseOrders.map((p, i) =>
+          i === idx ? matched.order : p,
+        );
+        const nextEntries = [...state.journalEntries, posted.entry];
+        const nextAudit = appendAudit(
+          state.auditChain,
+          "purchase_order",
+          poId,
+          ctxOrErr.actorId,
+          "three_way_match_bill",
+          { billId: posted.invoice.id, entryId: posted.entry.id, status: matched.match.status },
+        );
+        const nextState: WorkspaceState = {
+          ...state,
+          purchaseOrders: nextPos,
+          invoices: [...state.invoices, posted.invoice],
+          journalEntries: nextEntries,
+          auditChain: nextAudit,
+        };
+        return {
+          nextState,
+          newJournalEntries: [posted.entry],
+          result: {
+            order: matched.order,
+            bill: posted.invoice,
+            entry: posted.entry,
+            match: matched.match,
+            trialBalance: computeTrialBalance(nextState.journalEntries),
+            auditChainValid: verifyAuditChain(nextState.auditChain),
+          },
+        };
+      });
+
+      if (outcome === null) {
+        return c.json({ error: `PurchaseOrder "${poId}" not found` }, 404);
       }
-
-      const matchLines = body.lines.map((l) => ({
-        lineId: l.lineId,
-        billedQty: toDecimalString(l.billedQty),
-        billedUnitPrice: createMoney(
-          BigInt(l.billedUnitPriceMinor),
-          state.currency,
-          state.scale,
-        ),
-      }));
-
-      const matched = createMatchedVendorBill(
-        state.purchaseOrders[idx]!,
-        body.billId,
-        body.issueDate,
-        matchLines,
-        {
-          maxPriceVarianceBps: body.maxPriceVarianceBps,
-          ...(body.allowOverReceiptBilling !== undefined
-            ? { allowOverReceiptBilling: body.allowOverReceiptBilling }
-            : {}),
-        },
-      );
-
-      const posted = postInvoice(
-        matched.draftBill,
-        body.issueDate,
-        state.postingAccounts,
-        state.fiscalPeriods,
-        entryId,
-      );
-
-      const nextPos = state.purchaseOrders.map((p, i) =>
-        i === idx ? matched.order : p,
-      );
-      const nextEntries = [...state.journalEntries, posted.entry];
-      const nextAudit = appendAudit(
-        state.auditChain,
-        "purchase_order",
-        poId,
-        actorId,
-        "three_way_match_bill",
-        { billId: posted.invoice.id, entryId: posted.entry.id, status: matched.match.status },
-      );
-
-      state = {
-        ...state,
-        purchaseOrders: nextPos,
-        invoices: [...state.invoices, posted.invoice],
-        journalEntries: nextEntries,
-        auditChain: nextAudit,
-      };
-
-      return c.json(
-        toJsonSafe({
-          order: matched.order,
-          bill: posted.invoice,
-          entry: posted.entry,
-          match: matched.match,
-          trialBalance: computeTrialBalance(state.journalEntries),
-          auditChainValid: verifyAuditChain(state.auditChain),
-        }),
-      );
+      return c.json(toJsonSafe(outcome));
     } catch (err) {
       return mapDomainError(c, err);
     }
@@ -1131,9 +1195,9 @@ export function createOzenoApp(options?: OzenoAppOptions): OzenoServerInstance {
 
   /* ---- AI Agents: SAVEPOINT Staging & Optimistic Approval ---- */
   app.post("/api/v1/agents/proposals", async (c) => {
-    const scopeError = assertRequestScope(c, state);
-    if (scopeError) {
-      return scopeError;
+    const ctxOrErr = extractRequestContext(c);
+    if (ctxOrErr instanceof Response) {
+      return ctxOrErr;
     }
 
     try {
@@ -1144,42 +1208,24 @@ export function createOzenoApp(options?: OzenoAppOptions): OzenoServerInstance {
           'Autopilot mode is disabled by policy; use "shadow" or "copilot"',
         );
       }
-      const before = structuredClone(body.before);
-      const sandbox = runInSavepointSandbox(before, body.mode, body.actorId, () =>
-        structuredClone(body.after),
-      );
 
-      const stored: StoredProposal = {
-        id: sandbox.proposal.id,
+      const outcome = await store.stageProposal(ctxOrErr, {
         domain: body.domain,
         title: body.title,
-        currentState: sandbox.state,
-        proposal: sandbox.proposal,
-      };
-
-      const nextAudit = appendAudit(
-        state.auditChain,
-        "agent_proposal",
-        stored.id,
-        body.actorId,
-        `stage_${body.mode}`,
-        { epistemicState: stored.proposal.epistemicState, rolledBack: sandbox.rolledBack },
-      );
-
-      state = {
-        ...state,
-        proposals: [stored, ...state.proposals],
-        auditChain: nextAudit,
-      };
+        mode: body.mode,
+        actorId: body.actorId,
+        before: body.before,
+        after: body.after,
+      });
 
       return c.json(
         toJsonSafe({
-          id: stored.id,
-          domain: stored.domain,
-          title: stored.title,
-          rolledBack: sandbox.rolledBack,
-          proposal: stored.proposal,
-          auditChainValid: verifyAuditChain(state.auditChain),
+          id: outcome.stored.id,
+          domain: outcome.stored.domain,
+          title: outcome.stored.title,
+          rolledBack: outcome.rolledBack,
+          proposal: outcome.stored.proposal,
+          auditChainValid: outcome.auditChainValid,
         }),
         201,
       );
@@ -1189,52 +1235,27 @@ export function createOzenoApp(options?: OzenoAppOptions): OzenoServerInstance {
   });
 
   app.post("/api/v1/agents/proposals/:id/approve", async (c) => {
-    const scopeError = assertRequestScope(c, state);
-    if (scopeError) {
-      return scopeError;
+    const ctxOrErr = extractRequestContext(c);
+    if (ctxOrErr instanceof Response) {
+      return ctxOrErr;
     }
 
     try {
       const propId = c.req.param("id");
-      const idx = state.proposals.findIndex((p) => p.id === propId);
-      if (idx === -1) {
-        return c.json({ error: `Proposal "${propId}" not found` }, 404);
-      }
       const rawBody: unknown = await c.req.json();
       const body = ApproveProposalSchema.parse(rawBody);
-      const stored = state.proposals[idx]!;
 
-      const approved = approveProposal(stored.currentState, stored.proposal);
-      const updatedStored: StoredProposal = {
-        ...stored,
-        currentState: approved.state,
-        proposal: approved.proposal,
-      };
-
-      const nextProposals = state.proposals.map((p, i) =>
-        i === idx ? updatedStored : p,
-      );
-      const nextAudit = appendAudit(
-        state.auditChain,
-        "agent_proposal",
-        propId,
-        body.approverId,
-        "approve_proposal",
-        { epistemicState: approved.proposal.epistemicState },
-      );
-
-      state = {
-        ...state,
-        proposals: nextProposals,
-        auditChain: nextAudit,
-      };
+      const outcome = await store.approveProposal(ctxOrErr, propId, body.approverId);
+      if (outcome === null) {
+        return c.json({ error: `Proposal "${propId}" not found` }, 404);
+      }
 
       return c.json(
         toJsonSafe({
           id: propId,
-          proposal: approved.proposal,
-          state: approved.state,
-          auditChainValid: verifyAuditChain(state.auditChain),
+          proposal: outcome.proposal,
+          state: outcome.state,
+          auditChainValid: outcome.auditChainValid,
         }),
       );
     } catch (err) {
@@ -1242,8 +1263,111 @@ export function createOzenoApp(options?: OzenoAppOptions): OzenoServerInstance {
     }
   });
 
+  /* ---- Catch-All for Unknown /api and /api/* Routes ---- */
+  app.all("/api", (c) => c.json({ error: "API route not found" }, 404));
+  app.all("/api/*", (c) => c.json({ error: "API route not found" }, 404));
+
+  /* ---- Optional Safe Static SPA Serving (2-Container Mode) ---- */
+  if (options?.staticDir) {
+    const rootDir = path.resolve(options.staticDir);
+    const indexPath = path.join(rootDir, "index.html");
+
+    app.get("/*", async (c) => {
+      const rawPath = c.req.path;
+      const lowerRaw = rawPath.toLowerCase();
+      if (lowerRaw.includes("%00") || lowerRaw.includes("%5c")) {
+        return c.text("Bad Request", 400);
+      }
+      let decodedPath: string;
+      try {
+        decodedPath = decodeURIComponent(rawPath);
+      } catch {
+        return c.text("Bad Request", 400);
+      }
+      if (decodedPath.includes("\0") || decodedPath.includes("\\")) {
+        return c.text("Bad Request", 400);
+      }
+      const segments = decodedPath.split("/");
+      if (segments.some((seg) => seg === "..")) {
+        return c.text("Forbidden", 403);
+      }
+
+      const relPath = decodedPath.replace(/^\/+/, "");
+      const candidate = path.resolve(rootDir, relPath.length === 0 ? "index.html" : relPath);
+      if (candidate !== rootDir && !candidate.startsWith(rootDir + path.sep)) {
+        return c.text("Forbidden", 403);
+      }
+
+      let realRoot: string;
+      try {
+        realRoot = await realpath(rootDir);
+      } catch {
+        return c.text("Not Found", 404);
+      }
+      const rootPrefix = realRoot.endsWith(path.sep) ? realRoot : realRoot + path.sep;
+
+      const tryServeFile = async (filePath: string): Promise<Response | null> => {
+        let realFile: string;
+        try {
+          realFile = await realpath(filePath);
+        } catch {
+          return null;
+        }
+        if (realFile !== realRoot && !realFile.startsWith(rootPrefix)) {
+          return new Response("Forbidden", {
+            status: 403,
+            headers: { "x-content-type-options": "nosniff" },
+          });
+        }
+        try {
+          const info = await stat(realFile);
+          if (!info.isFile()) {
+            return null;
+          }
+          const bytes = await readFile(realFile);
+          const ext = path.extname(realFile).toLowerCase();
+          const contentType = MIME_TYPES[ext] ?? "application/octet-stream";
+          const isAsset = realFile.startsWith(path.join(realRoot, "assets") + path.sep);
+          const cacheControl = isAsset
+            ? "public, max-age=31536000, immutable"
+            : ext === ".html"
+              ? "no-cache"
+              : "public, max-age=3600";
+          return new Response(new Uint8Array(bytes), {
+            status: 200,
+            headers: {
+              "content-type": contentType,
+              "cache-control": cacheControl,
+              "x-content-type-options": "nosniff",
+            },
+          });
+        } catch {
+          return null;
+        }
+      };
+
+      const direct = await tryServeFile(candidate);
+      if (direct) {
+        return direct;
+      }
+
+      // Only fall back to index.html for extensionless SPA routes
+      if (path.extname(decodedPath).length > 0) {
+        return c.text("Not Found", 404);
+      }
+      const fallback = await tryServeFile(indexPath);
+      return fallback ?? c.text("Not Found", 404);
+    });
+  }
+
   return {
     app,
-    getState: () => state,
+    store,
+    getState: () => {
+      if (store instanceof MemoryWorkspaceStore) {
+        return store.getState();
+      }
+      throw new Error("getState() is only available for MemoryWorkspaceStore");
+    },
   };
 }
