@@ -1,0 +1,699 @@
+/**
+ * @ozeno/kernel — P0 Deterministic Root Kernel (AGPLv3)
+ *
+ * Contract source of truth: specs/kernel.spec.md
+ * Invariants: Zero floating-point financial math, strict TS (zero `any`),
+ * fail-closed ACL/RLS, SAVEPOINT dry-run staging, tamper-evident audit chain.
+ */
+
+import { createHash, randomUUID } from "node:crypto";
+import { Decimal } from "decimal.js";
+import type { z } from "zod";
+
+/* -------------------------------------------------------------------------- */
+/* Internal Helpers                                                           */
+/* -------------------------------------------------------------------------- */
+
+const ISO_4217_REGEX = /^[A-Z]{3}$/;
+const DECIMAL_STRING_REGEX = /^-?\d+(?:\.\d{1,6})?$/;
+
+function canonicalJson(value: unknown): string {
+  if (typeof value === "bigint") {
+    return `{"$bigint":${JSON.stringify(value.toString())}}`;
+  }
+  if (value === null || typeof value !== "object") {
+    return JSON.stringify(value);
+  }
+  if (Array.isArray(value)) {
+    return `[${value
+      .map((item) => (item === undefined ? "null" : canonicalJson(item)))
+      .join(",")}]`;
+  }
+  const entries = Object.entries(value as Record<string, unknown>)
+    .filter(([, val]) => val !== undefined)
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  return `{${entries
+    .map(([key, val]) => `${JSON.stringify(key)}:${canonicalJson(val)}`)
+    .join(",")}}`;
+}
+
+function sha256(input: string): string {
+  return `sha256:${createHash("sha256").update(input).digest("hex")}`;
+}
+
+function assertSameCurrencyAndScale(a: Money, b: Money): void {
+  if (a.currency !== b.currency || a.scale !== b.scale) {
+    throw new CurrencyMismatchError(
+      `Expected ${a.currency} (scale ${a.scale}), got ${b.currency} (scale ${b.scale})`,
+    );
+  }
+}
+
+/* -------------------------------------------------------------------------- */
+/* 2.1 Financial Primitives (Money & Decimal)                                 */
+/* -------------------------------------------------------------------------- */
+
+export type CurrencyCode = string & { readonly __brand: "CurrencyCode" };
+
+export type DecimalString = string & { readonly __brand: "DecimalString" };
+
+export interface Money {
+  readonly minorUnits: bigint;
+  readonly currency: CurrencyCode;
+  readonly scale: number;
+}
+
+export class InvalidMoneyError extends Error {
+  constructor(message = "Invalid money or decimal value") {
+    super(message);
+    this.name = "InvalidMoneyError";
+  }
+}
+
+export class CurrencyMismatchError extends Error {
+  constructor(message = "Currency or scale mismatch") {
+    super(message);
+    this.name = "CurrencyMismatchError";
+  }
+}
+
+function assertValidCurrency(currency: string): CurrencyCode {
+  if (!ISO_4217_REGEX.test(currency)) {
+    throw new InvalidMoneyError(`Invalid ISO-4217 currency code: "${currency}"`);
+  }
+  return currency as CurrencyCode;
+}
+
+function assertValidScale(scale: number): number {
+  if (!Number.isInteger(scale) || scale < 0 || scale > 6) {
+    throw new InvalidMoneyError(`Scale must be an integer between 0 and 6, got ${scale}`);
+  }
+  return scale;
+}
+
+export function toDecimalString(input: string): DecimalString {
+  if (typeof input !== "string" || !DECIMAL_STRING_REGEX.test(input)) {
+    throw new InvalidMoneyError(
+      `Invalid decimal string "${input}" (max 6 fractional digits, no scientific notation)`,
+    );
+  }
+  const parsed = new Decimal(input);
+  if (!parsed.isFinite()) {
+    throw new InvalidMoneyError(`Non-finite decimal string "${input}"`);
+  }
+  const unsigned = input.startsWith("-") ? input.slice(1) : input;
+  const intDigits = (unsigned.split(".")[0] ?? "").replace(/^0+/, "");
+  if (intDigits.length > 14) {
+    throw new InvalidMoneyError(
+      `Decimal string "${input}" exceeds PostgreSQL NUMERIC(20, 6) limit (max 14 integer digits)`,
+    );
+  }
+  return input as DecimalString;
+}
+
+export function createMoney(
+  minorUnits: bigint,
+  currency: string,
+  scale = 2,
+): Money {
+  if (typeof minorUnits !== "bigint") {
+    throw new InvalidMoneyError("minorUnits must be a bigint");
+  }
+  const validCurrency = assertValidCurrency(currency);
+  const validScale = assertValidScale(scale);
+  return Object.freeze({
+    minorUnits,
+    currency: validCurrency,
+    scale: validScale,
+  });
+}
+
+export function addMoney(a: Money, b: Money): Money {
+  assertSameCurrencyAndScale(a, b);
+  return createMoney(a.minorUnits + b.minorUnits, a.currency, a.scale);
+}
+
+export function subtractMoney(a: Money, b: Money): Money {
+  assertSameCurrencyAndScale(a, b);
+  return createMoney(a.minorUnits - b.minorUnits, a.currency, a.scale);
+}
+
+export function allocateMoney(
+  total: Money,
+  weights: readonly bigint[],
+): readonly Money[] {
+  if (weights.length === 0) {
+    throw new InvalidMoneyError("Allocation weights must be non-empty");
+  }
+  let weightSum = 0n;
+  for (const w of weights) {
+    if (w <= 0n) {
+      throw new InvalidMoneyError("Allocation weights must be strictly positive");
+    }
+    weightSum += w;
+  }
+
+  const shares: bigint[] = [];
+  let allocated = 0n;
+  for (const w of weights) {
+    const share = (total.minorUnits * w) / weightSum;
+    shares.push(share);
+    allocated += share;
+  }
+
+  let remainder = total.minorUnits - allocated;
+  const step = remainder >= 0n ? 1n : -1n;
+  let idx = 0;
+  while (remainder !== 0n) {
+    shares[idx] = (shares[idx] ?? 0n) + step;
+    remainder -= step;
+    idx = (idx + 1) % shares.length;
+  }
+
+  return shares.map((minorUnits) => createMoney(minorUnits, total.currency, total.scale));
+}
+
+export function formatMoney(money: Money): string {
+  const isNegative = money.minorUnits < 0n;
+  const abs = isNegative ? -money.minorUnits : money.minorUnits;
+  const raw = abs.toString();
+
+  if (money.scale === 0) {
+    return isNegative ? `-${raw}` : raw;
+  }
+
+  const padded = raw.padStart(money.scale + 1, "0");
+  const intPart = padded.slice(0, padded.length - money.scale);
+  const fracPart = padded.slice(padded.length - money.scale);
+  const formatted = `${intPart}.${fracPart}`;
+  return isNegative ? `-${formatted}` : formatted;
+}
+
+export function parseMoney(
+  serialized: string,
+  currency: string,
+  scale = 2,
+): Money {
+  const validCurrency = assertValidCurrency(currency);
+  const validScale = assertValidScale(scale);
+  const pattern =
+    validScale === 0 ? /^-?\d+$/ : new RegExp(`^-?\\d+(?:\\.\\d{1,${validScale}})?$`);
+
+  if (!pattern.test(serialized)) {
+    throw new InvalidMoneyError(
+      `Invalid money string "${serialized}" for scale ${validScale}`,
+    );
+  }
+
+  const isNegative = serialized.startsWith("-");
+  const unsigned = isNegative ? serialized.slice(1) : serialized;
+  const [intPart = "0", fracPart = ""] = unsigned.split(".");
+  const normalizedFrac = fracPart.padEnd(validScale, "0");
+  const magnitude = BigInt(`${intPart}${normalizedFrac}`);
+  const minorUnits = isNegative ? -magnitude : magnitude;
+
+  return createMoney(minorUnits, validCurrency, validScale);
+}
+
+/* -------------------------------------------------------------------------- */
+/* 2.2 Double-Entry Ledger Engine                                             */
+/* -------------------------------------------------------------------------- */
+
+export interface LedgerLine {
+  readonly accountId: string;
+  readonly debit: Money;
+  readonly credit: Money;
+  readonly memo?: string;
+}
+
+export interface JournalEntry {
+  readonly id: string;
+  readonly tenantId: string;
+  readonly companyId: string;
+  readonly currency: CurrencyCode;
+  readonly lines: readonly LedgerLine[];
+  readonly postedAt: string;
+  readonly status: "posted" | "reversed";
+  readonly reversalOfId?: string;
+}
+
+export class UnbalancedEntryError extends Error {
+  constructor(message = "Journal entry debits must equal credits") {
+    super(message);
+    this.name = "UnbalancedEntryError";
+  }
+}
+
+export class InvalidLedgerLineError extends Error {
+  constructor(message = "Invalid ledger line") {
+    super(message);
+    this.name = "InvalidLedgerLineError";
+  }
+}
+
+export function validateAndPostEntry(
+  input: Omit<JournalEntry, "status" | "postedAt">,
+): JournalEntry {
+  if (
+    input.id.trim().length === 0 ||
+    input.tenantId.trim().length === 0 ||
+    input.companyId.trim().length === 0
+  ) {
+    throw new InvalidLedgerLineError(
+      "Journal entry id, tenantId, and companyId must be non-empty",
+    );
+  }
+  assertValidCurrency(input.currency);
+
+  if (input.lines.length < 2) {
+    throw new InvalidLedgerLineError("Journal entry must contain at least 2 lines");
+  }
+
+  const expectedScale = input.lines[0]!.debit.scale;
+  let debitTotal = 0n;
+  let creditTotal = 0n;
+
+  for (const line of input.lines) {
+    if (line.accountId.trim().length === 0) {
+      throw new InvalidLedgerLineError("Ledger line accountId must be non-empty");
+    }
+    if (line.debit.currency !== input.currency || line.credit.currency !== input.currency) {
+      throw new CurrencyMismatchError(
+        `Line currency must match entry currency ${input.currency}`,
+      );
+    }
+    if (line.debit.scale !== expectedScale || line.credit.scale !== expectedScale) {
+      throw new CurrencyMismatchError(
+        `All ledger lines must share scale ${expectedScale}`,
+      );
+    }
+    if (line.debit.minorUnits < 0n || line.credit.minorUnits < 0n) {
+      throw new InvalidLedgerLineError("Ledger line debit and credit must be non-negative");
+    }
+    const hasDebit = line.debit.minorUnits > 0n;
+    const hasCredit = line.credit.minorUnits > 0n;
+    if (hasDebit === hasCredit) {
+      throw new InvalidLedgerLineError(
+        "Each ledger line must have strictly one of debit > 0 or credit > 0",
+      );
+    }
+
+    debitTotal += line.debit.minorUnits;
+    creditTotal += line.credit.minorUnits;
+  }
+
+  if (debitTotal !== creditTotal) {
+    throw new UnbalancedEntryError(
+      `Debits (${debitTotal}) do not equal credits (${creditTotal})`,
+    );
+  }
+
+  return Object.freeze({
+    ...input,
+    lines: Object.freeze(input.lines.map((line) => Object.freeze({ ...line }))),
+    postedAt: new Date().toISOString(),
+    status: "posted" as const,
+  });
+}
+
+export function reverseJournalEntry(
+  entry: JournalEntry,
+  reversalId: string,
+): JournalEntry {
+  if (entry.status === "reversed") {
+    throw new InvalidLedgerLineError("Cannot reverse an already-reversed journal entry");
+  }
+  if (reversalId.trim().length === 0) {
+    throw new InvalidLedgerLineError("Reversal journal entry id must be non-empty");
+  }
+
+  const reversedLines = entry.lines.map((line) =>
+    Object.freeze({
+      ...line,
+      debit: line.credit,
+      credit: line.debit,
+    }),
+  );
+
+  return validateAndPostEntry({
+    id: reversalId,
+    tenantId: entry.tenantId,
+    companyId: entry.companyId,
+    currency: entry.currency,
+    lines: reversedLines,
+    reversalOfId: entry.id,
+  });
+}
+
+/* -------------------------------------------------------------------------- */
+/* 2.3 Layer 0 ACL / RLS & agent_principal                                    */
+/* -------------------------------------------------------------------------- */
+
+export type PermissionAction =
+  | "read"
+  | "create"
+  | "update"
+  | "delete"
+  | "approve"
+  | "simulate"
+  | "propose"
+  | "audit";
+
+export interface SecurityContext {
+  readonly tenantId: string;
+  readonly companyId: string;
+  readonly actorType: "human" | "agent";
+  readonly actorId: string;
+  readonly grantedPermissions: ReadonlyMap<string, ReadonlySet<PermissionAction>>;
+}
+
+export interface AgentManifest {
+  readonly agentId: string;
+  readonly allowedPermissions: ReadonlyMap<string, ReadonlySet<PermissionAction>>;
+}
+
+export class TenantIsolationError extends Error {
+  constructor(message = "Cross-tenant or cross-company access denied") {
+    super(message);
+    this.name = "TenantIsolationError";
+  }
+}
+
+export class PermissionDeniedError extends Error {
+  constructor(message = "Permission denied") {
+    super(message);
+    this.name = "PermissionDeniedError";
+  }
+}
+
+export function deriveAgentContext(
+  human: SecurityContext,
+  manifest: AgentManifest,
+): SecurityContext {
+  const intersected = new Map<string, ReadonlySet<PermissionAction>>();
+
+  for (const [resource, agentActions] of manifest.allowedPermissions.entries()) {
+    const humanActions = human.grantedPermissions.get(resource);
+    if (!humanActions) {
+      continue;
+    }
+    const allowed = new Set<PermissionAction>();
+    for (const action of agentActions) {
+      if (humanActions.has(action)) {
+        allowed.add(action);
+      }
+    }
+    if (allowed.size > 0) {
+      intersected.set(resource, allowed);
+    }
+  }
+
+  return Object.freeze({
+    tenantId: human.tenantId,
+    companyId: human.companyId,
+    actorType: "agent" as const,
+    actorId: manifest.agentId,
+    grantedPermissions: intersected,
+  });
+}
+
+export function hasPermission(
+  ctx: SecurityContext,
+  resource: string,
+  action: PermissionAction,
+): boolean {
+  const actions = ctx.grantedPermissions.get(resource);
+  return actions ? actions.has(action) : false;
+}
+
+export function assertTenantScope(
+  ctx: SecurityContext,
+  record: { readonly tenantId: string; readonly companyId: string },
+): void {
+  if (
+    ctx.tenantId.trim().length === 0 ||
+    ctx.companyId.trim().length === 0 ||
+    record.tenantId.trim().length === 0 ||
+    record.companyId.trim().length === 0
+  ) {
+    throw new TenantIsolationError(
+      "Tenant and company identifiers must be non-empty",
+    );
+  }
+  if (record.tenantId !== ctx.tenantId || record.companyId !== ctx.companyId) {
+    throw new TenantIsolationError(
+      `Access denied for actor ${ctx.actorId} (${ctx.tenantId}/${ctx.companyId}) to record (${record.tenantId}/${record.companyId})`,
+    );
+  }
+}
+
+/* -------------------------------------------------------------------------- */
+/* 2.4 Postgres SAVEPOINT Diff & AgentProposal Sandbox                        */
+/* -------------------------------------------------------------------------- */
+
+export type ExecutionMode = "shadow" | "copilot" | "autopilot";
+
+export interface AgentProposal<T = Record<string, unknown>> {
+  readonly id: string;
+  readonly mode: ExecutionMode;
+  readonly status: "pending" | "committed" | "rejected";
+  readonly epistemicState: "zenith_indigo" | "ozeno_jade";
+  readonly before: T;
+  readonly after: T;
+  readonly expectedVersionHash: string;
+  readonly actorId: string;
+}
+
+export class OptimisticLockError extends Error {
+  constructor(message = "Record version hash mismatch") {
+    super(message);
+    this.name = "OptimisticLockError";
+  }
+}
+
+export class ProposalStateError extends Error {
+  constructor(message = "Proposal cannot transition from its current state") {
+    super(message);
+    this.name = "ProposalStateError";
+  }
+}
+
+export interface SandboxResult<T> {
+  readonly state: T;
+  readonly proposal: AgentProposal<T>;
+  readonly rolledBack: boolean;
+}
+
+export function computeVersionHash(state: Record<string, unknown>): string {
+  return sha256(canonicalJson(state));
+}
+
+export function runInSavepointSandbox<T extends Record<string, unknown>>(
+  currentState: T,
+  mode: ExecutionMode,
+  actorId: string,
+  mutate: (draft: T) => T,
+): SandboxResult<T> {
+  const before = structuredClone(currentState);
+  const expectedVersionHash = computeVersionHash(before);
+  const draft = structuredClone(currentState);
+
+  // If mutate throws, original currentState remains completely untouched (SAVEPOINT rollback).
+  const after = structuredClone(mutate(draft));
+
+  const isAutopilot = mode === "autopilot";
+  const proposal: AgentProposal<T> = Object.freeze({
+    id: randomUUID(),
+    mode,
+    status: isAutopilot ? "committed" : "pending",
+    epistemicState: isAutopilot ? "ozeno_jade" : "zenith_indigo",
+    before,
+    after,
+    expectedVersionHash,
+    actorId,
+  });
+
+  return Object.freeze({
+    state: isAutopilot ? after : before,
+    proposal,
+    rolledBack: !isAutopilot,
+  });
+}
+
+export function approveProposal<T extends Record<string, unknown>>(
+  currentState: T,
+  proposal: AgentProposal<T>,
+): { readonly state: T; readonly proposal: AgentProposal<T> } {
+  if (proposal.status !== "pending") {
+    throw new ProposalStateError(
+      `Cannot approve proposal in status "${proposal.status}"`,
+    );
+  }
+
+  const currentHash = computeVersionHash(currentState);
+  if (currentHash !== proposal.expectedVersionHash) {
+    throw new OptimisticLockError(
+      `Expected version hash ${proposal.expectedVersionHash}, got ${currentHash}`,
+    );
+  }
+
+  return Object.freeze({
+    state: structuredClone(proposal.after),
+    proposal: Object.freeze({
+      ...proposal,
+      status: "committed" as const,
+      epistemicState: "ozeno_jade" as const,
+    }),
+  });
+}
+
+/* -------------------------------------------------------------------------- */
+/* 2.5 Declarative Zenblock Registry & MCP Tool Compiler                      */
+/* -------------------------------------------------------------------------- */
+
+export interface ZenblockDefinition<S extends z.ZodRawShape = z.ZodRawShape> {
+  readonly name: string;
+  readonly version: string;
+  readonly schema: z.ZodObject<S>;
+  readonly permissions: readonly PermissionAction[];
+}
+
+export interface CompiledMcpTool {
+  readonly name: string;
+  readonly resource: string;
+  readonly requiredAction: PermissionAction;
+  readonly inputSchema: z.ZodType<unknown>;
+}
+
+const MCP_ACTION_MAP: ReadonlyArray<{
+  readonly suffix: string;
+  readonly action: PermissionAction;
+}> = [
+  { suffix: "query", action: "read" },
+  { suffix: "simulate", action: "simulate" },
+  { suffix: "propose", action: "propose" },
+  { suffix: "audit", action: "audit" },
+];
+
+export function compileZenblockMcpTools(
+  block: ZenblockDefinition,
+): readonly CompiledMcpTool[] {
+  const allowed = new Set(block.permissions);
+  const tools: CompiledMcpTool[] = [];
+
+  for (const mapping of MCP_ACTION_MAP) {
+    if (allowed.has(mapping.action)) {
+      tools.push(
+        Object.freeze({
+          name: `${block.name}.${mapping.suffix}`,
+          resource: block.name,
+          requiredAction: mapping.action,
+          inputSchema: block.schema,
+        }),
+      );
+    }
+  }
+
+  return Object.freeze(tools);
+}
+
+export function invokeMcpTool<TOutput>(
+  ctx: SecurityContext,
+  tool: CompiledMcpTool,
+  input: unknown,
+  execute: (parsed: unknown) => TOutput,
+): TOutput {
+  if (!hasPermission(ctx, tool.resource, tool.requiredAction)) {
+    throw new PermissionDeniedError(
+      `Actor ${ctx.actorId} lacks "${tool.requiredAction}" permission on "${tool.resource}"`,
+    );
+  }
+  const parsed = tool.inputSchema.parse(input);
+  return execute(parsed);
+}
+
+/* -------------------------------------------------------------------------- */
+/* 2.6 Omnichannel Record Timeline & Audit Hash Chain                         */
+/* -------------------------------------------------------------------------- */
+
+export type MessageVisibility = "public_reply" | "internal_note";
+
+export interface RecordMessage {
+  readonly id: string;
+  readonly recordId: string;
+  readonly visibility: MessageVisibility;
+  readonly body: string;
+  readonly createdAt: string;
+}
+
+export interface AuditEvent {
+  readonly seq: number;
+  readonly entity: string;
+  readonly recordId: string;
+  readonly actorId: string;
+  readonly action: string;
+  readonly payloadHash: string;
+  readonly prevHash: string;
+  readonly hash: string;
+  readonly createdAt: string;
+}
+
+const GENESIS_HASH = "sha256:0000000000000000000000000000000000000000000000000000000000000000";
+
+function computeAuditEventHash(
+  event: Omit<AuditEvent, "hash">,
+): string {
+  return sha256(
+    canonicalJson({
+      seq: event.seq,
+      entity: event.entity,
+      recordId: event.recordId,
+      actorId: event.actorId,
+      action: event.action,
+      payloadHash: event.payloadHash,
+      prevHash: event.prevHash,
+      createdAt: event.createdAt,
+    }),
+  );
+}
+
+export function filterMessagesForAudience(
+  messages: readonly RecordMessage[],
+  audience: "internal" | "external_portal",
+): readonly RecordMessage[] {
+  if (audience === "internal") {
+    return Object.freeze([...messages]);
+  }
+  return Object.freeze(messages.filter((m) => m.visibility === "public_reply"));
+}
+
+export function appendAuditEvent(
+  chain: readonly AuditEvent[],
+  event: Omit<AuditEvent, "seq" | "prevHash" | "hash">,
+): readonly AuditEvent[] {
+  const prev = chain[chain.length - 1];
+  const seq = prev ? prev.seq + 1 : 1;
+  const prevHash = prev ? prev.hash : GENESIS_HASH;
+  const unsigned = { ...event, seq, prevHash };
+  const hash = computeAuditEventHash(unsigned);
+  return Object.freeze([...chain, Object.freeze({ ...unsigned, hash })]);
+}
+
+export function verifyAuditChain(chain: readonly AuditEvent[]): boolean {
+  let expectedPrevHash = GENESIS_HASH;
+  for (let i = 0; i < chain.length; i++) {
+    const event = chain[i];
+    if (!event) {
+      return false;
+    }
+    if (event.seq !== i + 1 || event.prevHash !== expectedPrevHash) {
+      return false;
+    }
+    const { hash, ...unsigned } = event;
+    if (computeAuditEventHash(unsigned) !== hash) {
+      return false;
+    }
+    expectedPrevHash = hash;
+  }
+  return true;
+}

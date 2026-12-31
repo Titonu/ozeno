@@ -10,8 +10,13 @@
     "node": ">=24.0.0"
   },
   "scripts": {
-    "typecheck": "echo 'Pre-Alpha: workspace packages not yet initialized'",
+    "typecheck": "pnpm -r run typecheck",
     "lint": "echo 'Pre-Alpha: linter not yet initialized'",
-    "test": "echo 'Pre-Alpha: test suite not yet initialized'"
+    "test": "pnpm -r run test"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "esbuild"
+    ]
   }
 }

@@ -1,0 +1,588 @@
+import fc from "fast-check";
+import { describe, expect, it } from "vitest";
+import { z } from "zod";
+import {
+  addMoney,
+  allocateMoney,
+  appendAuditEvent,
+  approveProposal,
+  assertTenantScope,
+  compileZenblockMcpTools,
+  computeVersionHash,
+  createMoney,
+  CurrencyMismatchError,
+  deriveAgentContext,
+  filterMessagesForAudience,
+  formatMoney,
+  hasPermission,
+  InvalidLedgerLineError,
+  InvalidMoneyError,
+  invokeMcpTool,
+  OptimisticLockError,
+  parseMoney,
+  PermissionDeniedError,
+  ProposalStateError,
+  reverseJournalEntry,
+  runInSavepointSandbox,
+  subtractMoney,
+  TenantIsolationError,
+  toDecimalString,
+  UnbalancedEntryError,
+  validateAndPostEntry,
+  verifyAuditChain,
+  type AgentManifest,
+  type AuditEvent,
+  type PermissionAction,
+  type RecordMessage,
+  type SecurityContext,
+} from "../src/index.js";
+
+describe("2.1 Financial Primitives (I-FIN-*)", () => {
+  it("I-FIN-01: rejects invalid currency codes, scales, and decimal strings", () => {
+    expect(() => createMoney(100n, "usd", 2)).toThrow(InvalidMoneyError);
+    expect(() => createMoney(100n, "US", 2)).toThrow(InvalidMoneyError);
+    expect(() => createMoney(100n, "123", 2)).toThrow(InvalidMoneyError);
+    expect(() => createMoney(100n, "USD", -1)).toThrow(InvalidMoneyError);
+    expect(() => createMoney(100n, "USD", 7)).toThrow(InvalidMoneyError);
+    expect(() => createMoney(100n, "USD", 1.5)).toThrow(InvalidMoneyError);
+
+    expect(toDecimalString("123.456789")).toBe("123.456789");
+    expect(toDecimalString("99999999999999.999999")).toBe("99999999999999.999999");
+    expect(() => toDecimalString("100000000000000")).toThrow(InvalidMoneyError);
+    expect(() => toDecimalString("123.4567890")).toThrow(InvalidMoneyError);
+    expect(() => toDecimalString("NaN")).toThrow(InvalidMoneyError);
+    expect(() => toDecimalString("Infinity")).toThrow(InvalidMoneyError);
+    expect(() => toDecimalString("1e5")).toThrow(InvalidMoneyError);
+  });
+
+  it("I-FIN-02: rejects add/subtract across mismatched currencies or scales", () => {
+    const usd = createMoney(1000n, "USD", 2);
+    const idr = createMoney(1000n, "IDR", 2);
+    const usdScale4 = createMoney(1000n, "USD", 4);
+
+    expect(() => addMoney(usd, idr)).toThrow(CurrencyMismatchError);
+    expect(() => subtractMoney(usd, usdScale4)).toThrow(CurrencyMismatchError);
+  });
+
+  it("I-FIN-03: allocateMoney conserves exact minor units for all weights", () => {
+    fc.assert(
+      fc.property(
+        fc.bigInt({ min: -10_000_000n, max: 10_000_000n }),
+        fc.array(fc.bigInt({ min: 1n, max: 1000n }), { minLength: 1, maxLength: 8 }),
+        (amount, weights) => {
+          const total = createMoney(amount, "USD", 2);
+          const parts = allocateMoney(total, weights);
+          const sum = parts.reduce((acc, part) => acc + part.minorUnits, 0n);
+
+          expect(parts).toHaveLength(weights.length);
+          expect(sum).toBe(total.minorUnits);
+        },
+      ),
+      { numRuns: 1000 },
+    );
+  });
+
+  it("I-FIN-04: formatMoney / parseMoney round-trips identically", () => {
+    fc.assert(
+      fc.property(
+        fc.bigInt({ min: -999_999_999_999n, max: 999_999_999_999n }),
+        fc.integer({ min: 0, max: 6 }),
+        (minorUnits, scale) => {
+          const money = createMoney(minorUnits, "USD", scale);
+          const roundTripped = parseMoney(formatMoney(money), "USD", scale);
+          expect(roundTripped).toEqual(money);
+        },
+      ),
+      { numRuns: 1000 },
+    );
+  });
+});
+
+describe("2.2 Double-Entry Ledger Engine (I-LED-*)", () => {
+  it("I-LED-01: accepts balanced multi-line entries and rejects unbalanced ones", () => {
+    fc.assert(
+      fc.property(
+        fc.array(fc.bigInt({ min: 1n, max: 1_000_000n }), { minLength: 1, maxLength: 5 }),
+        (amounts) => {
+          const total = amounts.reduce((sum, v) => sum + v, 0n);
+          const zero = createMoney(0n, "USD", 2);
+          const lines = [
+            ...amounts.map((amount, idx) => ({
+              accountId: `expense:${idx}`,
+              debit: createMoney(amount, "USD", 2),
+              credit: zero,
+            })),
+            {
+              accountId: "cash:main",
+              debit: zero,
+              credit: createMoney(total, "USD", 2),
+            },
+          ];
+
+          const posted = validateAndPostEntry({
+            id: "je-1",
+            tenantId: "tenant-a",
+            companyId: "co-1",
+            currency: createMoney(0n, "USD", 2).currency,
+            lines,
+          });
+
+          const debitSum = posted.lines.reduce((s, l) => s + l.debit.minorUnits, 0n);
+          const creditSum = posted.lines.reduce((s, l) => s + l.credit.minorUnits, 0n);
+          expect(debitSum).toBe(creditSum);
+          expect(posted.status).toBe("posted");
+        },
+      ),
+      { numRuns: 1000 },
+    );
+
+    const zero = createMoney(0n, "USD", 2);
+    expect(() =>
+      validateAndPostEntry({
+        id: "je-unbalanced",
+        tenantId: "tenant-a",
+        companyId: "co-1",
+        currency: zero.currency,
+        lines: [
+          { accountId: "ar", debit: createMoney(500n, "USD", 2), credit: zero },
+          { accountId: "rev", debit: zero, credit: createMoney(499n, "USD", 2) },
+        ],
+      }),
+    ).toThrow(UnbalancedEntryError);
+  });
+
+  it("I-LED-02: rejects two-sided, zero-value, negative, and <2-line entries", () => {
+    const zero = createMoney(0n, "USD", 2);
+    const hundred = createMoney(100n, "USD", 2);
+
+    // Balanced (debits 200 === credits 200) but violates one-sided line rule
+    expect(() =>
+      validateAndPostEntry({
+        id: "je-two-sided",
+        tenantId: "tenant-a",
+        companyId: "co-1",
+        currency: zero.currency,
+        lines: [
+          { accountId: "ar", debit: hundred, credit: hundred },
+          { accountId: "rev", debit: hundred, credit: hundred },
+        ],
+      }),
+    ).toThrow(InvalidLedgerLineError);
+
+    // Balanced entry containing a zero-value line
+    expect(() =>
+      validateAndPostEntry({
+        id: "je-zero-line",
+        tenantId: "tenant-a",
+        companyId: "co-1",
+        currency: zero.currency,
+        lines: [
+          { accountId: "ar", debit: hundred, credit: zero },
+          { accountId: "rev", debit: zero, credit: hundred },
+          { accountId: "noop", debit: zero, credit: zero },
+        ],
+      }),
+    ).toThrow(InvalidLedgerLineError);
+
+    // Negative minor units
+    expect(() =>
+      validateAndPostEntry({
+        id: "je-negative",
+        tenantId: "tenant-a",
+        companyId: "co-1",
+        currency: zero.currency,
+        lines: [
+          { accountId: "ar", debit: createMoney(-100n, "USD", 2), credit: zero },
+          { accountId: "rev", debit: zero, credit: createMoney(-100n, "USD", 2) },
+        ],
+      }),
+    ).toThrow(InvalidLedgerLineError);
+
+    // Fewer than 2 lines
+    expect(() =>
+      validateAndPostEntry({
+        id: "je-one-line",
+        tenantId: "tenant-a",
+        companyId: "co-1",
+        currency: zero.currency,
+        lines: [{ accountId: "ar", debit: zero, credit: zero }],
+      }),
+    ).toThrow(InvalidLedgerLineError);
+
+    // Blank accountId
+    expect(() =>
+      validateAndPostEntry({
+        id: "je-blank-account",
+        tenantId: "tenant-a",
+        companyId: "co-1",
+        currency: zero.currency,
+        lines: [
+          { accountId: "   ", debit: hundred, credit: zero },
+          { accountId: "rev", debit: zero, credit: hundred },
+        ],
+      }),
+    ).toThrow(InvalidLedgerLineError);
+
+    // Blank tenantId
+    expect(() =>
+      validateAndPostEntry({
+        id: "je-blank-tenant",
+        tenantId: "",
+        companyId: "co-1",
+        currency: zero.currency,
+        lines: [
+          { accountId: "ar", debit: hundred, credit: zero },
+          { accountId: "rev", debit: zero, credit: hundred },
+        ],
+      }),
+    ).toThrow(InvalidLedgerLineError);
+  });
+
+  it("I-LED-03: rejects lines with mismatched currency or cross-line scale", () => {
+    const usd = createMoney(0n, "USD", 2);
+    const eurHundred = createMoney(100n, "EUR", 2);
+    const eurZero = createMoney(0n, "EUR", 2);
+
+    expect(() =>
+      validateAndPostEntry({
+        id: "je-mixed-ccy",
+        tenantId: "tenant-a",
+        companyId: "co-1",
+        currency: usd.currency,
+        lines: [
+          { accountId: "ar", debit: eurHundred, credit: eurZero },
+          { accountId: "rev", debit: eurZero, credit: eurHundred },
+        ],
+      }),
+    ).toThrow(CurrencyMismatchError);
+
+    // Cross-line scale mismatch: $1.00 debit (scale 2) vs $0.01 credit (scale 4)
+    expect(() =>
+      validateAndPostEntry({
+        id: "je-mixed-scale",
+        tenantId: "tenant-a",
+        companyId: "co-1",
+        currency: usd.currency,
+        lines: [
+          {
+            accountId: "ar",
+            debit: createMoney(100n, "USD", 2),
+            credit: createMoney(0n, "USD", 2),
+          },
+          {
+            accountId: "rev",
+            debit: createMoney(0n, "USD", 4),
+            credit: createMoney(100n, "USD", 4),
+          },
+        ],
+      }),
+    ).toThrow(CurrencyMismatchError);
+  });
+
+  it("I-LED-04: reversing a posted entry nets every account balance to zero", () => {
+    const zero = createMoney(0n, "USD", 2);
+    const posted = validateAndPostEntry({
+      id: "je-orig",
+      tenantId: "tenant-a",
+      companyId: "co-1",
+      currency: zero.currency,
+      lines: [
+        { accountId: "ar", debit: createMoney(12500n, "USD", 2), credit: zero },
+        { accountId: "rev", debit: zero, credit: createMoney(12500n, "USD", 2) },
+      ],
+    });
+
+    const reversal = reverseJournalEntry(posted, "je-rev");
+    expect(reversal.reversalOfId).toBe(posted.id);
+
+    const net = new Map<string, bigint>();
+    for (const line of [...posted.lines, ...reversal.lines]) {
+      const prev = net.get(line.accountId) ?? 0n;
+      net.set(line.accountId, prev + line.debit.minorUnits - line.credit.minorUnits);
+    }
+
+    for (const balance of net.values()) {
+      expect(balance).toBe(0n);
+    }
+
+    expect(() =>
+      reverseJournalEntry({ ...posted, status: "reversed" }, "je-rev-2"),
+    ).toThrow(InvalidLedgerLineError);
+  });
+});
+
+describe("2.3 Layer 0 ACL / RLS & agent_principal (I-ACL-*)", () => {
+  const allActions: readonly PermissionAction[] = [
+    "read",
+    "create",
+    "update",
+    "delete",
+    "approve",
+    "simulate",
+    "propose",
+    "audit",
+  ];
+
+  it("I-ACL-01: agent_principal never exceeds spawning human permissions", () => {
+    fc.assert(
+      fc.property(
+        fc.subarray([...allActions]),
+        fc.subarray([...allActions]),
+        (humanActions, agentActions) => {
+          const human: SecurityContext = {
+            tenantId: "tenant-a",
+            companyId: "co-1",
+            actorType: "human",
+            actorId: "user-1",
+            grantedPermissions: new Map([["invoice", new Set(humanActions)]]),
+          };
+          const manifest: AgentManifest = {
+            agentId: "agent-1",
+            allowedPermissions: new Map([["invoice", new Set(agentActions)]]),
+          };
+
+          const effective = deriveAgentContext(human, manifest);
+          const humanSet = new Set(humanActions);
+          const agentSet = new Set(agentActions);
+
+          for (const action of allActions) {
+            expect(hasPermission(effective, "invoice", action)).toBe(
+              humanSet.has(action) && agentSet.has(action),
+            );
+          }
+          expect(hasPermission(effective, "unknown_resource", "read")).toBe(false);
+        },
+      ),
+      { numRuns: 1000 },
+    );
+  });
+
+  it("I-ACL-02: denies cross-tenant and cross-company record access", () => {
+    const human: SecurityContext = {
+      tenantId: "tenant-a",
+      companyId: "co-1",
+      actorType: "human",
+      actorId: "user-1",
+      grantedPermissions: new Map([["invoice", new Set(["read"])]]),
+    };
+
+    expect(() =>
+      assertTenantScope(human, { tenantId: "tenant-b", companyId: "co-1" }),
+    ).toThrow(TenantIsolationError);
+    expect(() =>
+      assertTenantScope(human, { tenantId: "tenant-a", companyId: "co-2" }),
+    ).toThrow(TenantIsolationError);
+
+    const blankCtx: SecurityContext = {
+      tenantId: "",
+      companyId: "co-1",
+      actorType: "human",
+      actorId: "user-blank",
+      grantedPermissions: new Map([["invoice", new Set(["read"])]]),
+    };
+    expect(() =>
+      assertTenantScope(blankCtx, { tenantId: "", companyId: "co-1" }),
+    ).toThrow(TenantIsolationError);
+  });
+
+  it("I-ACL-03: fails closed when resource or action is absent", () => {
+    const emptyCtx: SecurityContext = {
+      tenantId: "tenant-a",
+      companyId: "co-1",
+      actorType: "human",
+      actorId: "user-empty",
+      grantedPermissions: new Map(),
+    };
+    const readOnlyCtx: SecurityContext = {
+      tenantId: "tenant-a",
+      companyId: "co-1",
+      actorType: "human",
+      actorId: "user-ro",
+      grantedPermissions: new Map([["invoice", new Set(["read"])]]),
+    };
+
+    expect(hasPermission(emptyCtx, "invoice", "read")).toBe(false);
+    expect(hasPermission(readOnlyCtx, "invoice", "delete")).toBe(false);
+    expect(hasPermission(readOnlyCtx, "invoice", "approve")).toBe(false);
+  });
+});
+
+describe("2.4 Postgres SAVEPOINT Diff & AgentProposal Sandbox (I-SAV-*)", () => {
+  it("I-SAV-01: shadow and copilot roll back, thrown errors propagate cleanly, autopilot commits", () => {
+    const initial = { id: "inv-1", totalMinor: "10000" };
+    for (const mode of ["shadow", "copilot"] as const) {
+      const res = runInSavepointSandbox(initial, mode, "agent-1", (draft) => ({
+        ...draft,
+        totalMinor: "12000",
+      }));
+
+      expect(res.rolledBack).toBe(true);
+      expect(res.state).toEqual(initial);
+      expect(res.proposal.status).toBe("pending");
+      expect(res.proposal.epistemicState).toBe("zenith_indigo");
+      expect(res.proposal.before).toEqual(initial);
+      expect(res.proposal.after).toEqual({ id: "inv-1", totalMinor: "12000" });
+    }
+
+    const beforeErr = { ...initial };
+    expect(() =>
+      runInSavepointSandbox(initial, "shadow", "agent-1", (draft) => {
+        draft.totalMinor = "99999";
+        throw new Error("boom");
+      }),
+    ).toThrow("boom");
+    expect(initial).toEqual(beforeErr);
+
+    const auto = runInSavepointSandbox(initial, "autopilot", "agent-1", (draft) => ({
+      ...draft,
+      totalMinor: "12000",
+    }));
+    expect(auto.rolledBack).toBe(false);
+    expect(auto.state).toEqual({ id: "inv-1", totalMinor: "12000" });
+    expect(auto.proposal.status).toBe("committed");
+    expect(auto.proposal.epistemicState).toBe("ozeno_jade");
+  });
+
+  it("I-SAV-02: stale approval fails optimistic lock without mutating state", () => {
+    const initial = { id: "inv-1", totalMinor: "10000" };
+    const { proposal } = runInSavepointSandbox(initial, "copilot", "agent-1", (draft) => ({
+      ...draft,
+      totalMinor: "12000",
+    }));
+
+    const concurrentUpdate = { id: "inv-1", totalMinor: "15000" };
+    expect(computeVersionHash(concurrentUpdate)).not.toBe(proposal.expectedVersionHash);
+    expect(() => approveProposal(concurrentUpdate, proposal)).toThrow(OptimisticLockError);
+  });
+
+  it("I-SAV-03: approving a committed proposal throws ProposalStateError", () => {
+    const initial = { id: "inv-1", totalMinor: "10000" };
+    const { proposal } = runInSavepointSandbox(initial, "copilot", "agent-1", (draft) => ({
+      ...draft,
+      totalMinor: "12000",
+    }));
+
+    const first = approveProposal(initial, proposal);
+    expect(first.proposal.status).toBe("committed");
+    expect(first.proposal.epistemicState).toBe("ozeno_jade");
+    expect(() => approveProposal(first.state, first.proposal)).toThrow(ProposalStateError);
+  });
+
+  it("canonical version hashing: distinguishes bigint vs string, ignores undefined, sorts keys", () => {
+    expect(computeVersionHash({ amount: 100n })).not.toBe(
+      computeVersionHash({ amount: "100" }),
+    );
+    const withUndefined: Record<string, unknown> = { a: 1, b: undefined };
+    expect(computeVersionHash(withUndefined)).toBe(computeVersionHash({ a: 1 }));
+    expect(computeVersionHash({ a: 1, b: 2 })).toBe(computeVersionHash({ b: 2, a: 1 }));
+  });
+});
+
+describe("2.5 Declarative Zenblock Registry & MCP Compiler (I-MCP-*)", () => {
+  it("I-MCP-01 & I-MCP-02: compiles scoped MCP tools validated by Zod schema", () => {
+    const tools = compileZenblockMcpTools({
+      name: "invoice",
+      version: "1.0.0",
+      schema: z.object({ customerId: z.string().min(1), totalMinor: z.string().regex(/^\d+$/) }),
+      permissions: ["read", "simulate", "propose", "audit"],
+    });
+
+    expect(tools.map((t) => t.name).sort()).toEqual([
+      "invoice.audit",
+      "invoice.propose",
+      "invoice.query",
+      "invoice.simulate",
+    ]);
+
+    const proposeTool = tools.find((t) => t.name === "invoice.propose")!;
+    expect(proposeTool.requiredAction).toBe("propose");
+    expect(proposeTool.inputSchema.safeParse({ customerId: "", totalMinor: "12.5" }).success).toBe(
+      false,
+    );
+
+    const deniedCtx: SecurityContext = {
+      tenantId: "tenant-a",
+      companyId: "co-1",
+      actorType: "agent",
+      actorId: "agent-1",
+      grantedPermissions: new Map([["invoice", new Set(["read"])]]),
+    };
+    let executed = false;
+    expect(() =>
+      invokeMcpTool(deniedCtx, proposeTool, { customerId: "c-1", totalMinor: "100" }, () => {
+        executed = true;
+        return "ok";
+      }),
+    ).toThrow(PermissionDeniedError);
+    expect(executed).toBe(false);
+
+    const allowedCtx: SecurityContext = {
+      tenantId: "tenant-a",
+      companyId: "co-1",
+      actorType: "agent",
+      actorId: "agent-1",
+      grantedPermissions: new Map([["invoice", new Set(["propose"])]]),
+    };
+    expect(() =>
+      invokeMcpTool(allowedCtx, proposeTool, { customerId: "", totalMinor: "12.5" }, () => {
+        executed = true;
+        return "ok";
+      }),
+    ).toThrow(z.ZodError);
+    expect(executed).toBe(false);
+  });
+});
+
+describe("2.6 Omnichannel Record Timeline & Audit Hash Chain (I-AUD-*)", () => {
+  it("I-AUD-01: external portal never receives internal_note messages", () => {
+    const messages: readonly RecordMessage[] = [
+      {
+        id: "m-1",
+        recordId: "inv-1",
+        visibility: "public_reply",
+        body: "Sent invoice PDF",
+        createdAt: "2026-12-31T00:00:00Z",
+      },
+      {
+        id: "m-2",
+        recordId: "inv-1",
+        visibility: "internal_note",
+        body: "Verify discount margin with CFO",
+        createdAt: "2026-12-31T00:01:00Z",
+      },
+    ];
+
+    const external = filterMessagesForAudience(messages, "external_portal");
+    expect(external).toHaveLength(1);
+    expect(external[0]?.id).toBe("m-1");
+    expect(filterMessagesForAudience(messages, "internal")).toHaveLength(2);
+  });
+
+  it("I-AUD-02: audit hash chain detects any tampering", () => {
+    let chain: readonly AuditEvent[] = [];
+    chain = appendAuditEvent(chain, {
+      entity: "invoice",
+      recordId: "inv-1",
+      actorId: "user-1",
+      action: "create",
+      payloadHash: "sha256:aaa",
+      createdAt: "2026-12-31T00:00:00Z",
+    });
+    chain = appendAuditEvent(chain, {
+      entity: "invoice",
+      recordId: "inv-1",
+      actorId: "user-1",
+      action: "approve",
+      payloadHash: "sha256:bbb",
+      createdAt: "2026-12-31T00:01:00Z",
+    });
+
+    expect(verifyAuditChain(chain)).toBe(true);
+
+    const tampered: AuditEvent[] = [
+      { ...chain[0]!, action: "delete" },
+      chain[1]!,
+    ];
+    expect(verifyAuditChain(tampered)).toBe(false);
+  });
+});
