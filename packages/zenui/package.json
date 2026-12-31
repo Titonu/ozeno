@@ -1,0 +1,21 @@
+{
+  "name": "@ozeno/zenui",
+  "version": "0.0.1-prealpha",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "exports": {
+    ".": "./src/index.ts",
+    "./tokens.css": "./tokens/ozeno-tokens.css"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "fast-check": "^3.23.2",
+    "typescript": "^5.8.0",
+    "vitest": "^3.0.0"
+  }
+}
