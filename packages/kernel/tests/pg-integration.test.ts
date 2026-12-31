@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { env } from "node:process";
 import { Pool } from "pg";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
@@ -387,12 +388,13 @@ describe("PostgreSQL 17 RLS, SAVEPOINT & Ledger Integration", () => {
     // Repeatable clean slate: isolated schema owned by a non-superuser role
     await pool.query("DROP SCHEMA IF EXISTS pulse_legacy CASCADE");
     await pool.query("DROP ROLE IF EXISTS pulse_legacy_owner");
-    await pool.query("CREATE ROLE pulse_legacy_owner LOGIN");
+    const ownerPassword = randomUUID();
+    await pool.query(`CREATE ROLE pulse_legacy_owner LOGIN PASSWORD '${ownerPassword}'`);
     await pool.query("CREATE SCHEMA pulse_legacy AUTHORIZATION pulse_legacy_owner");
 
     const ownerUrl = new URL(databaseUrl);
     ownerUrl.username = "pulse_legacy_owner";
-    ownerUrl.password = "";
+    ownerUrl.password = ownerPassword;
     const ownerPool = new Pool({
       connectionString: ownerUrl.toString(),
       options: "-c search_path=pulse_legacy",
