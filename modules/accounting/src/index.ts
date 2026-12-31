@@ -617,3 +617,4 @@ export const ACCOUNTING_INVOICE_ZENBLOCK: ZenblockDefinition = {
 };
 
 export * from "./bank-reconciliation.js";
+export * from "./multi-currency-fx.js";
