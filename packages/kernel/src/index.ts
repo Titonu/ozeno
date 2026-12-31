@@ -232,6 +232,8 @@ export interface JournalEntry {
   readonly companyId: string;
   readonly currency: CurrencyCode;
   readonly lines: readonly LedgerLine[];
+  /** Business/ledger date (`YYYY-MM-DD` calendar date) the entry is posted into. */
+  readonly entryDate: string;
   readonly postedAt: string;
   readonly status: "posted" | "reversed";
   readonly reversalOfId?: string;
@@ -251,6 +253,32 @@ export class InvalidLedgerLineError extends Error {
   }
 }
 
+const ISO_DATE_REGEX = /^\d{4}-\d{2}-\d{2}$/;
+const DAYS_IN_MONTH = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31] as const;
+
+function isLeapYear(year: number): boolean {
+  return year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+}
+
+/**
+ * Strict linear ISO-8601 calendar date check (`YYYY-MM-DD`).
+ * Rejects impossible dates (e.g. `2026-02-30`, `2026-04-31`) while accepting
+ * valid leap days (e.g. `2024-02-29`).
+ */
+export function isValidIsoCalendarDate(value: string): boolean {
+  if (!ISO_DATE_REGEX.test(value)) {
+    return false;
+  }
+  const year = Number(value.slice(0, 4));
+  const month = Number(value.slice(5, 7));
+  const day = Number(value.slice(8, 10));
+  if (month < 1 || month > 12 || day < 1) {
+    return false;
+  }
+  const maxDay = month === 2 && isLeapYear(year) ? 29 : DAYS_IN_MONTH[month - 1]!;
+  return day <= maxDay;
+}
+
 export function validateAndPostEntry(
   input: Omit<JournalEntry, "status" | "postedAt">,
 ): JournalEntry {
@@ -264,6 +292,12 @@ export function validateAndPostEntry(
     );
   }
   assertValidCurrency(input.currency);
+
+  if (!isValidIsoCalendarDate(input.entryDate)) {
+    throw new InvalidLedgerLineError(
+      `Journal entryDate must be a valid ISO calendar date (YYYY-MM-DD), got "${input.entryDate}"`,
+    );
+  }
 
   if (input.lines.length < 2) {
     throw new InvalidLedgerLineError("Journal entry must contain at least 2 lines");
@@ -319,12 +353,18 @@ export function validateAndPostEntry(
 export function reverseJournalEntry(
   entry: JournalEntry,
   reversalId: string,
+  reversalDate: string,
 ): JournalEntry {
   if (entry.status === "reversed") {
     throw new InvalidLedgerLineError("Cannot reverse an already-reversed journal entry");
   }
   if (reversalId.trim().length === 0) {
     throw new InvalidLedgerLineError("Reversal journal entry id must be non-empty");
+  }
+  if (!isValidIsoCalendarDate(reversalDate)) {
+    throw new InvalidLedgerLineError(
+      `Reversal date must be a valid ISO calendar date (YYYY-MM-DD), got "${reversalDate}"`,
+    );
   }
 
   const reversedLines = entry.lines.map((line) =>
@@ -341,6 +381,7 @@ export function reverseJournalEntry(
     companyId: entry.companyId,
     currency: entry.currency,
     lines: reversedLines,
+    entryDate: reversalDate,
     reversalOfId: entry.id,
   });
 }

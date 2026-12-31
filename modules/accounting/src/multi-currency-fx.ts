@@ -12,6 +12,7 @@ import {
   createMoney,
   CurrencyMismatchError,
   InvalidMoneyError,
+  isValidIsoCalendarDate,
   reverseJournalEntry,
   subtractMoney,
   toDecimalString,
@@ -398,6 +399,17 @@ export function postForeignInvoice(
     );
   }
 
+  if (invoice.dueDate !== undefined) {
+    if (
+      !isValidIsoCalendarDate(invoice.dueDate) ||
+      invoice.dueDate < invoice.issueDate
+    ) {
+      throw new InvalidInvoiceError(
+        `Invoice dueDate "${invoice.dueDate}" must be a valid ISO calendar date on or after issueDate "${invoice.issueDate}"`,
+      );
+    }
+  }
+
   assertOpenFxPeriod(invoice.issueDate, periods);
 
   const totals = computeInvoiceTotals(invoice.lines, invoice.currency, invoice.scale);
@@ -514,6 +526,7 @@ export function postForeignInvoice(
     companyId: invoice.companyId,
     currency: functionalCurrency,
     lines: ledgerLines,
+    entryDate: invoice.issueDate,
   });
 
   const postedInvoice: Invoice = Object.freeze({
@@ -750,6 +763,7 @@ export function settleForeignInvoiceWithFx(
     companyId: invoice.companyId,
     currency: functionalCurrency,
     lines: ledgerLines,
+    entryDate: settlementDate,
   });
 
   const newAmountPaid = addMoney(invoice.amountPaid, settlementAmountForeign);
@@ -905,6 +919,7 @@ export function reverseForeignSettlement(
   const reversalEntry = reverseJournalEntry(
     originalEntry,
     normalizedReversalId,
+    reversalDate,
   );
 
   const newStatus: InvoiceStatus =

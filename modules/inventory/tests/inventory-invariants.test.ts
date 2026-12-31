@@ -401,6 +401,9 @@ describe("I-INV-04: Exact FIFO Perpetual Valuation & Balanced GL Entries", () =>
           const expectedCogs = BigInt(q1) * cost1 + cost2;
           expect(out1.valuationAmount?.minorUnits).toBe(expectedCogs);
           expect(out1.entry).toBeDefined();
+          expect(in1.entry!.entryDate).toBe("2026-04-01");
+          expect(in2.entry!.entryDate).toBe("2026-04-02");
+          expect(out1.entry!.entryDate).toBe("2026-04-05");
 
           const tb = computeTrialBalance([in1.entry!, in2.entry!, out1.entry!]);
           expect(tb.isBalanced).toBe(true);

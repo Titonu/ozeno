@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { env } from "node:process";
 import { Pool } from "pg";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
@@ -306,6 +307,7 @@ describe("PostgreSQL 17 RLS, SAVEPOINT & Ledger Integration", () => {
       tenantId: tenantACo1.tenantId,
       companyId: tenantACo1.companyId,
       currency: zero.currency,
+      entryDate: "2026-04-15",
       lines: [
         { accountId: "ar:main", debit: exactAmount, credit: zero, memo: "Invoice" },
         { accountId: "rev:sales", debit: zero, credit: exactAmount, memo: "Sales" },
@@ -346,5 +348,115 @@ describe("PostgreSQL 17 RLS, SAVEPOINT & Ledger Integration", () => {
         );
       }),
     ).rejects.toThrow(/check constraint/i);
+  });
+
+  it("I-PULSE-00: round-trips entry_date DATE independently of posted_at", async () => {
+    const zero = createMoney(0n, "USD", 2);
+    const amount = createMoney(100n, "USD", 2);
+
+    const posted = await postPgJournalEntry(pool, tenantACo1, {
+      id: "je-entry-date",
+      tenantId: tenantACo1.tenantId,
+      companyId: tenantACo1.companyId,
+      currency: zero.currency,
+      entryDate: "2024-02-29",
+      lines: [
+        { accountId: "ar:main", debit: amount, credit: zero },
+        { accountId: "rev:sales", debit: zero, credit: amount },
+      ],
+    });
+    expect(posted.entryDate).toBe("2024-02-29");
+
+    const res = await pool.query<{ entry_date: string; posted_at: string }>(
+      `
+        SELECT entry_date::text AS entry_date, posted_at::text AS posted_at
+        FROM kernel_journal_entries
+        WHERE id = 'je-entry-date'
+      `,
+    );
+    expect(res.rows[0]?.entry_date).toBe("2024-02-29");
+    // posted_at remains the wall-clock audit timestamp, distinct from entry_date
+    expect(res.rows[0]?.posted_at).not.toBe("2024-02-29");
+  });
+
+  it("I-PULSE-00: migrates a legacy kernel_journal_entries table lacking entry_date under FORCE RLS", async () => {
+    const databaseUrl = env.DATABASE_URL;
+    if (!databaseUrl) {
+      throw new Error("DATABASE_URL is required for pg-integration tests");
+    }
+
+    // Repeatable clean slate: isolated schema owned by a non-superuser role
+    await pool.query("DROP SCHEMA IF EXISTS pulse_legacy CASCADE");
+    await pool.query("DROP ROLE IF EXISTS pulse_legacy_owner");
+    const ownerPassword = randomUUID();
+    await pool.query(`CREATE ROLE pulse_legacy_owner LOGIN PASSWORD '${ownerPassword}'`);
+    await pool.query("CREATE SCHEMA pulse_legacy AUTHORIZATION pulse_legacy_owner");
+
+    const ownerUrl = new URL(databaseUrl);
+    ownerUrl.username = "pulse_legacy_owner";
+    ownerUrl.password = ownerPassword;
+    const ownerPool = new Pool({
+      connectionString: ownerUrl.toString(),
+      options: "-c search_path=pulse_legacy",
+    });
+
+    try {
+      // First init as the non-superuser owner creates the schema (with entry_date + FORCE RLS)
+      await initKernelPgSchema(ownerPool);
+
+      // Regress kernel_journal_entries to its pre-Pulse-0 shape and seed a legacy row
+      await pool.query(
+        "ALTER TABLE pulse_legacy.kernel_journal_entries DROP COLUMN entry_date",
+      );
+      await pool.query(`
+        INSERT INTO pulse_legacy.kernel_journal_entries (
+          id, tenant_id, company_id, currency, scale, status, posted_at
+        ) VALUES (
+          'je-legacy', 'tenant-a', 'co-1', 'USD', 2, 'posted', '2026-04-15T12:34:56.789Z'
+        )
+      `);
+
+      // Migration must succeed for the non-superuser table owner despite FORCE RLS
+      await initKernelPgSchema(ownerPool);
+
+      const backfilled = await pool.query<{ entry_date: string }>(
+        `
+          SELECT entry_date::text AS entry_date
+          FROM pulse_legacy.kernel_journal_entries
+          WHERE id = 'je-legacy'
+        `,
+      );
+      expect(backfilled.rows[0]?.entry_date).toBe("2026-04-15");
+
+      const col = await pool.query<{ is_nullable: string }>(
+        `
+          SELECT is_nullable
+          FROM information_schema.columns
+          WHERE table_schema = 'pulse_legacy'
+            AND table_name = 'kernel_journal_entries'
+            AND column_name = 'entry_date'
+        `,
+      );
+      expect(col.rows[0]?.is_nullable).toBe("NO");
+
+      // RLS is re-armed after migration
+      const rls = await pool.query<{ relrowsecurity: boolean; relforcerowsecurity: boolean }>(
+        `
+          SELECT relrowsecurity, relforcerowsecurity
+          FROM pg_class
+          WHERE relname = 'kernel_journal_entries'
+            AND relnamespace = 'pulse_legacy'::regnamespace
+        `,
+      );
+      expect(rls.rows[0]?.relrowsecurity).toBe(true);
+      expect(rls.rows[0]?.relforcerowsecurity).toBe(true);
+
+      // Idempotent: a third init is a clean no-op
+      await initKernelPgSchema(ownerPool);
+    } finally {
+      await ownerPool.end();
+      await pool.query("DROP SCHEMA IF EXISTS pulse_legacy CASCADE");
+      await pool.query("DROP ROLE IF EXISTS pulse_legacy_owner");
+    }
   });
 });

@@ -376,6 +376,7 @@ describe("I-FX-06: Immutable Settlement Reversal, Period Locks & MCP Zenblock", 
       CLOSED_PERIODS,
       "je-post-fx",
     );
+    expect(postEntry.entryDate).toBe("2026-02-05");
 
     // Closed period rejection
     expect(() =>
@@ -428,6 +429,7 @@ describe("I-FX-06: Immutable Settlement Reversal, Period Locks & MCP Zenblock", 
     );
     expect(settled.position.invoice.status).toBe("paid");
     expect(settled.settlement.realizedFx.minorUnits).toBe(50000n);
+    expect(settled.entry.entryDate).toBe("2026-02-15");
 
     // Settling an already-paid invoice must fail
     expect(() =>
@@ -467,6 +469,7 @@ describe("I-FX-06: Immutable Settlement Reversal, Period Locks & MCP Zenblock", 
     expect(reversed.position.invoice.amountPaid.minorUnits).toBe(0n);
     expect(reversed.position.functionalSettled.minorUnits).toBe(0n);
     expect(reversed.position.cumulativeRealizedFx.minorUnits).toBe(0n);
+    expect(reversed.reversalEntry.entryDate).toBe("2026-02-20");
 
     const tb = computeTrialBalance([postEntry, settled.entry, reversed.reversalEntry]);
     expect(tb.isBalanced).toBe(true);
@@ -705,5 +708,59 @@ describe("Adversarial Hardening Regressions", () => {
       ACCOUNTING_FX_ZENBLOCK.schema.safeParse({ ...basePayload, rate: "12345678901234.123456" })
         .success,
     ).toBe(true);
+  });
+
+  it("I-PULSE-00: rejects impossible calendar settlement/reversal dates with FxSettlementError", () => {
+    const inv = makeForeignInvoice(
+      "customer_invoice",
+      10000n,
+      "1",
+      0,
+      "2026-03-05",
+      "inv-bad-date",
+    );
+    const { position: posted } = postForeignInvoice(
+      inv,
+      IDR,
+      0,
+      makeRate("15000", "2026-03-01", USD, IDR),
+      FX_ACCOUNTS,
+      OPEN_PERIODS,
+      "je-bad-date-post",
+    );
+
+    // Impossible settlementDate fails assertOpenFxPeriod before reaching the kernel
+    expect(() =>
+      settleForeignInvoiceWithFx(
+        posted,
+        createMoney(5000n, USD, 2),
+        makeRate("15500", "2026-03-10", USD, IDR),
+        "2026-02-30",
+        FX_ACCOUNTS,
+        OPEN_PERIODS,
+        "je-bad-date-settle",
+      ),
+    ).toThrow(FxSettlementError);
+
+    // Impossible reversalDate on reverseForeignSettlement likewise
+    const settled = settleForeignInvoiceWithFx(
+      posted,
+      createMoney(10000n, USD, 2),
+      makeRate("15500", "2026-03-10", USD, IDR),
+      "2026-03-10",
+      FX_ACCOUNTS,
+      OPEN_PERIODS,
+      "je-bad-date-settle-ok",
+    );
+    expect(() =>
+      reverseForeignSettlement(
+        settled.position,
+        settled.settlement,
+        settled.entry,
+        "je-bad-date-rev",
+        OPEN_PERIODS,
+        "2026-02-30",
+      ),
+    ).toThrow(FxSettlementError);
   });
 });

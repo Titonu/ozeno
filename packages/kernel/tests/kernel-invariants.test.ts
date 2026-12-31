@@ -18,6 +18,7 @@ import {
   InvalidLedgerLineError,
   InvalidMoneyError,
   invokeMcpTool,
+  isValidIsoCalendarDate,
   OptimisticLockError,
   parseMoney,
   PartyError,
@@ -128,6 +129,7 @@ describe("2.2 Double-Entry Ledger Engine (I-LED-*)", () => {
             tenantId: "tenant-a",
             companyId: "co-1",
             currency: createMoney(0n, "USD", 2).currency,
+            entryDate: "2026-01-15",
             lines,
           });
 
@@ -147,6 +149,7 @@ describe("2.2 Double-Entry Ledger Engine (I-LED-*)", () => {
         tenantId: "tenant-a",
         companyId: "co-1",
         currency: zero.currency,
+        entryDate: "2026-01-15",
         lines: [
           { accountId: "ar", debit: createMoney(500n, "USD", 2), credit: zero },
           { accountId: "rev", debit: zero, credit: createMoney(499n, "USD", 2) },
@@ -166,6 +169,7 @@ describe("2.2 Double-Entry Ledger Engine (I-LED-*)", () => {
         tenantId: "tenant-a",
         companyId: "co-1",
         currency: zero.currency,
+        entryDate: "2026-01-15",
         lines: [
           { accountId: "ar", debit: hundred, credit: hundred },
           { accountId: "rev", debit: hundred, credit: hundred },
@@ -180,6 +184,7 @@ describe("2.2 Double-Entry Ledger Engine (I-LED-*)", () => {
         tenantId: "tenant-a",
         companyId: "co-1",
         currency: zero.currency,
+        entryDate: "2026-01-15",
         lines: [
           { accountId: "ar", debit: hundred, credit: zero },
           { accountId: "rev", debit: zero, credit: hundred },
@@ -195,6 +200,7 @@ describe("2.2 Double-Entry Ledger Engine (I-LED-*)", () => {
         tenantId: "tenant-a",
         companyId: "co-1",
         currency: zero.currency,
+        entryDate: "2026-01-15",
         lines: [
           { accountId: "ar", debit: createMoney(-100n, "USD", 2), credit: zero },
           { accountId: "rev", debit: zero, credit: createMoney(-100n, "USD", 2) },
@@ -209,6 +215,7 @@ describe("2.2 Double-Entry Ledger Engine (I-LED-*)", () => {
         tenantId: "tenant-a",
         companyId: "co-1",
         currency: zero.currency,
+        entryDate: "2026-01-15",
         lines: [{ accountId: "ar", debit: zero, credit: zero }],
       }),
     ).toThrow(InvalidLedgerLineError);
@@ -220,6 +227,7 @@ describe("2.2 Double-Entry Ledger Engine (I-LED-*)", () => {
         tenantId: "tenant-a",
         companyId: "co-1",
         currency: zero.currency,
+        entryDate: "2026-01-15",
         lines: [
           { accountId: "   ", debit: hundred, credit: zero },
           { accountId: "rev", debit: zero, credit: hundred },
@@ -234,6 +242,7 @@ describe("2.2 Double-Entry Ledger Engine (I-LED-*)", () => {
         tenantId: "",
         companyId: "co-1",
         currency: zero.currency,
+        entryDate: "2026-01-15",
         lines: [
           { accountId: "ar", debit: hundred, credit: zero },
           { accountId: "rev", debit: zero, credit: hundred },
@@ -253,6 +262,7 @@ describe("2.2 Double-Entry Ledger Engine (I-LED-*)", () => {
         tenantId: "tenant-a",
         companyId: "co-1",
         currency: usd.currency,
+        entryDate: "2026-01-15",
         lines: [
           { accountId: "ar", debit: eurHundred, credit: eurZero },
           { accountId: "rev", debit: eurZero, credit: eurHundred },
@@ -267,6 +277,7 @@ describe("2.2 Double-Entry Ledger Engine (I-LED-*)", () => {
         tenantId: "tenant-a",
         companyId: "co-1",
         currency: usd.currency,
+        entryDate: "2026-01-15",
         lines: [
           {
             accountId: "ar",
@@ -290,14 +301,16 @@ describe("2.2 Double-Entry Ledger Engine (I-LED-*)", () => {
       tenantId: "tenant-a",
       companyId: "co-1",
       currency: zero.currency,
+      entryDate: "2026-01-15",
       lines: [
         { accountId: "ar", debit: createMoney(12500n, "USD", 2), credit: zero },
         { accountId: "rev", debit: zero, credit: createMoney(12500n, "USD", 2) },
       ],
     });
 
-    const reversal = reverseJournalEntry(posted, "je-rev");
+    const reversal = reverseJournalEntry(posted, "je-rev", "2026-01-16");
     expect(reversal.reversalOfId).toBe(posted.id);
+    expect(reversal.entryDate).toBe("2026-01-16");
 
     const net = new Map<string, bigint>();
     for (const line of [...posted.lines, ...reversal.lines]) {
@@ -310,8 +323,98 @@ describe("2.2 Double-Entry Ledger Engine (I-LED-*)", () => {
     }
 
     expect(() =>
-      reverseJournalEntry({ ...posted, status: "reversed" }, "je-rev-2"),
+      reverseJournalEntry({ ...posted, status: "reversed" }, "je-rev-2", "2026-01-16"),
     ).toThrow(InvalidLedgerLineError);
+  });
+});
+
+describe("I-PULSE-00: JournalEntry.entryDate Ledger Dating", () => {
+  const isoDateArb = fc
+    .date({
+      min: new Date("0000-01-01T00:00:00.000Z"),
+      max: new Date("9999-12-31T00:00:00.000Z"),
+    })
+    .map((d) => d.toISOString().slice(0, 10));
+
+  const baseEntryInput = () => {
+    const zero = createMoney(0n, "USD", 2);
+    return {
+      id: "je-pulse",
+      tenantId: "tenant-a",
+      companyId: "co-1",
+      currency: zero.currency,
+      lines: [
+        { accountId: "ar", debit: createMoney(100n, "USD", 2), credit: zero },
+        { accountId: "rev", debit: zero, credit: createMoney(100n, "USD", 2) },
+      ],
+    };
+  };
+
+  it("requires entryDate to be a real ISO calendar date on every posted entry", () => {
+    expect(isValidIsoCalendarDate("2024-02-29")).toBe(true);
+    expect(isValidIsoCalendarDate("2000-02-29")).toBe(true);
+    expect(isValidIsoCalendarDate("2026-02-29")).toBe(false);
+    expect(isValidIsoCalendarDate("1900-02-29")).toBe(false);
+    expect(isValidIsoCalendarDate("2026-02-30")).toBe(false);
+    expect(isValidIsoCalendarDate("2026-04-31")).toBe(false);
+    expect(isValidIsoCalendarDate("2026-13-01")).toBe(false);
+    expect(isValidIsoCalendarDate("2026-00-10")).toBe(false);
+    expect(isValidIsoCalendarDate("2026-1-5")).toBe(false);
+    expect(isValidIsoCalendarDate("2026/01/05")).toBe(false);
+    expect(isValidIsoCalendarDate("")).toBe(false);
+
+    fc.assert(
+      fc.property(
+        fc.oneof(
+          isoDateArb,
+          fc.constantFrom(
+            "2026-02-30",
+            "2026-04-31",
+            "2026-02-29",
+            "2026-13-40",
+            "not-a-date",
+            "2026-1-5",
+            "2026/01/05",
+            "",
+            "0000-02-30",
+          ),
+          fc.string(),
+        ),
+        (entryDate) => {
+          if (isValidIsoCalendarDate(entryDate)) {
+            const posted = validateAndPostEntry({ ...baseEntryInput(), entryDate });
+            expect(posted.entryDate).toBe(entryDate);
+            expect(posted.status).toBe("posted");
+          } else {
+            expect(() =>
+              validateAndPostEntry({ ...baseEntryInput(), entryDate }),
+            ).toThrow(InvalidLedgerLineError);
+          }
+        },
+      ),
+      { numRuns: 1000 },
+    );
+  });
+
+  it("stamps reversalDate as the reversal entry's entryDate across 1,000 randomized pairs", () => {
+    fc.assert(
+      fc.property(isoDateArb, isoDateArb, (entryDate, reversalDate) => {
+        const posted = validateAndPostEntry({ ...baseEntryInput(), entryDate });
+        const reversal = reverseJournalEntry(posted, "je-rev", reversalDate);
+        expect(reversal.entryDate).toBe(reversalDate);
+        expect(reversal.reversalOfId).toBe(posted.id);
+        expect(reversal.status).toBe("posted");
+      }),
+      { numRuns: 1000 },
+    );
+
+    const posted = validateAndPostEntry({ ...baseEntryInput(), entryDate: "2026-01-15" });
+    expect(() => reverseJournalEntry(posted, "je-rev-bad", "2026-02-30")).toThrow(
+      InvalidLedgerLineError,
+    );
+    expect(() => reverseJournalEntry(posted, "je-rev-bad2", "not-a-date")).toThrow(
+      InvalidLedgerLineError,
+    );
   });
 });
 

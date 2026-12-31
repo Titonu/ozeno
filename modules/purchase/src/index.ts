@@ -693,6 +693,7 @@ export function createMatchedVendorBill(
   issueDate: string,
   billLines: readonly VendorBillMatchLine[],
   tolerance: ThreeWayMatchTolerance,
+  dueDate?: string,
 ): {
   readonly order: PurchaseOrder;
   readonly draftBill: Invoice;
@@ -715,6 +716,16 @@ export function createMatchedVendorBill(
     throw new PurchaseOrderError(
       `Vendor bill issueDate (${issueDate}) cannot precede orderDate (${order.orderDate})`,
     );
+  }
+  if (dueDate !== undefined) {
+    if (!isValidIsoDate(dueDate)) {
+      throw new PurchaseOrderError(`Invalid ISO dueDate "${dueDate}"`);
+    }
+    if (dueDate < issueDate) {
+      throw new PurchaseOrderError(
+        `Vendor bill dueDate (${dueDate}) cannot precede issueDate (${issueDate})`,
+      );
+    }
   }
 
   const match = evaluateThreeWayMatch(order, billLines, tolerance);
@@ -802,6 +813,7 @@ export function createMatchedVendorBill(
     currency: order.currency,
     scale: order.scale,
     issueDate,
+    ...(dueDate !== undefined ? { dueDate } : {}),
     lines: Object.freeze(invoiceLines),
     status: "draft",
     amountPaid: createMoney(0n, order.currency, order.scale),

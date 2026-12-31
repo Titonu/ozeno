@@ -2,6 +2,7 @@ import {
   compileZenblockMcpTools,
   createMoney,
   CurrencyMismatchError,
+  isValidIsoCalendarDate,
 } from "@ozeno/kernel";
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
@@ -222,7 +223,7 @@ describe("Ozeno Accounting Invariants (I-ACC-*)", () => {
 
     // Rejects cross-tenant originalEntry spoof
     expect(() =>
-      voidInvoice(posted, { ...entry, tenantId: "tenant-other" }, "je-rev-spoof"),
+      voidInvoice(posted, { ...entry, tenantId: "tenant-other" }, "je-rev-spoof", "2026-12-16", openPeriods),
     ).toThrow(InvalidInvoiceStateError);
 
     // Rejects voiding an invoice that already has payments
@@ -239,14 +240,15 @@ describe("Ozeno Accounting Invariants (I-ACC-*)", () => {
       openPeriods,
       "je-pay-partial-void",
     );
-    expect(() => voidInvoice(partial.invoice, entry, "je-rev-paid")).toThrow(
+    expect(() => voidInvoice(partial.invoice, entry, "je-rev-paid", "2026-12-16", openPeriods)).toThrow(
       InvalidInvoiceStateError,
     );
 
-    const voided = voidInvoice(posted, entry, "je-rev");
+    const voided = voidInvoice(posted, entry, "je-rev", "2026-12-16", openPeriods);
     expect(voided.invoice.status).toBe("voided");
     expect(voided.invoice.reversalEntryId).toBe("je-rev");
     expect(voided.reversalEntry.reversalOfId).toBe("je-orig");
+    expect(voided.reversalEntry.entryDate).toBe("2026-12-16");
 
     const tb = computeTrialBalance([entry, voided.reversalEntry]);
     expect(tb.isBalanced).toBe(true);
@@ -439,5 +441,220 @@ describe("Ozeno Accounting Invariants (I-ACC-*)", () => {
       "accounting_invoice.query",
       "accounting_invoice.simulate",
     ]);
+  });
+});
+
+describe("I-PULSE-00: Ledger entryDate & Invoice.dueDate", () => {
+  const isoDateArb = fc
+    .date({
+      min: new Date("2000-01-01T00:00:00.000Z"),
+      max: new Date("2099-12-31T00:00:00.000Z"),
+    })
+    .map((d) => d.toISOString().slice(0, 10));
+
+  it("stamps entryDate from posting/payment business dates", () => {
+    const { invoice: posted, entry } = postInvoice(
+      makeDraftInvoice(),
+      "2026-12-15",
+      accounts,
+      openPeriods,
+      "je-pulse-post",
+    );
+    expect(entry.entryDate).toBe("2026-12-15");
+
+    const paid = applyPayment(
+      posted,
+      {
+        id: "pay-pulse",
+        invoiceId: posted.id,
+        amount: createMoney(5000n, "USD", 2),
+        paymentDate: "2026-12-16",
+        cashAccountId: "acct:cash",
+      },
+      accounts,
+      openPeriods,
+      "je-pulse-pay",
+    );
+    expect(paid.entry.entryDate).toBe("2026-12-16");
+  });
+
+  it("validates Invoice.dueDate >= issueDate across 1,000 randomized pairs", () => {
+    fc.assert(
+      fc.property(
+        isoDateArb,
+        fc.option(isoDateArb, { nil: undefined }),
+        (issueDate, dueDate) => {
+          const draft = makeDraftInvoice({
+            issueDate,
+            ...(dueDate !== undefined ? { dueDate } : {}),
+          });
+          if (dueDate !== undefined && dueDate < issueDate) {
+            expect(() =>
+              postInvoice(draft, "2026-12-15", accounts, openPeriods, "je-dd"),
+            ).toThrow(InvalidInvoiceError);
+          } else {
+            const posted = postInvoice(
+              draft,
+              "2026-12-15",
+              accounts,
+              openPeriods,
+              "je-dd",
+            );
+            expect(posted.invoice.dueDate).toBe(dueDate);
+          }
+        },
+      ),
+      { numRuns: 1000 },
+    );
+
+    // Malformed / impossible calendar dueDates are rejected even when >= issueDate lexically fails
+    expect(() =>
+      postInvoice(
+        makeDraftInvoice({ issueDate: "2026-12-15", dueDate: "2026-13-40" }),
+        "2026-12-15",
+        accounts,
+        openPeriods,
+        "je-dd-bad",
+      ),
+    ).toThrow(InvalidInvoiceError);
+    expect(() =>
+      postInvoice(
+        makeDraftInvoice({ issueDate: "2026-12-15", dueDate: "2026-02-30" }),
+        "2026-12-15",
+        accounts,
+        openPeriods,
+        "je-dd-bad2",
+      ),
+    ).toThrow(InvalidInvoiceError);
+    // dueDate === issueDate is allowed (due on issue date)
+    const sameDay = postInvoice(
+      makeDraftInvoice({ issueDate: "2026-12-15", dueDate: "2026-12-15" }),
+      "2026-12-15",
+      accounts,
+      openPeriods,
+      "je-dd-same",
+    );
+    expect(sameDay.invoice.dueDate).toBe("2026-12-15");
+  });
+
+  it("voidInvoice rejects closed/uncovered/invalid reversal dates and stamps entryDate", () => {
+    const { invoice: posted, entry } = postInvoice(
+      makeDraftInvoice(),
+      "2026-12-15",
+      accounts,
+      openPeriods,
+      "je-void-orig",
+    );
+
+    // Closed fiscal period covering the reversal date
+    expect(() =>
+      voidInvoice(posted, entry, "je-rev-closed", "2026-11-15", closedPeriods),
+    ).toThrow(PeriodClosedError);
+    // No period covers the reversal date at all
+    expect(() =>
+      voidInvoice(posted, entry, "je-rev-uncovered", "2027-01-15", openPeriods),
+    ).toThrow(PeriodClosedError);
+    // Malformed date fails format validation
+    expect(() =>
+      voidInvoice(posted, entry, "je-rev-bad", "not-a-date", openPeriods),
+    ).toThrow(InvalidInvoiceError);
+    // Impossible calendar date inside an open period is rejected by period validation
+    const wideOpenPeriods: readonly FiscalPeriod[] = [
+      { id: "fy26-all", startDate: "2026-01-01", endDate: "2026-12-31", status: "open" },
+    ];
+    expect(() =>
+      voidInvoice(posted, entry, "je-rev-impossible", "2026-02-30", wideOpenPeriods),
+    ).toThrow(InvalidInvoiceError);
+
+    const voided = voidInvoice(posted, entry, "je-rev", "2026-12-20", openPeriods);
+    expect(voided.invoice.status).toBe("voided");
+    expect(voided.reversalEntry.entryDate).toBe("2026-12-20");
+    expect(voided.reversalEntry.reversalOfId).toBe("je-void-orig");
+  });
+
+  it("voidInvoice reversalDate round-trips a valid entryDate across 1,000 randomized dates", () => {
+    const dec2026Arb = fc
+      .date({
+        min: new Date("2026-12-01T00:00:00.000Z"),
+        max: new Date("2026-12-31T00:00:00.000Z"),
+      })
+      .map((d) => d.toISOString().slice(0, 10));
+
+    fc.assert(
+      fc.property(dec2026Arb, (reversalDate) => {
+        const { invoice: posted, entry } = postInvoice(
+          makeDraftInvoice({ id: `inv-${reversalDate}` }),
+          "2026-12-15",
+          accounts,
+          openPeriods,
+          `je-orig-${reversalDate}`,
+        );
+        const voided = voidInvoice(
+          posted,
+          entry,
+          `je-rev-${reversalDate}`,
+          reversalDate,
+          openPeriods,
+        );
+        expect(voided.reversalEntry.entryDate).toBe(reversalDate);
+        expect(isValidIsoCalendarDate(voided.reversalEntry.entryDate)).toBe(true);
+      }),
+      { numRuns: 1000 },
+    );
+  });
+
+  it("rejects impossible calendar business dates with module errors before the kernel", () => {
+    const wideOpenPeriods: readonly FiscalPeriod[] = [
+      { id: "fy26-all", startDate: "2026-01-01", endDate: "2026-12-31", status: "open" },
+    ];
+
+    // Impossible posting date fails assertOpenPeriod, not validateAndPostEntry
+    expect(() =>
+      postInvoice(makeDraftInvoice(), "2026-02-30", accounts, wideOpenPeriods, "je-bad-post"),
+    ).toThrow(InvalidInvoiceError);
+
+    // Impossible payment date fails assertOpenPeriod as well
+    const { invoice: posted } = postInvoice(
+      makeDraftInvoice(),
+      "2026-12-15",
+      accounts,
+      openPeriods,
+      "je-ok-post",
+    );
+    expect(() =>
+      applyPayment(
+        posted,
+        {
+          id: "pay-bad",
+          invoiceId: posted.id,
+          amount: createMoney(5000n, "USD", 2),
+          paymentDate: "2026-02-30",
+          cashAccountId: "acct:cash",
+        },
+        accounts,
+        wideOpenPeriods,
+        "je-bad-pay",
+      ),
+    ).toThrow(InvalidInvoiceError);
+
+    // dueDate present forces issueDate itself to be a valid calendar date
+    expect(() =>
+      postInvoice(
+        makeDraftInvoice({ issueDate: "2026-02-30", dueDate: "2026-12-20" }),
+        "2026-12-15",
+        accounts,
+        openPeriods,
+        "je-bad-issue",
+      ),
+    ).toThrow(InvalidInvoiceError);
+    expect(() =>
+      postInvoice(
+        makeDraftInvoice({ issueDate: "not-a-date", dueDate: "2026-12-20" }),
+        "2026-12-15",
+        accounts,
+        openPeriods,
+        "je-bad-issue2",
+      ),
+    ).toThrow(InvalidInvoiceError);
   });
 });
