@@ -6,15 +6,17 @@
   "license": "AGPL-3.0-only",
   "exports": {
     ".": "./src/index.ts",
-    "./pg": "./src/pg.ts"
+    "./pg": "./src/pg.ts",
+    "./db": "./src/db/index.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
     "test": "vitest run tests/kernel-invariants.test.ts",
-    "test:pg": "vitest run tests/pg-integration.test.ts"
+    "test:pg": "vitest run tests/pg-integration.test.ts tests/db/foundation.test.ts"
   },
   "dependencies": {
     "decimal.js": "^10.5.0",
+    "drizzle-orm": "0.45.4",
     "pg": "^8.14.0",
     "zod": "^3.24.0"
   },
