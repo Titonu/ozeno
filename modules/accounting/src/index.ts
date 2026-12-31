@@ -615,3 +615,5 @@ export const ACCOUNTING_INVOICE_ZENBLOCK: ZenblockDefinition = {
   }),
   permissions: ["read", "simulate", "propose", "audit"],
 };
+
+export * from "./bank-reconciliation.js";
