@@ -723,8 +723,31 @@ export class PartyError extends Error {
   }
 }
 
-const SIMPLE_EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const MAX_EMAIL_LENGTH = 254;
 const MAX_PARTY_HIERARCHY_DEPTH = 64;
+
+function isValidEmail(value: string): boolean {
+  if (value.length === 0 || value.length > MAX_EMAIL_LENGTH) {
+    return false;
+  }
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    if (code <= 32 || code === 127) {
+      return false;
+    }
+  }
+  const atIndex = value.indexOf("@");
+  if (atIndex <= 0 || atIndex !== value.lastIndexOf("@")) {
+    return false;
+  }
+  const local = value.slice(0, atIndex);
+  const domain = value.slice(atIndex + 1);
+  if (local.length > 64 || domain.length < 3) {
+    return false;
+  }
+  const dotIndex = domain.indexOf(".");
+  return dotIndex > 0 && !domain.endsWith(".") && !domain.includes("..");
+}
 
 export function registerParty(
   parties: readonly Party[],
@@ -754,7 +777,7 @@ export function registerParty(
   let normalizedEmail: string | undefined;
   if (party.email !== undefined) {
     const trimmedEmail = party.email.trim();
-    if (!SIMPLE_EMAIL_REGEX.test(trimmedEmail)) {
+    if (!isValidEmail(trimmedEmail)) {
       throw new PartyError(`Invalid party email "${party.email}"`);
     }
     const lowerEmail = trimmedEmail.toLowerCase();
