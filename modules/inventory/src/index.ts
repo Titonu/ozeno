@@ -58,6 +58,20 @@ export class InsufficientStockError extends Error {
   }
 }
 
+export class WarehouseError extends Error {
+  constructor(message = "Invalid or duplicate warehouse") {
+    super(message);
+    this.name = "WarehouseError";
+  }
+}
+
+export class ReorderRuleError extends Error {
+  constructor(message = "Invalid or duplicate reorder rule") {
+    super(message);
+    this.name = "ReorderRuleError";
+  }
+}
+
 /* -------------------------------------------------------------------------- */
 /* Types                                                                      */
 /* -------------------------------------------------------------------------- */
@@ -149,6 +163,82 @@ export interface InventoryValuationAccounts {
   readonly stockInterimAccountId: string;
   readonly cogsAccountId: string;
   readonly inventoryLossAccountId: string;
+  readonly purchasePriceVarianceAccountId?: string;
+}
+
+export interface Warehouse {
+  readonly id: string;
+  readonly tenantId: string;
+  readonly companyId: string;
+  readonly code: string;
+  readonly name: string;
+  readonly rootLocationId: string;
+  readonly stockLocationId: string;
+  readonly isActive: boolean;
+}
+
+export interface CreateWarehouseInput {
+  readonly id: string;
+  readonly tenantId: string;
+  readonly companyId: string;
+  readonly code: string;
+  readonly name: string;
+}
+
+export interface CreateWarehouseResult {
+  readonly warehouse: Warehouse;
+  readonly warehouses: readonly Warehouse[];
+  readonly locations: readonly StockLocation[];
+}
+
+export interface RevalueStandardCostOptions {
+  readonly newStandardCost: Money;
+  readonly revaluationDate: string;
+  readonly accounts: InventoryValuationAccounts;
+  readonly periods: readonly FiscalPeriod[];
+  readonly entryId: string;
+  readonly layerId: string;
+}
+
+export interface RevalueStandardCostResult {
+  readonly state: InventoryState;
+  readonly product: Product;
+  readonly onHandQty: DecimalString;
+  readonly deltaMinorUnits: bigint;
+  readonly entry?: JournalEntry;
+}
+
+export interface ReorderRule {
+  readonly id: string;
+  readonly tenantId: string;
+  readonly companyId: string;
+  readonly productId: string;
+  readonly locationId: string;
+  readonly minQty: DecimalString;
+  readonly maxQty: DecimalString;
+  readonly multipleQty?: DecimalString;
+  readonly preferredVendorPartyId?: string;
+  readonly isActive: boolean;
+}
+
+export interface ReplenishmentSuggestion {
+  readonly ruleId: string;
+  readonly productId: string;
+  readonly locationId: string;
+  readonly availableQty: DecimalString;
+  readonly incomingQty: DecimalString;
+  readonly projectedQty: DecimalString;
+  readonly suggestedQty: DecimalString;
+  readonly preferredVendorPartyId?: string;
+}
+
+export interface ReplenishmentProposalState extends Record<string, unknown> {
+  readonly ruleId: string;
+  readonly productId: string;
+  readonly locationId: string;
+  readonly suggestedQty: DecimalString;
+  readonly approved: boolean;
+  readonly preferredVendorPartyId?: string;
 }
 
 export interface InventoryState {
@@ -298,6 +388,136 @@ function assertValidValuationAccounts(accounts: InventoryValuationAccounts): voi
   ) {
     throw new StockMoveError("All InventoryValuationAccounts IDs must be non-empty");
   }
+  if (
+    accounts.purchasePriceVarianceAccountId !== undefined &&
+    accounts.purchasePriceVarianceAccountId.trim().length === 0
+  ) {
+    throw new StockMoveError(
+      "purchasePriceVarianceAccountId must be non-empty when provided",
+    );
+  }
+}
+
+function summarizeProductPool(
+  layers: readonly ValuationLayer[],
+  tenantId: string,
+  companyId: string,
+  productId: string,
+  expectedCurrency?: CurrencyCode,
+  expectedScale?: number,
+): {
+  readonly totalQty: Decimal;
+  readonly totalValMinor: bigint;
+  readonly currency?: CurrencyCode;
+  readonly scale?: number;
+  readonly otherLayers: readonly ValuationLayer[];
+  readonly lastLayer?: ValuationLayer;
+} {
+  let totalQty = new HighPrecisionDecimal(0);
+  let totalValMinor = 0n;
+  let currency = expectedCurrency;
+  let scale = expectedScale;
+  let lastLayer: ValuationLayer | undefined;
+  const otherLayers: ValuationLayer[] = [];
+
+  for (const layer of layers) {
+    if (
+      layer.tenantId !== tenantId ||
+      layer.companyId !== companyId ||
+      layer.productId !== productId
+    ) {
+      otherLayers.push(layer);
+      continue;
+    }
+
+    const layerQty = parsePositiveQuantity(
+      layer.remainingQty,
+      "layer.remainingQty",
+      StockMoveError,
+    );
+
+    if (layer.remainingValue !== undefined) {
+      if (
+        layer.remainingValue.currency !== layer.unitCost.currency ||
+        layer.remainingValue.scale !== layer.unitCost.scale
+      ) {
+        throw new CurrencyMismatchError(
+          `Valuation layer "${layer.id}" remainingValue (${layer.remainingValue.currency}/${layer.remainingValue.scale}) does not match unitCost (${layer.unitCost.currency}/${layer.unitCost.scale})`,
+        );
+      }
+    }
+
+    if (currency === undefined) {
+      currency = layer.unitCost.currency;
+      scale = layer.unitCost.scale;
+    } else if (
+      layer.unitCost.currency !== currency ||
+      layer.unitCost.scale !== scale
+    ) {
+      throw new CurrencyMismatchError(
+        `Valuation layers cannot mix currencies/scales (${currency}/${scale} vs ${layer.unitCost.currency}/${layer.unitCost.scale})`,
+      );
+    }
+
+    const layerValMinor =
+      layer.remainingValue !== undefined
+        ? layer.remainingValue.minorUnits
+        : roundHalfUpToBigInt(
+            layerQty.mul(new HighPrecisionDecimal(layer.unitCost.minorUnits.toString())),
+          );
+    if (layerValMinor < 0n) {
+      throw new StockMoveError(
+        `Valuation layer "${layer.id}" cannot have negative remainingValue`,
+      );
+    }
+
+    totalQty = totalQty.plus(layerQty);
+    totalValMinor += layerValMinor;
+    lastLayer = layer;
+  }
+
+  return {
+    totalQty,
+    totalValMinor,
+    ...(currency !== undefined ? { currency } : {}),
+    ...(scale !== undefined ? { scale } : {}),
+    otherLayers,
+    ...(lastLayer !== undefined ? { lastLayer } : {}),
+  };
+}
+
+function assertValidMoneyPositive(money: Money, label: string): void {
+  if (!Number.isInteger(money.scale) || money.scale < 0 || money.scale > 6) {
+    throw new StockMoveError(`Invalid ${label} scale ${money.scale}`);
+  }
+  if (money.minorUnits <= 0n) {
+    throw new StockMoveError(`${label} must be strictly positive`);
+  }
+}
+
+function assertUniqueLayerId(
+  layers: readonly ValuationLayer[],
+  tenantId: string,
+  companyId: string,
+  rawLayerId: string | undefined,
+): string {
+  if (!rawLayerId || rawLayerId.trim().length === 0) {
+    throw new StockMoveError("Valued stock move requires non-empty layerId");
+  }
+  const normalizedLayerId = rawLayerId.trim();
+  if (
+    layers.some(
+      (l) =>
+        l.tenantId === tenantId &&
+        l.companyId === companyId &&
+        l.id === normalizedLayerId,
+    )
+  ) {
+    throw new StockMoveError(
+      `ValuationLayer id "${normalizedLayerId}" already exists for ${tenantId}/${companyId}`,
+    );
+  }
+  return normalizedLayerId;
 }
 
 /* -------------------------------------------------------------------------- */
@@ -866,12 +1086,7 @@ export function postStockMoveWithValuation(
     return Object.freeze({ state: nextState, move: frozenMove });
   }
 
-  // Valued move (Inbound or Outbound)
-  if (product.costingMethod !== "fifo") {
-    throw new StockMoveError(
-      `Costing method "${product.costingMethod}" is not yet implemented in Slice 1 (only "fifo" is active)`,
-    );
-  }
+  // Valued move (Inbound or Outbound): FIFO, AVCO, or Standard Cost + PPV
   if (!options?.accounts || !options.periods || !options.entryId || options.entryId.trim().length === 0) {
     throw new StockMoveError(
       "Valued stock move requires accounts, periods, and non-empty entryId",
@@ -885,52 +1100,137 @@ export function postStockMoveWithValuation(
     if (!options.unitCost) {
       throw new StockMoveError("Inbound valued stock move requires unitCost");
     }
-    if (!options.layerId || options.layerId.trim().length === 0) {
-      throw new StockMoveError("Inbound valued stock move requires non-empty layerId");
-    }
-    const normalizedLayerId = options.layerId.trim();
-    if (
-      state.valuationLayers.some(
-        (l) =>
-          l.tenantId === move.tenantId &&
-          l.companyId === move.companyId &&
-          l.id === normalizedLayerId,
-      )
-    ) {
-      throw new StockMoveError(
-        `ValuationLayer id "${normalizedLayerId}" already exists for ${move.tenantId}/${move.companyId}`,
-      );
-    }
-    if (
-      !Number.isInteger(options.unitCost.scale) ||
-      options.unitCost.scale < 0 ||
-      options.unitCost.scale > 6
-    ) {
-      throw new StockMoveError(`Invalid unitCost scale ${options.unitCost.scale}`);
-    }
-    if (options.unitCost.minorUnits <= 0n) {
-      throw new StockMoveError("Inbound unitCost must be strictly positive");
-    }
+    const normalizedLayerId = assertUniqueLayerId(
+      state.valuationLayers,
+      move.tenantId,
+      move.companyId,
+      options.layerId,
+    );
+    assertValidMoneyPositive(options.unitCost, "unitCost");
 
-    const totalMinor = roundHalfUpToBigInt(
+    const actualMinor = roundHalfUpToBigInt(
       qtyDec.mul(new HighPrecisionDecimal(options.unitCost.minorUnits.toString())),
     );
-    if (totalMinor <= 0n) {
+    if (actualMinor <= 0n) {
       throw new StockMoveError("Inbound valuation amount must be strictly positive");
     }
 
-    const valuationAmount = createMoney(
-      totalMinor,
-      options.unitCost.currency,
-      options.unitCost.scale,
-    );
-    const zero = createMoney(0n, options.unitCost.currency, options.unitCost.scale);
+    const currency = options.unitCost.currency;
+    const scale = options.unitCost.scale;
+    const zero = createMoney(0n, currency, scale);
 
+    if (product.costingMethod === "standard") {
+      if (!product.standardCost) {
+        throw new StockMoveError(
+          `Product "${product.id}" uses "standard" costing and requires product.standardCost`,
+        );
+      }
+      assertValidMoneyPositive(product.standardCost, "product.standardCost");
+      if (
+        product.standardCost.currency !== currency ||
+        product.standardCost.scale !== scale
+      ) {
+        throw new CurrencyMismatchError(
+          `Inbound unitCost (${currency}/${scale}) must match product.standardCost (${product.standardCost.currency}/${product.standardCost.scale})`,
+        );
+      }
+
+      const pool = summarizeProductPool(
+        state.valuationLayers,
+        move.tenantId,
+        move.companyId,
+        move.productId,
+        currency,
+        scale,
+      );
+      const standardMinor = roundHalfUpToBigInt(
+        qtyDec.mul(new HighPrecisionDecimal(product.standardCost.minorUnits.toString())),
+      );
+      if (standardMinor <= 0n) {
+        throw new StockMoveError("Inbound standard valuation amount must be strictly positive");
+      }
+
+      const ppvMinor = actualMinor - standardMinor;
+      if (ppvMinor !== 0n && !options.accounts.purchasePriceVarianceAccountId) {
+        throw new StockMoveError(
+          "Standard cost inbound with price variance requires accounts.purchasePriceVarianceAccountId",
+        );
+      }
+
+      const standardAmount = createMoney(standardMinor, currency, scale);
+      const actualAmount = createMoney(actualMinor, currency, scale);
+      const lines = [
+        {
+          accountId: options.accounts.inventoryAssetAccountId,
+          debit: standardAmount,
+          credit: zero,
+          memo: `Standard Inventory Receipt ${frozenMove.id}`,
+        },
+        {
+          accountId: options.accounts.stockInterimAccountId,
+          debit: zero,
+          credit: actualAmount,
+          memo: `Stock Interim ${frozenMove.id}`,
+        },
+      ];
+      if (ppvMinor > 0n) {
+        lines.push({
+          accountId: options.accounts.purchasePriceVarianceAccountId!,
+          debit: createMoney(ppvMinor, currency, scale),
+          credit: zero,
+          memo: `Unfavorable PPV ${frozenMove.id}`,
+        });
+      } else if (ppvMinor < 0n) {
+        lines.push({
+          accountId: options.accounts.purchasePriceVarianceAccountId!,
+          debit: zero,
+          credit: createMoney(-ppvMinor, currency, scale),
+          memo: `Favorable PPV ${frozenMove.id}`,
+        });
+      }
+
+      const entry = validateAndPostEntry({
+        id: options.entryId.trim(),
+        tenantId: move.tenantId,
+        companyId: move.companyId,
+        currency,
+        lines,
+      });
+
+      const newPoolQty = pool.totalQty.plus(qtyDec);
+      const newPoolValMinor = pool.totalValMinor + standardMinor;
+      const pooledLayer: ValuationLayer = Object.freeze({
+        id: normalizedLayerId,
+        tenantId: move.tenantId,
+        companyId: move.companyId,
+        productId: move.productId,
+        moveId: frozenMove.id,
+        remainingQty: formatDecimalString(newPoolQty),
+        unitCost: product.standardCost,
+        remainingValue: createMoney(newPoolValMinor, currency, scale),
+        receivedDate: move.moveDate,
+      });
+
+      const nextState: InventoryState = Object.freeze({
+        ...state,
+        moves: Object.freeze([...state.moves, frozenMove]),
+        valuationLayers: Object.freeze([...pool.otherLayers, pooledLayer]),
+      });
+
+      return Object.freeze({
+        state: nextState,
+        move: frozenMove,
+        valuationAmount: standardAmount,
+        entry,
+      });
+    }
+
+    const valuationAmount = createMoney(actualMinor, currency, scale);
     const entry = validateAndPostEntry({
       id: options.entryId.trim(),
       tenantId: move.tenantId,
       companyId: move.companyId,
-      currency: options.unitCost.currency,
+      currency,
       lines: [
         {
           accountId: options.accounts.inventoryAssetAccountId,
@@ -946,6 +1246,46 @@ export function postStockMoveWithValuation(
         },
       ],
     });
+
+    if (product.costingMethod === "avco") {
+      const pool = summarizeProductPool(
+        state.valuationLayers,
+        move.tenantId,
+        move.companyId,
+        move.productId,
+        currency,
+        scale,
+      );
+      const newPoolQty = pool.totalQty.plus(qtyDec);
+      const newPoolValMinor = pool.totalValMinor + actualMinor;
+      const avgUnitCostMinor = roundHalfUpToBigInt(
+        new HighPrecisionDecimal(newPoolValMinor.toString()).div(newPoolQty),
+      );
+      const pooledLayer: ValuationLayer = Object.freeze({
+        id: normalizedLayerId,
+        tenantId: move.tenantId,
+        companyId: move.companyId,
+        productId: move.productId,
+        moveId: frozenMove.id,
+        remainingQty: formatDecimalString(newPoolQty),
+        unitCost: createMoney(avgUnitCostMinor, currency, scale),
+        remainingValue: createMoney(newPoolValMinor, currency, scale),
+        receivedDate: move.moveDate,
+      });
+
+      const nextState: InventoryState = Object.freeze({
+        ...state,
+        moves: Object.freeze([...state.moves, frozenMove]),
+        valuationLayers: Object.freeze([...pool.otherLayers, pooledLayer]),
+      });
+
+      return Object.freeze({
+        state: nextState,
+        move: frozenMove,
+        valuationAmount,
+        entry,
+      });
+    }
 
     const newLayer: ValuationLayer = Object.freeze({
       id: normalizedLayerId,
@@ -963,6 +1303,142 @@ export function postStockMoveWithValuation(
       ...state,
       moves: Object.freeze([...state.moves, frozenMove]),
       valuationLayers: Object.freeze([...state.valuationLayers, newLayer]),
+    });
+
+    return Object.freeze({
+      state: nextState,
+      move: frozenMove,
+      valuationAmount,
+      entry,
+    });
+  }
+
+  // Outbound (internal/transit -> external): AVCO or Standard Cost pool consumption
+  if (product.costingMethod === "avco" || product.costingMethod === "standard") {
+    let expectedCurrency: CurrencyCode | undefined;
+    let expectedScale: number | undefined;
+    if (product.costingMethod === "standard") {
+      if (!product.standardCost) {
+        throw new StockMoveError(
+          `Product "${product.id}" uses "standard" costing and requires product.standardCost`,
+        );
+      }
+      assertValidMoneyPositive(product.standardCost, "product.standardCost");
+      expectedCurrency = product.standardCost.currency;
+      expectedScale = product.standardCost.scale;
+    }
+
+    const pool = summarizeProductPool(
+      state.valuationLayers,
+      move.tenantId,
+      move.companyId,
+      move.productId,
+      expectedCurrency,
+      expectedScale,
+    );
+    if (pool.totalQty.lte(0) || pool.currency === undefined || pool.scale === undefined || !pool.lastLayer) {
+      throw new InsufficientStockError(
+        `Insufficient ${product.costingMethod.toUpperCase()} valuation pool for "${move.productId}"`,
+      );
+    }
+    if (qtyDec.gt(pool.totalQty)) {
+      throw new InsufficientStockError(
+        `Insufficient ${product.costingMethod.toUpperCase()} valuation pool for "${move.productId}" (short by ${formatDecimalString(qtyDec.minus(pool.totalQty))})`,
+      );
+    }
+
+    const leftover = pool.totalQty.minus(qtyDec);
+    let consumedMinor: bigint;
+    if (leftover.eq(0)) {
+      consumedMinor = pool.totalValMinor;
+    } else {
+      if (product.costingMethod === "avco") {
+        consumedMinor = roundHalfUpToBigInt(
+          new HighPrecisionDecimal(pool.totalValMinor.toString())
+            .mul(qtyDec)
+            .div(pool.totalQty),
+        );
+      } else {
+        consumedMinor = roundHalfUpToBigInt(
+          qtyDec.mul(new HighPrecisionDecimal(product.standardCost!.minorUnits.toString())),
+        );
+      }
+      if (consumedMinor >= pool.totalValMinor) {
+        if (pool.totalValMinor <= 1n) {
+          throw new StockMoveError(
+            "Remaining valuation pool (<= 1 minor unit) cannot be split across a partial outbound issue",
+          );
+        }
+        consumedMinor = pool.totalValMinor - 1n;
+      }
+    }
+
+    if (consumedMinor <= 0n) {
+      throw new StockMoveError(
+        `Outbound ${product.costingMethod.toUpperCase()} valuation amount must be strictly positive`,
+      );
+    }
+
+    const nextLayers: ValuationLayer[] = [...pool.otherLayers];
+    if (leftover.gt(0)) {
+      const remainingValMinor = pool.totalValMinor - consumedMinor;
+      const unitCostMoney =
+        product.costingMethod === "standard"
+          ? product.standardCost!
+          : createMoney(
+              roundHalfUpToBigInt(
+                new HighPrecisionDecimal(remainingValMinor.toString()).div(leftover),
+              ),
+              pool.currency,
+              pool.scale,
+            );
+      nextLayers.push(
+        Object.freeze({
+          ...pool.lastLayer,
+          remainingQty: formatDecimalString(leftover),
+          unitCost: unitCostMoney,
+          remainingValue: createMoney(remainingValMinor, pool.currency, pool.scale),
+        }),
+      );
+    }
+
+    const valuationAmount = createMoney(consumedMinor, pool.currency, pool.scale);
+    const zero = createMoney(0n, pool.currency, pool.scale);
+    const debitAccountId =
+      destLoc.type === "inventory_loss"
+        ? options.accounts.inventoryLossAccountId
+        : options.accounts.cogsAccountId;
+    const costLabel =
+      product.costingMethod === "avco" ? "AVCO" : "Standard";
+
+    const entry = validateAndPostEntry({
+      id: options.entryId.trim(),
+      tenantId: move.tenantId,
+      companyId: move.companyId,
+      currency: pool.currency,
+      lines: [
+        {
+          accountId: debitAccountId,
+          debit: valuationAmount,
+          credit: zero,
+          memo:
+            destLoc.type === "inventory_loss"
+              ? `Inventory Loss ${frozenMove.id}`
+              : `${costLabel} COGS ${frozenMove.id}`,
+        },
+        {
+          accountId: options.accounts.inventoryAssetAccountId,
+          debit: zero,
+          credit: valuationAmount,
+          memo: `Inventory Issue ${frozenMove.id}`,
+        },
+      ],
+    });
+
+    const nextState: InventoryState = Object.freeze({
+      ...state,
+      moves: Object.freeze([...state.moves, frozenMove]),
+      valuationLayers: Object.freeze(nextLayers),
     });
 
     return Object.freeze({
@@ -1148,6 +1624,524 @@ export function postStockMoveWithValuation(
     valuationAmount,
     entry,
   });
+}
+
+/* -------------------------------------------------------------------------- */
+/* Slice 2: Standard Cost Revaluation                                         */
+/* -------------------------------------------------------------------------- */
+
+export function revalueStandardCost(
+  state: InventoryState,
+  tenantId: string,
+  companyId: string,
+  productId: string,
+  options: RevalueStandardCostOptions,
+): RevalueStandardCostResult {
+  if (
+    tenantId.trim().length === 0 ||
+    companyId.trim().length === 0 ||
+    productId.trim().length === 0
+  ) {
+    throw new ProductError("tenantId, companyId, and productId must be non-empty");
+  }
+  if (!options.entryId || options.entryId.trim().length === 0) {
+    throw new StockMoveError("revalueStandardCost requires non-empty entryId");
+  }
+  assertValidValuationAccounts(options.accounts);
+  if (
+    !options.accounts.purchasePriceVarianceAccountId ||
+    options.accounts.purchasePriceVarianceAccountId.trim().length === 0
+  ) {
+    throw new StockMoveError(
+      "revalueStandardCost requires accounts.purchasePriceVarianceAccountId",
+    );
+  }
+  assertOpenInventoryPeriod(options.revaluationDate, options.periods);
+  assertValidMoneyPositive(options.newStandardCost, "newStandardCost");
+
+  const idx = state.products.findIndex(
+    (p) => p.tenantId === tenantId && p.companyId === companyId && p.id === productId,
+  );
+  if (idx === -1) {
+    throw new ProductError(`Product "${productId}" not found in ${tenantId}/${companyId}`);
+  }
+  const existing = state.products[idx]!;
+  if (!existing.isActive) {
+    throw new ProductError(`Product "${productId}" is inactive`);
+  }
+  if (existing.costingMethod !== "standard") {
+    throw new StockMoveError(
+      `revalueStandardCost only applies to "standard" costing products (got "${existing.costingMethod}")`,
+    );
+  }
+  if (
+    existing.standardCost !== undefined &&
+    (existing.standardCost.currency !== options.newStandardCost.currency ||
+      existing.standardCost.scale !== options.newStandardCost.scale)
+  ) {
+    throw new CurrencyMismatchError(
+      `newStandardCost (${options.newStandardCost.currency}/${options.newStandardCost.scale}) must match existing currency/scale (${existing.standardCost.currency}/${existing.standardCost.scale})`,
+    );
+  }
+
+  const updatedProduct: Product = Object.freeze({
+    ...existing,
+    standardCost: options.newStandardCost,
+  });
+  const nextProducts = Object.freeze(
+    state.products.map((p, i) => (i === idx ? updatedProduct : p)),
+  );
+
+  const pool = summarizeProductPool(
+    state.valuationLayers,
+    tenantId,
+    companyId,
+    productId,
+    options.newStandardCost.currency,
+    options.newStandardCost.scale,
+  );
+
+  if (pool.totalQty.lte(0)) {
+    return Object.freeze({
+      state: Object.freeze({ ...state, products: nextProducts }),
+      product: updatedProduct,
+      onHandQty: toDecimalString("0"),
+      deltaMinorUnits: 0n,
+    });
+  }
+
+  const newValMinor = roundHalfUpToBigInt(
+    pool.totalQty.mul(new HighPrecisionDecimal(options.newStandardCost.minorUnits.toString())),
+  );
+  if (newValMinor <= 0n) {
+    throw new StockMoveError("Revalued inventory amount must be strictly positive");
+  }
+
+  const deltaMinor = newValMinor - pool.totalValMinor;
+  if (deltaMinor === 0n) {
+    return Object.freeze({
+      state: Object.freeze({ ...state, products: nextProducts }),
+      product: updatedProduct,
+      onHandQty: formatDecimalString(pool.totalQty),
+      deltaMinorUnits: 0n,
+    });
+  }
+
+  const normalizedLayerId = assertUniqueLayerId(
+    state.valuationLayers,
+    tenantId,
+    companyId,
+    options.layerId,
+  );
+  const revaluedLayer: ValuationLayer = Object.freeze({
+    id: normalizedLayerId,
+    tenantId,
+    companyId,
+    productId,
+    moveId: pool.lastLayer?.moveId ?? normalizedLayerId,
+    remainingQty: formatDecimalString(pool.totalQty),
+    unitCost: options.newStandardCost,
+    remainingValue: createMoney(
+      newValMinor,
+      options.newStandardCost.currency,
+      options.newStandardCost.scale,
+    ),
+    receivedDate: options.revaluationDate,
+  });
+
+  const nextState: InventoryState = Object.freeze({
+    ...state,
+    products: nextProducts,
+    valuationLayers: Object.freeze([...pool.otherLayers, revaluedLayer]),
+  });
+
+  const currency = options.newStandardCost.currency;
+  const scale = options.newStandardCost.scale;
+  const absDelta = createMoney(deltaMinor > 0n ? deltaMinor : -deltaMinor, currency, scale);
+  const zero = createMoney(0n, currency, scale);
+  const entry = validateAndPostEntry({
+    id: options.entryId.trim(),
+    tenantId,
+    companyId,
+    currency,
+    lines:
+      deltaMinor > 0n
+        ? [
+            {
+              accountId: options.accounts.inventoryAssetAccountId,
+              debit: absDelta,
+              credit: zero,
+              memo: `Standard Cost Revaluation Up ${productId}`,
+            },
+            {
+              accountId: options.accounts.purchasePriceVarianceAccountId.trim(),
+              debit: zero,
+              credit: absDelta,
+              memo: `Standard Cost Revaluation Variance ${productId}`,
+            },
+          ]
+        : [
+            {
+              accountId: options.accounts.purchasePriceVarianceAccountId.trim(),
+              debit: absDelta,
+              credit: zero,
+              memo: `Standard Cost Revaluation Variance ${productId}`,
+            },
+            {
+              accountId: options.accounts.inventoryAssetAccountId,
+              debit: zero,
+              credit: absDelta,
+              memo: `Standard Cost Revaluation Down ${productId}`,
+            },
+          ],
+  });
+
+  return Object.freeze({
+    state: nextState,
+    product: updatedProduct,
+    onHandQty: formatDecimalString(pool.totalQty),
+    deltaMinorUnits: deltaMinor,
+    entry,
+  });
+}
+
+/* -------------------------------------------------------------------------- */
+/* Slice 2: Lean 1-Step Warehouse Provisioning                                */
+/* -------------------------------------------------------------------------- */
+
+export function createWarehouse(
+  locations: readonly StockLocation[],
+  warehouses: readonly Warehouse[],
+  input: CreateWarehouseInput,
+): CreateWarehouseResult {
+  if (
+    input.id.trim().length === 0 ||
+    input.tenantId.trim().length === 0 ||
+    input.companyId.trim().length === 0 ||
+    input.code.trim().length === 0 ||
+    input.name.trim().length === 0
+  ) {
+    throw new WarehouseError(
+      "Warehouse id, tenantId, companyId, code, and name must be non-empty",
+    );
+  }
+
+  const normalizedId = input.id.trim();
+  const normalizedCode = input.code.trim();
+  const normalizedName = input.name.trim();
+  const scoped = warehouses.filter(
+    (w) => w.tenantId === input.tenantId && w.companyId === input.companyId,
+  );
+
+  if (scoped.some((w) => w.id === normalizedId)) {
+    throw new WarehouseError(
+      `Warehouse id "${normalizedId}" already exists for ${input.tenantId}/${input.companyId}`,
+    );
+  }
+  if (scoped.some((w) => w.code === normalizedCode)) {
+    throw new WarehouseError(
+      `Warehouse code "${normalizedCode}" already exists for ${input.tenantId}/${input.companyId}`,
+    );
+  }
+
+  const rootLocationId = `loc-${normalizedId}-root`;
+  const stockLocationId = `loc-${normalizedId}-stock`;
+
+  let nextLocations = registerLocation(locations, {
+    id: rootLocationId,
+    tenantId: input.tenantId,
+    companyId: input.companyId,
+    code: normalizedCode,
+    name: normalizedName,
+    type: "internal",
+    warehouseId: normalizedId,
+    isActive: true,
+  });
+  nextLocations = registerLocation(nextLocations, {
+    id: stockLocationId,
+    tenantId: input.tenantId,
+    companyId: input.companyId,
+    code: `${normalizedCode}/Stock`,
+    name: `${normalizedName} Stock`,
+    type: "internal",
+    warehouseId: normalizedId,
+    parentLocationId: rootLocationId,
+    isActive: true,
+  });
+
+  const warehouse: Warehouse = Object.freeze({
+    id: normalizedId,
+    tenantId: input.tenantId,
+    companyId: input.companyId,
+    code: normalizedCode,
+    name: normalizedName,
+    rootLocationId,
+    stockLocationId,
+    isActive: true,
+  });
+
+  return Object.freeze({
+    warehouse,
+    warehouses: Object.freeze([...warehouses, warehouse]),
+    locations: nextLocations,
+  });
+}
+
+/* -------------------------------------------------------------------------- */
+/* Slice 2: Min/Max Reorder Rules & AI Replenishment Staging                  */
+/* -------------------------------------------------------------------------- */
+
+export function registerReorderRule(
+  state: InventoryState,
+  rules: readonly ReorderRule[],
+  rule: ReorderRule,
+): readonly ReorderRule[] {
+  if (
+    rule.id.trim().length === 0 ||
+    rule.tenantId.trim().length === 0 ||
+    rule.companyId.trim().length === 0 ||
+    rule.productId.trim().length === 0 ||
+    rule.locationId.trim().length === 0
+  ) {
+    throw new ReorderRuleError(
+      "ReorderRule id, tenantId, companyId, productId, and locationId must be non-empty",
+    );
+  }
+
+  const normalizedId = rule.id.trim();
+  const scoped = rules.filter(
+    (r) => r.tenantId === rule.tenantId && r.companyId === rule.companyId,
+  );
+  if (scoped.some((r) => r.id === normalizedId)) {
+    throw new ReorderRuleError(
+      `ReorderRule id "${normalizedId}" already exists for ${rule.tenantId}/${rule.companyId}`,
+    );
+  }
+  if (
+    rule.isActive &&
+    scoped.some(
+      (r) =>
+        r.isActive &&
+        r.productId === rule.productId &&
+        r.locationId === rule.locationId,
+    )
+  ) {
+    throw new ReorderRuleError(
+      `Active ReorderRule already exists for product "${rule.productId}" at location "${rule.locationId}"`,
+    );
+  }
+
+  const product = state.products.find(
+    (p) =>
+      p.tenantId === rule.tenantId &&
+      p.companyId === rule.companyId &&
+      p.id === rule.productId,
+  );
+  if (!product || !product.isActive) {
+    throw new ReorderRuleError(
+      `Active product "${rule.productId}" not found in ${rule.tenantId}/${rule.companyId}`,
+    );
+  }
+
+  const location = state.locations.find(
+    (l) =>
+      l.tenantId === rule.tenantId &&
+      l.companyId === rule.companyId &&
+      l.id === rule.locationId,
+  );
+  if (!location || !location.isActive || location.type !== "internal") {
+    throw new ReorderRuleError(
+      `Active internal location "${rule.locationId}" not found in ${rule.tenantId}/${rule.companyId}`,
+    );
+  }
+
+  const minDec = parseNonNegativeQuantity(rule.minQty, "minQty", ReorderRuleError);
+  const maxDec = parseNonNegativeQuantity(rule.maxQty, "maxQty", ReorderRuleError);
+  if (maxDec.lt(minDec)) {
+    throw new ReorderRuleError(
+      `maxQty (${rule.maxQty}) must be greater than or equal to minQty (${rule.minQty})`,
+    );
+  }
+
+  let normalizedMultiple: DecimalString | undefined;
+  if (rule.multipleQty !== undefined) {
+    normalizedMultiple = formatDecimalString(
+      parsePositiveQuantity(rule.multipleQty, "multipleQty", ReorderRuleError),
+    );
+  }
+
+  let normalizedVendor: string | undefined;
+  if (rule.preferredVendorPartyId !== undefined) {
+    const trimmed = rule.preferredVendorPartyId.trim();
+    if (trimmed.length === 0) {
+      throw new ReorderRuleError("preferredVendorPartyId must be non-empty when provided");
+    }
+    normalizedVendor = trimmed;
+  }
+
+  const frozenRule: ReorderRule = Object.freeze({
+    id: normalizedId,
+    tenantId: rule.tenantId,
+    companyId: rule.companyId,
+    productId: rule.productId,
+    locationId: rule.locationId,
+    minQty: formatDecimalString(minDec),
+    maxQty: formatDecimalString(maxDec),
+    isActive: rule.isActive,
+    ...(normalizedMultiple !== undefined ? { multipleQty: normalizedMultiple } : {}),
+    ...(normalizedVendor !== undefined ? { preferredVendorPartyId: normalizedVendor } : {}),
+  });
+
+  return Object.freeze([...rules, frozenRule]);
+}
+
+export function evaluateReorderRules(
+  state: InventoryState,
+  rules: readonly ReorderRule[],
+  tenantId: string,
+  companyId: string,
+  incomingQtyByKey?: Readonly<Record<string, DecimalString>>,
+): readonly ReplenishmentSuggestion[] {
+  if (tenantId.trim().length === 0 || companyId.trim().length === 0) {
+    throw new ReorderRuleError("tenantId and companyId must be non-empty");
+  }
+
+  const suggestions: ReplenishmentSuggestion[] = [];
+  for (const rule of rules) {
+    if (
+      !rule.isActive ||
+      rule.tenantId !== tenantId ||
+      rule.companyId !== companyId
+    ) {
+      continue;
+    }
+
+    const product = state.products.find(
+      (p) =>
+        p.tenantId === tenantId &&
+        p.companyId === companyId &&
+        p.id === rule.productId,
+    );
+    if (!product || !product.isActive) {
+      continue;
+    }
+
+    const location = state.locations.find(
+      (l) =>
+        l.tenantId === tenantId &&
+        l.companyId === companyId &&
+        l.id === rule.locationId,
+    );
+    if (!location || !location.isActive || location.type !== "internal") {
+      continue;
+    }
+
+    const avail = computeStockAvailability(
+      state.moves,
+      state.reservations,
+      tenantId,
+      companyId,
+      rule.productId,
+      rule.locationId,
+    );
+    const availableDec = new HighPrecisionDecimal(avail.available);
+    const key = `${rule.productId}::${rule.locationId}`;
+    const rawIncoming =
+      incomingQtyByKey !== undefined &&
+      Object.prototype.hasOwnProperty.call(incomingQtyByKey, key)
+        ? incomingQtyByKey[key]
+        : undefined;
+    const incomingDec =
+      rawIncoming !== undefined
+        ? parseNonNegativeQuantity(rawIncoming, "incomingQty", ReorderRuleError)
+        : new HighPrecisionDecimal(0);
+    const projectedDec = availableDec.plus(incomingDec);
+    const minDec = parseNonNegativeQuantity(rule.minQty, "minQty", ReorderRuleError);
+    const maxDec = parseNonNegativeQuantity(rule.maxQty, "maxQty", ReorderRuleError);
+    if (maxDec.lt(minDec)) {
+      throw new ReorderRuleError(
+        `maxQty (${rule.maxQty}) must be greater than or equal to minQty (${rule.minQty})`,
+      );
+    }
+
+    if (projectedDec.gte(minDec)) {
+      continue;
+    }
+
+    const shortfallDec = maxDec.minus(projectedDec);
+    let suggestedDec = shortfallDec;
+    if (rule.multipleQty !== undefined) {
+      const multDec = parsePositiveQuantity(rule.multipleQty, "multipleQty", ReorderRuleError);
+      suggestedDec = shortfallDec.div(multDec).ceil().mul(multDec);
+    }
+    if (suggestedDec.lte(0)) {
+      continue;
+    }
+
+    suggestions.push(
+      Object.freeze({
+        ruleId: rule.id,
+        productId: rule.productId,
+        locationId: rule.locationId,
+        availableQty: formatDecimalString(availableDec),
+        incomingQty: formatDecimalString(incomingDec),
+        projectedQty: formatDecimalString(projectedDec),
+        suggestedQty: formatDecimalString(suggestedDec),
+        ...(rule.preferredVendorPartyId !== undefined
+          ? { preferredVendorPartyId: rule.preferredVendorPartyId }
+          : {}),
+      }),
+    );
+  }
+
+  return Object.freeze(suggestions);
+}
+
+export function stageReplenishmentProposal(
+  suggestion: ReplenishmentSuggestion,
+  mode: ExecutionMode,
+  actorId: string,
+): SandboxResult<ReplenishmentProposalState> {
+  if (
+    suggestion.ruleId.trim().length === 0 ||
+    suggestion.productId.trim().length === 0 ||
+    suggestion.locationId.trim().length === 0 ||
+    actorId.trim().length === 0
+  ) {
+    throw new ReorderRuleError(
+      "ruleId, productId, locationId, and actorId must be non-empty",
+    );
+  }
+  const normalizedQty = formatDecimalString(
+    parsePositiveQuantity(suggestion.suggestedQty, "suggestedQty", ReorderRuleError),
+  );
+
+  let normalizedVendor: string | undefined;
+  if (suggestion.preferredVendorPartyId !== undefined) {
+    const trimmedVendor = suggestion.preferredVendorPartyId.trim();
+    if (trimmedVendor.length === 0) {
+      throw new ReorderRuleError(
+        "preferredVendorPartyId must be non-empty when provided",
+      );
+    }
+    normalizedVendor = trimmedVendor;
+  }
+
+  const before: ReplenishmentProposalState = {
+    ruleId: suggestion.ruleId,
+    productId: suggestion.productId,
+    locationId: suggestion.locationId,
+    suggestedQty: normalizedQty,
+    approved: false,
+    ...(normalizedVendor !== undefined
+      ? { preferredVendorPartyId: normalizedVendor }
+      : {}),
+  };
+
+  return runInSavepointSandbox(before, mode, actorId, (draft) => ({
+    ...draft,
+    approved: true,
+  }));
 }
 
 /* -------------------------------------------------------------------------- */
