@@ -36,6 +36,7 @@ import {
   type Invoice,
   type InvoiceStatus,
   type PostingAccounts,
+  precedesPosting,
 } from "./index.js";
 
 /* -------------------------------------------------------------------------- */
@@ -89,11 +90,13 @@ export interface BankStatementLine {
   readonly fingerprint: string;
   readonly status: BankLineStatus;
   readonly reconciledEntryId?: string;
+  /** Invoices settled by this line; `[]` for direct bookings. Absent on legacy reconciled lines. */
+  readonly reconciledInvoiceIds?: readonly string[];
 }
 
 export type UnregisteredBankStatementLine = Omit<
   BankStatementLine,
-  "fingerprint" | "status" | "reconciledEntryId"
+  "fingerprint" | "status" | "reconciledEntryId" | "reconciledInvoiceIds"
 >;
 
 export interface BankStatementImport {
@@ -613,6 +616,12 @@ export function reconcileBankLineToInvoices(
       );
     }
 
+    if (precedesPosting(invoice, line.txDate)) {
+      throw new ReconciliationMismatchError(
+        `Bank line date "${line.txDate}" cannot precede posting of invoice "${invoice.id}"`,
+      );
+    }
+
     const totals = computeInvoiceTotals(invoice.lines, invoice.currency, invoice.scale);
     const remaining = subtractMoney(totals.grandTotal, invoice.amountPaid);
     if (allocatedAmount.minorUnits > remaining.minorUnits) {
@@ -728,13 +737,28 @@ export function reconcileBankLineToInvoices(
     entryDate: line.txDate,
   });
 
+  const settledInvoices = updatedInvoices.map((invoice, idx) =>
+    Object.freeze({
+      ...invoice,
+      settlements: [
+        ...(invoice.settlements ?? []),
+        {
+          entryId: entry.id,
+          date: entry.entryDate,
+          amount: allocations[idx]!.allocatedAmount,
+        },
+      ],
+    }),
+  );
+
   return Object.freeze({
     line: Object.freeze({
       ...line,
       status: "reconciled" as const,
       reconciledEntryId: entry.id,
+      reconciledInvoiceIds: Object.freeze(allocations.map((alloc) => alloc.invoice.id)),
     }),
-    invoices: Object.freeze(updatedInvoices),
+    invoices: Object.freeze(settledInvoices),
     entry,
   });
 }
@@ -816,6 +840,7 @@ export function reconcileBankLineDirect(
       ...line,
       status: "reconciled" as const,
       reconciledEntryId: entry.id,
+      reconciledInvoiceIds: Object.freeze([]),
     }),
     entry,
   });
@@ -827,8 +852,10 @@ export function unreconcileBankLine(
   reversalEntryId: string,
   periods: readonly FiscalPeriod[],
   reversalDate: string,
+  invoices: readonly Invoice[],
 ): {
   readonly line: BankStatementLine;
+  readonly invoices: readonly Invoice[];
   readonly reversalEntry: JournalEntry;
 } {
   if (line.status !== "reconciled" || !line.reconciledEntryId) {
@@ -843,17 +870,70 @@ export function unreconcileBankLine(
       `Original entry "${originalEntry.id}" does not match reconciled bank line "${line.id}"`,
     );
   }
+  if (line.reconciledInvoiceIds === undefined) {
+    throw new BankStatementError(
+      `Bank line "${line.id}" has no invoice links and cannot be unreconciled safely`,
+    );
+  }
 
   assertOpenReconPeriod(reversalDate, periods);
+  if (reversalDate < originalEntry.entryDate) {
+    throw new BankStatementError(
+      `Reversal date "${reversalDate}" cannot precede entry date "${originalEntry.entryDate}"`,
+    );
+  }
+
+  const linkedIds = line.reconciledInvoiceIds;
+  const providedIds = invoices.map((invoice) => invoice.id);
+  if (
+    new Set(providedIds).size !== providedIds.length ||
+    providedIds.length !== linkedIds.length ||
+    linkedIds.some((id) => !providedIds.includes(id))
+  ) {
+    throw new BankStatementError(
+      `Invoices for bank line "${line.id}" must match its linked invoices exactly`,
+    );
+  }
+
+  const restored = invoices.map((invoice) => {
+    if (invoice.tenantId !== line.tenantId || invoice.companyId !== line.companyId) {
+      throw new BankStatementError(
+        `Invoice "${invoice.id}" tenant/company does not match bank line "${line.id}"`,
+      );
+    }
+    const settlement = (invoice.settlements ?? []).find(
+      (s) => s.entryId === originalEntry.id && s.reversedOn === undefined,
+    );
+    if (settlement === undefined) {
+      throw new BankStatementError(
+        `Invoice "${invoice.id}" has no active settlement from entry "${originalEntry.id}"`,
+      );
+    }
+    const newAmountPaid = subtractMoney(invoice.amountPaid, settlement.amount);
+    if (newAmountPaid.minorUnits < 0n) {
+      throw new BankStatementError(
+        `Reversal exceeds amountPaid on invoice "${invoice.id}"`,
+      );
+    }
+    return Object.freeze({
+      ...invoice,
+      amountPaid: newAmountPaid,
+      status: newAmountPaid.minorUnits === 0n ? ("posted" as const) : ("partially_paid" as const),
+      settlements: (invoice.settlements ?? []).map((s) =>
+        s === settlement ? Object.freeze({ ...s, reversedOn: reversalDate }) : s,
+      ),
+    });
+  });
 
   const reversalEntry = reverseJournalEntry(originalEntry, reversalEntryId, reversalDate);
-  const { reconciledEntryId: _removed, ...rest } = line;
+  const { reconciledEntryId: _removed, reconciledInvoiceIds: _linked, ...rest } = line;
 
   return Object.freeze({
     line: Object.freeze({
       ...rest,
       status: "unmatched" as const,
     }),
+    invoices: Object.freeze(restored),
     reversalEntry,
   });
 }

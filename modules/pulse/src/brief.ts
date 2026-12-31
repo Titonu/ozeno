@@ -2,7 +2,7 @@
  * @ozeno/pulse/brief — Anomaly detectors, daily brief & BYOK ports (specs/pulse.spec.md §3.4–3.5, AGPLv3)
  */
 
-import { computeTrialBalance } from "@ozeno/accounting";
+import { computeTrialBalance, openAmountAsOf, unexplainedPaid, type Invoice } from "@ozeno/accounting";
 import type { JournalEntry, Money, SecurityContext, ZenblockDefinition } from "@ozeno/kernel";
 import { z } from "zod";
 import {
@@ -15,7 +15,7 @@ import {
   type PulseWindow,
 } from "./kpis.js";
 import { PulseQuerySpec } from "./pivot.js";
-import { compareText, currencyKey, ledgerNet, openAmount, sumByCurrency, type PulseSource } from "./source.js";
+import { compareText, currencyKey, ledgerNet, sumByCurrency, type PulseSource } from "./source.js";
 
 export type FindingSeverity = "critical" | "warning" | "info";
 
@@ -28,7 +28,8 @@ export type DetectorCode =
   | "ppv_spike"
   | "stockout_risk"
   | "pending_proposals"
-  | "unreconciled_bank_lines";
+  | "unreconciled_bank_lines"
+  | "as_of_open_items";
 
 export interface PulseFinding {
   readonly id: string;
@@ -53,6 +54,8 @@ export interface DailyBrief {
 
 const SEVERITY_RANK: Readonly<Record<FindingSeverity, number>> = { critical: 0, warning: 1, info: 2 };
 const DAY_MS = 86_400_000;
+
+const invoiceKey = (invoice: Invoice): string => `${invoice.currency}:${invoice.scale}`;
 
 const toDay = (isoDate: string): number => Date.parse(`${isoDate}T00:00:00Z`) / DAY_MS;
 const fromDay = (day: number): string => new Date(day * DAY_MS).toISOString().slice(0, 10);
@@ -100,8 +103,8 @@ export function buildDailyBrief(
     for (const total of totals) {
       const key = currencyKey(total);
       const oldestDays = source.invoices
-        .filter((i) => i.direction === direction && currencyKey(i.amountPaid) === key)
-        .filter((i) => openAmount(i).minorUnits > 0n && (i.dueDate ?? i.issueDate) < asOfDate)
+        .filter((i) => i.direction === direction && invoiceKey(i) === key)
+        .filter((i) => openAmountAsOf(i, asOfDate).minorUnits > 0n && (i.dueDate ?? i.issueDate) < asOfDate)
         .reduce((max, i) => Math.max(max, toDay(asOfDate) - toDay(i.dueDate ?? i.issueDate)), 0);
       if (total.minorUnits > 0n) {
         add(
@@ -123,8 +126,9 @@ export function buildDailyBrief(
     for (const partyId of parties) {
       const [exposure] = sumByCurrency(
         receivables
-          .filter((i) => i.partyId === partyId && currencyKey(i.amountPaid) === key)
-          .map(openAmount),
+          .filter((i) => i.partyId === partyId && invoiceKey(i) === key)
+          .map((i) => openAmountAsOf(i, asOfDate))
+          .filter((m) => m.minorUnits > 0n),
       );
       if (
         exposure !== undefined &&
@@ -187,6 +191,14 @@ export function buildDailyBrief(
     skipped.push({ code: "unreconciled_bank_lines", reason: "Bank statement lines not provided" });
   } else if (kpis.unreconciledBankLineCount > 0) {
     add("unreconciled_bank_lines", "info", "all", `${kpis.unreconciledBankLineCount} unreconciled bank lines`);
+  }
+
+  const undated = source.invoices.filter((i) => unexplainedPaid(i) > 0n).length;
+  if (undated > 0) {
+    skipped.push({
+      code: "as_of_open_items",
+      reason: `${undated} invoice(s) have payments without dates; counted as paid at every date`,
+    });
   }
 
   findings.sort((a, b) => SEVERITY_RANK[a.severity] - SEVERITY_RANK[b.severity] || compareText(a.id, b.id));

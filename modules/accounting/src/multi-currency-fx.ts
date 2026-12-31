@@ -36,6 +36,7 @@ import {
   type Invoice,
   type InvoiceStatus,
   type PostingAccounts,
+  precedesPosting,
 } from "./index.js";
 
 /* -------------------------------------------------------------------------- */
@@ -533,6 +534,7 @@ export function postForeignInvoice(
     ...invoice,
     status: "posted",
     postedEntryId: entry.id,
+    postedOn: invoice.issueDate,
   });
 
   const position: ForeignInvoicePosition = Object.freeze({
@@ -613,6 +615,11 @@ export function settleForeignInvoiceWithFx(
   }
 
   assertOpenFxPeriod(settlementDate, periods);
+  if (precedesPosting(position.invoice, settlementDate)) {
+    throw new FxSettlementError(
+      `Settlement date "${settlementDate}" cannot precede posting of invoice "${position.invoice.id}"`,
+    );
+  }
 
   if (settlementAmountForeign.minorUnits <= 0n) {
     throw new FxSettlementError("Settlement amount must be strictly positive");
@@ -776,6 +783,10 @@ export function settleForeignInvoiceWithFx(
     ...invoice,
     amountPaid: newAmountPaid,
     status: newStatus,
+    settlements: [
+      ...(invoice.settlements ?? []),
+      { entryId: entry.id, date: settlementDate, amount: settlementAmountForeign },
+    ],
   });
 
   const updatedPosition: ForeignInvoicePosition = Object.freeze({
@@ -878,6 +889,17 @@ export function reverseForeignSettlement(
   }
 
   assertOpenFxPeriod(reversalDate, periods);
+  if (reversalDate < originalEntry.entryDate) {
+    throw new FxSettlementError(
+      `Reversal date "${reversalDate}" cannot precede entry date "${originalEntry.entryDate}"`,
+    );
+  }
+  const record = (invoice.settlements ?? []).find((s) => s.entryId === originalEntry.id);
+  if (record !== undefined && record.reversedOn !== undefined) {
+    throw new FxSettlementError(
+      `Settlement "${originalEntry.id}" on invoice "${invoice.id}" is already reversed`,
+    );
+  }
 
   const newAmountPaid = subtractMoney(
     invoice.amountPaid,
@@ -929,6 +951,13 @@ export function reverseForeignSettlement(
     ...invoice,
     amountPaid: newAmountPaid,
     status: newStatus,
+    ...(record === undefined
+      ? {}
+      : {
+          settlements: (invoice.settlements ?? []).map((s) =>
+            s === record ? Object.freeze({ ...s, reversedOn: reversalDate }) : s,
+          ),
+        }),
   });
 
   const updatedPosition: ForeignInvoicePosition = Object.freeze({

@@ -151,6 +151,17 @@ export interface InvoiceLine {
   readonly revenueOrExpenseAccountId: string;
 }
 
+export interface InvoiceSettlement {
+  /** Journal entry that settled the invoice. */
+  readonly entryId: string;
+  /** Entry date of `entryId`. */
+  readonly date: string;
+  /** Invoice currency. */
+  readonly amount: Money;
+  /** Date of the reversing entry, once reversed. */
+  readonly reversedOn?: string;
+}
+
 export interface Invoice {
   readonly id: string;
   readonly tenantId: string;
@@ -167,6 +178,9 @@ export interface Invoice {
   readonly amountPaid: Money;
   readonly postedEntryId?: string;
   readonly reversalEntryId?: string;
+  readonly settlements?: readonly InvoiceSettlement[];
+  readonly postedOn?: string;
+  readonly voidedOn?: string;
 }
 
 export interface InvoiceTotals {
@@ -421,6 +435,7 @@ export function postInvoice(
       ...invoice,
       status: "posted" as const,
       postedEntryId: entry.id,
+      postedOn: postingDate,
     }),
     entry,
   });
@@ -438,7 +453,7 @@ export function voidInvoice(
       `Only posted unpaid invoices can be voided (current status: "${invoice.status}")`,
     );
   }
-  if (invoice.amountPaid.minorUnits > 0n) {
+  if (invoice.amountPaid.minorUnits > 0n || activeSettlements(invoice).length > 0) {
     throw new InvalidInvoiceStateError(
       "Cannot void an invoice that already has payments applied",
     );
@@ -458,6 +473,11 @@ export function voidInvoice(
   }
 
   assertOpenPeriod(reversalDate, periods);
+  if (reversalDate < originalEntry.entryDate) {
+    throw new InvalidInvoiceError(
+      `Void date "${reversalDate}" cannot precede entry date "${originalEntry.entryDate}"`,
+    );
+  }
   const reversalEntry = reverseJournalEntry(originalEntry, reversalEntryId, reversalDate);
 
   return Object.freeze({
@@ -465,6 +485,7 @@ export function voidInvoice(
       ...invoice,
       status: "voided" as const,
       reversalEntryId: reversalEntry.id,
+      voidedOn: reversalDate,
     }),
     reversalEntry,
   });
@@ -488,6 +509,11 @@ export function applyPayment(
     );
   }
   assertOpenPeriod(payment.paymentDate, periods);
+  if (precedesPosting(invoice, payment.paymentDate)) {
+    throw new InvalidInvoiceError(
+      `Payment date "${payment.paymentDate}" cannot precede posting of invoice "${invoice.id}"`,
+    );
+  }
 
   if (
     payment.amount.currency !== invoice.currency ||
@@ -561,9 +587,50 @@ export function applyPayment(
       ...invoice,
       status: newStatus,
       amountPaid: newAmountPaid,
+      settlements: [
+        ...(invoice.settlements ?? []),
+        { entryId: entry.id, date: entry.entryDate, amount: payment.amount },
+      ],
     }),
     entry,
   });
+}
+
+/** Advance payments are unsupported: a settlement dated before posting would break as-of balances. */
+export function precedesPosting(invoice: Invoice, date: string): boolean {
+  return date < (invoice.postedOn ?? invoice.issueDate);
+}
+
+export function activeSettlements(invoice: Invoice): readonly InvoiceSettlement[] {
+  return (invoice.settlements ?? []).filter((s) => s.reversedOn === undefined);
+}
+
+function sumSettlements(settlements: readonly InvoiceSettlement[]): bigint {
+  return settlements.reduce((acc, s) => acc + s.amount.minorUnits, 0n);
+}
+
+/** Payments with no settlement record: their date is unknown and they count as paid at every date. */
+export function unexplainedPaid(invoice: Invoice): bigint {
+  return invoice.amountPaid.minorUnits - sumSettlements(activeSettlements(invoice));
+}
+
+export function openAmountAsOf(invoice: Invoice, date: string): Money {
+  const zero = createMoney(0n, invoice.currency, invoice.scale);
+  if (invoice.status === "draft" || (invoice.postedOn ?? invoice.issueDate) > date) {
+    return zero;
+  }
+  if (invoice.voidedOn !== undefined ? invoice.voidedOn <= date : invoice.status === "voided") {
+    return zero;
+  }
+  const grandTotal = computeInvoiceTotals(invoice.lines, invoice.currency, invoice.scale).grandTotal;
+  const settledByDate = (invoice.settlements ?? []).filter(
+    (s) => s.date <= date && !(s.reversedOn !== undefined && s.reversedOn <= date),
+  );
+  return createMoney(
+    grandTotal.minorUnits - unexplainedPaid(invoice) - sumSettlements(settledByDate),
+    invoice.currency,
+    invoice.scale,
+  );
 }
 
 export function computeTrialBalance(entries: readonly JournalEntry[]): TrialBalance {

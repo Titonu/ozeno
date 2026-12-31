@@ -42,7 +42,7 @@
 | KPI | Definition |
 |---|---|
 | `cash_balance` | debit − credit on cash accounts, `entryDate <= asOfDate` |
-| `open_ar` / `open_ap` | `grandTotal − amountPaid` of `posted` / `partially_paid` documents (current state) |
+| `open_ar` / `open_ap` | open items as of `asOfDate` via `openAmountAsOf` (see [accounting-settlements](./accounting-settlements.spec.md) §4) |
 | `overdue_ar` / `overdue_ap` | the open subset with `(dueDate ?? issueDate) < asOfDate` |
 | `net_cash_position` | cash + open AR − open AP |
 | `revenue` | credit − debit on revenue-type accounts within `period` |

@@ -3,7 +3,8 @@ import os from "node:os";
 import path from "node:path";
 import fc from "fast-check";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { computeTrialBalance } from "@ozeno/accounting";
+import { computeTrialBalance, type Invoice } from "@ozeno/accounting";
+import { createMoney } from "@ozeno/kernel";
 import {
   CodecError,
   createOzenoApp,
@@ -145,6 +146,45 @@ describe("I-PG-API-05: Lossless BigInt JSON Codec & Safe Static SPA Fallback", (
     };
     encoded2.journalEntries = ["garbage"];
     expect(() => decodeWorkspaceState(encoded2)).toThrow(CodecError);
+  });
+
+  it("I-SETTLE-04: round-trips invoice settlements, postedOn and voidedOn, and accepts legacy invoices without them", () => {
+    const original = createSeededWorkspaceState("tenant-settle", "co-settle");
+    const [head, ...rest] = original.invoices;
+    const settled: Invoice = {
+      ...head!,
+      postedOn: "2026-04-01",
+      settlements: [
+        { entryId: "je-pay", date: "2026-04-02", amount: createMoney(4000n, "USD", 2) },
+        {
+          entryId: "je-pay-rev",
+          date: "2026-04-03",
+          amount: createMoney(1500n, "USD", 2),
+          reversedOn: "2026-04-05",
+        },
+      ],
+    };
+    const current = { ...original, invoices: [settled, ...rest] };
+    const serialized = JSON.stringify(encodeWorkspaceState(current));
+    const restored = decodeWorkspaceState(JSON.parse(serialized) as unknown);
+    expect(restored.invoices[0]).toEqual(settled);
+    expect(typeof restored.invoices[0]?.settlements?.[0]?.amount.minorUnits).toBe("bigint");
+
+    const voided: Invoice = { ...head!, status: "voided", voidedOn: "2026-04-06" };
+    const voidedRestored = decodeWorkspaceState(
+      JSON.parse(JSON.stringify(encodeWorkspaceState({ ...original, invoices: [voided] }))) as unknown,
+    );
+    expect(voidedRestored.invoices[0]?.voidedOn).toBe("2026-04-06");
+
+    const legacyInvoices = original.invoices.map(
+      ({ settlements: _settlements, postedOn: _postedOn, voidedOn: _voidedOn, ...rest }) => rest as Invoice,
+    );
+    const legacy = decodeWorkspaceState(
+      JSON.parse(JSON.stringify(encodeWorkspaceState({ ...original, invoices: legacyInvoices }))) as unknown,
+    );
+    expect(legacy.invoices[0]?.settlements).toBeUndefined();
+    expect(legacy.invoices[0]?.postedOn).toBeUndefined();
+    expect(legacy.invoices).toHaveLength(original.invoices.length);
   });
 
   it("rejects malformed __oz_bigint__ envelopes, reserved keys, and strips prototype keys", () => {
