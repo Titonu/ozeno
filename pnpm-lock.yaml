@@ -8,6 +8,43 @@ importers:
 
   .: {}
 
+  apps/server:
+    dependencies:
+      '@hono/node-server':
+        specifier: ^1.14.0
+        version: 1.19.20(hono@4.13.28)
+      '@ozeno/accounting':
+        specifier: workspace:*
+        version: link:../../modules/accounting
+      '@ozeno/crm':
+        specifier: workspace:*
+        version: link:../../modules/crm
+      '@ozeno/inventory':
+        specifier: workspace:*
+        version: link:../../modules/inventory
+      '@ozeno/kernel':
+        specifier: workspace:*
+        version: link:../../packages/kernel
+      '@ozeno/purchase':
+        specifier: workspace:*
+        version: link:../../modules/purchase
+      hono:
+        specifier: ^4.7.0
+        version: 4.13.28
+      zod:
+        specifier: ^3.24.0
+        version: 3.25.76
+    devDependencies:
+      '@types/node':
+        specifier: ^24.0.0
+        version: 24.19.5
+      typescript:
+        specifier: ^5.8.0
+        version: 5.9.3
+      vitest:
+        specifier: ^3.0.0
+        version: 3.2.7(@types/node@24.19.5)
+
   modules/accounting:
     dependencies:
       '@ozeno/kernel':
@@ -306,6 +343,12 @@ packages:
     cpu: [x64]
     os: [win32]
 
+  '@hono/node-server@1.19.20':
+    resolution: {integrity: sha512-b9Pd/OQ0/jmr0G1ai8plJ2DIYopm+7sKq6c5SVw7prr70dTObLso9lPIstkZuz3FXT4U4bD82bYY6/pwfIUsng==}
+    engines: {node: '>=18.14.1'}
+    peerDependencies:
+      hono: ^4
+
   '@jridgewell/sourcemap-codec@1.6.0':
     resolution: {integrity: sha512-T7jf+5zgsZHwNJ4lvQ7/aezbyk0nNX+zJVWpmHA7VYsEx7a7qr5Rg5IbtJFqkgze5Y2sruq1RUY8Q837Od7iFw==}
 
@@ -547,6 +590,10 @@ packages:
     resolution: {integrity: sha512-5xoDfX+fL7faATnagmWPpbFtwh/R77WmMMqqHGS65C3vvB0YHrgF+B1YmZ3441tMj5n63k0212XNoJwzlhffQw==}
     engines: {node: ^8.16.0 || ^10.6.0 || >=11.0.0}
     os: [darwin]
+
+  hono@4.13.28:
+    resolution: {integrity: sha512-LasKPaq2ZPkVTAOZj374th7lD1UXJx3Pl6dBmGzMi1KAoLd9JIiRABP8mlA3oKKF5JQmVD3EtBMUjVY6CtCwtw==}
+    engines: {node: '>=16.9.0'}
 
   js-tokens@9.0.1:
     resolution: {integrity: sha512-mxa9E9ITFOt0ban3j6L5MpjwegGz6lBQmM1IJkWeBZGcMxto50+eWdjC/52xDbS2vy0k7vIMK0Fe2wfL9OQSpQ==}
@@ -856,6 +903,10 @@ snapshots:
   '@esbuild/win32-x64@0.28.2':
     optional: true
 
+  '@hono/node-server@1.19.20(hono@4.13.28)':
+    dependencies:
+      hono: 4.13.28
+
   '@jridgewell/sourcemap-codec@1.6.0': {}
 
   '@rollup/rollup-android-arm-eabi@4.71.1':
@@ -1066,6 +1117,8 @@ snapshots:
 
   fsevents@2.3.3:
     optional: true
+
+  hono@4.13.28: {}
 
   js-tokens@9.0.1: {}
 
