@@ -1,0 +1,85 @@
+import { createHash } from "node:crypto";
+import { readdir, readFile } from "node:fs/promises";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import type { Pool } from "pg";
+
+const MIGRATIONS_DIR = fileURLToPath(new URL("../../migrations/", import.meta.url));
+const MIGRATION_LOCK_KEY = "ozeno:migrations";
+
+export interface MigrateOptions {
+  /** Sets the password of `ozeno_app` (and enables LOGIN) once migrations are applied. */
+  readonly appPassword?: string;
+}
+
+export interface MigrationResult {
+  readonly applied: readonly string[];
+  readonly skipped: readonly string[];
+}
+
+function checksumOf(sql: string): string {
+  return `sha256:${createHash("sha256").update(sql).digest("hex")}`;
+}
+
+/**
+ * Applies `migrations/*.sql` in name order as the owner. Each file runs in its own transaction and
+ * is recorded in `ozeno.schema_migrations`, which the application role cannot read.
+ */
+export async function migrateDatabase(ownerPool: Pool, options: MigrateOptions = {}): Promise<MigrationResult> {
+  const client = await ownerPool.connect();
+  let releaseError: Error | undefined;
+  const applied: string[] = [];
+  const skipped: string[] = [];
+  try {
+    await client.query("SELECT pg_advisory_lock(hashtextextended($1, 0))", [MIGRATION_LOCK_KEY]);
+    await client.query("CREATE SCHEMA IF NOT EXISTS ozeno");
+    await client.query(`
+      CREATE TABLE IF NOT EXISTS ozeno.schema_migrations (
+        name text PRIMARY KEY,
+        checksum text NOT NULL,
+        applied_at timestamptz NOT NULL DEFAULT now()
+      )
+    `);
+
+    const recorded = new Map(
+      (await client.query<{ name: string; checksum: string }>("SELECT name, checksum FROM ozeno.schema_migrations"))
+        .rows.map((row) => [row.name, row.checksum] as const),
+    );
+    const files = (await readdir(MIGRATIONS_DIR)).filter((name) => name.endsWith(".sql")).sort();
+
+    for (const name of files) {
+      const sql = await readFile(path.join(MIGRATIONS_DIR, name), "utf8");
+      const checksum = checksumOf(sql);
+      const previous = recorded.get(name);
+      if (previous !== undefined) {
+        if (previous !== checksum) {
+          throw new Error(`Migration ${name} changed after it was applied`);
+        }
+        skipped.push(name);
+        continue;
+      }
+      await client.query("BEGIN");
+      try {
+        await client.query(sql);
+        await client.query("INSERT INTO ozeno.schema_migrations (name, checksum) VALUES ($1, $2)", [name, checksum]);
+        await client.query("COMMIT");
+      } catch (error) {
+        await client.query("ROLLBACK").catch(() => undefined);
+        throw error;
+      }
+      applied.push(name);
+    }
+
+    if (options.appPassword !== undefined) {
+      await client.query(`ALTER ROLE ozeno_app LOGIN PASSWORD ${client.escapeLiteral(options.appPassword)}`);
+    }
+    return { applied, skipped };
+  } finally {
+    try {
+      await client.query("SELECT pg_advisory_unlock(hashtextextended($1, 0))", [MIGRATION_LOCK_KEY]);
+    } catch (error) {
+      releaseError = error instanceof Error ? error : new Error(String(error));
+    }
+    client.release(releaseError);
+  }
+}
