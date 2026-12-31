@@ -1,0 +1,43 @@
+# Ozeno 2-Container Self-Hosting Stack (Strict Budget: ozeno + postgres)
+# Zero Redis, zero Kafka, zero Elasticsearch, zero Nginx sidecars.
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg17
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      POSTGRES_USER: ozeno
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-ozeno_change_me}
+      POSTGRES_DB: ozeno
+    volumes:
+      - ozeno_pg17_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ozeno -d ozeno"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  ozeno:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      PORT: "4000"
+      STATIC_DIR: /app/apps/web/dist
+      DATABASE_URL: postgresql://ozeno:${POSTGRES_PASSWORD:-ozeno_change_me}@postgres:5432/ozeno
+    ports:
+      - "${OZENO_PORT:-4000}:4000"
+
+volumes:
+  ozeno_pg17_data:
