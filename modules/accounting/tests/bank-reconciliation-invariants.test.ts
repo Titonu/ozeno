@@ -479,6 +479,7 @@ describe("Bank Statement Reconciliation Invariants (I-REC-*)", () => {
       "je-lock-rev",
       openPeriods,
       "2026-12-20",
+      [],
     );
     expect(undone.line.status).toBe("unmatched");
     expect(undone.reversalEntry.reversalOfId).toBe("je-lock-1");
@@ -506,6 +507,7 @@ describe("Bank Statement Reconciliation Invariants (I-REC-*)", () => {
         "je-closed-rev",
         closedPeriods,
         "2026-11-15",
+        [],
       ),
     ).toThrow(PeriodClosedError);
 
@@ -567,7 +569,7 @@ describe("Bank Statement Reconciliation Invariants (I-REC-*)", () => {
       "je-ok-date",
     );
     expect(() =>
-      unreconcileBankLine(booked.line, booked.entry, "je-bad-rev-date", wideOpen, "2026-02-30"),
+      unreconcileBankLine(booked.line, booked.entry, "je-bad-rev-date", wideOpen, "2026-02-30", []),
     ).toThrow(BankStatementError);
   });
 });

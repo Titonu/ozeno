@@ -2,6 +2,7 @@
  * @ozeno/pulse/kpis — Deterministic KPI pack (specs/pulse.spec.md §3.2, AGPLv3)
  */
 
+import { openAmountAsOf } from "@ozeno/accounting";
 import { computeWeightedPipeline, type Opportunity } from "@ozeno/crm";
 import { evaluateReorderRules, type ReplenishmentSuggestion } from "@ozeno/inventory";
 import { createMoney, isValidIsoCalendarDate, type Money, type SecurityContext } from "@ozeno/kernel";
@@ -12,7 +13,6 @@ import {
   Decimal,
   layerValue,
   ledgerNet,
-  openAmount,
   PulseError,
   roundHalfUp,
   sumByCurrency,
@@ -146,13 +146,9 @@ export function computePulseKpis(
   const open = (direction: "customer_invoice" | "vendor_bill", overdueOnly: boolean): readonly Money[] =>
     sumByCurrency(
       source.invoices
-        .filter(
-          (i) =>
-            i.direction === direction &&
-            (i.status === "posted" || i.status === "partially_paid") &&
-            (!overdueOnly || (i.dueDate ?? i.issueDate) < asOfDate),
-        )
-        .map(openAmount),
+        .filter((i) => i.direction === direction && (!overdueOnly || (i.dueDate ?? i.issueDate) < asOfDate))
+        .map((i) => openAmountAsOf(i, asOfDate))
+        .filter((m) => m.minorUnits > 0n),
     );
   const openAr = open("customer_invoice", false);
   const openAp = open("vendor_bill", false);

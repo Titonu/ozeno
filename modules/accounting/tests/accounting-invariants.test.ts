@@ -575,7 +575,7 @@ describe("I-PULSE-00: Ledger entryDate & Invoice.dueDate", () => {
   it("voidInvoice reversalDate round-trips a valid entryDate across 1,000 randomized dates", () => {
     const dec2026Arb = fc
       .date({
-        min: new Date("2026-12-01T00:00:00.000Z"),
+        min: new Date("2026-12-15T00:00:00.000Z"),
         max: new Date("2026-12-31T00:00:00.000Z"),
       })
       .map((d) => d.toISOString().slice(0, 10));

@@ -485,9 +485,10 @@ const invoiceSpecArb: fc.Arbitrary<InvoiceSpec> = fc.record({
 });
 
 function toInvoice(spec: InvoiceSpec, index: number): Invoice {
+  const issueDate = spec.issueDate > WINDOW.asOfDate ? WINDOW.asOfDate : spec.issueDate;
   return makeInvoice(`inv-${index}`, spec.partyId, spec.direction, spec.amount, spec.status, {
-    issueDate: spec.issueDate,
-    paid: (spec.amount * BigInt(spec.paidTenth)) / 10n,
+    issueDate,
+    paid: spec.status === "paid" ? spec.amount : (spec.amount * BigInt(spec.paidTenth)) / 10n,
     currency: spec.group.currency,
     scale: spec.group.scale,
   });
@@ -563,6 +564,7 @@ describe("Pulse KPI pack: exact fixture values (spec §3.2)", () => {
       "ppv_spike",
       "stockout_risk",
       "unreconciled_bank_lines",
+      "as_of_open_items",
     ]);
   });
 
@@ -614,7 +616,11 @@ describe("Pulse daily brief: detectors, ordering and exact thresholds (spec §3.
       ["overdue_payables:USD:2", "info"],
       ["pending_proposals:all", "info"],
     ]);
-    expect(brief.skipped.map((s) => s.code)).toEqual(["stockout_risk", "unreconciled_bank_lines"]);
+    expect(brief.skipped.map((s) => s.code)).toEqual([
+      "stockout_risk",
+      "unreconciled_bank_lines",
+      "as_of_open_items",
+    ]);
     expect(brief.epistemicState).toBe("ozeno_jade");
   });
 
@@ -774,6 +780,58 @@ describe("Pulse pivot executor: allowlisted queries (spec §3.3)", () => {
       filters: [{ field: "issueDate", op: "between", from: "2026-04-01", to: "2026-04-30" }],
     });
     expect(result.rows.map((r) => r.keys["direction"]).sort()).toEqual(["customer_invoice", "vendor_bill"]);
+  });
+});
+
+describe("Pulse as-of open items (accounting-settlements spec §4)", () => {
+  const paidLater: Invoice = {
+    ...makeInvoice("inv-late", "p4", "customer_invoice", 10000n, "paid", {
+      issueDate: "2026-03-01",
+      dueDate: "2026-03-31",
+      paid: 10000n,
+    }),
+    postedOn: "2026-03-01",
+    settlements: [{ entryId: "je-late", date: "2026-04-15", amount: usd(10000n) }],
+  };
+  const EARLY: PulseWindow = { asOfDate: "2026-04-10", period: { from: "2026-04-01", to: "2026-04-10" } };
+
+  it("counts an invoice paid after asOfDate as open at asOfDate, and drops it once paid", () => {
+    const source = buildSource({ invoices: [paidLater] });
+    const early = computePulseKpis(ctx, source, CONFIG, EARLY);
+    expect(early.openAr).toEqual([usd(10000n)]);
+    expect(early.overdueAr).toEqual([usd(10000n)]);
+
+    const current = computePulseKpis(ctx, source, CONFIG, WINDOW);
+    expect(current.openAr).toEqual([]);
+    expect(current.overdueAr).toEqual([]);
+  });
+
+  it("keeps the pivot open_amount at current state", () => {
+    const result = runPulseQuery(ctx, buildSource({ invoices: [paidLater] }), {
+      dataset: "invoices",
+      dimensions: ["partyId"],
+      measures: ["open_amount"],
+    });
+    expect(result.rows[0]?.values["open_amount"]).toBe(0n);
+  });
+
+  it("drops zero as-of rows so no empty currency group appears", () => {
+    const kpis = computePulseKpis(ctx, buildSource({ invoices: [paidLater] }), CONFIG, WINDOW);
+    expect(kpis.openAr).toEqual([]);
+    expect(kpis.netCashPosition).toEqual(computePulseKpis(ctx, buildSource({ invoices: [] }), CONFIG, WINDOW).netCashPosition);
+  });
+
+  it("reports legacy invoices with unexplained payments in skipped with the affected count", () => {
+    const brief = buildDailyBrief(ctx, buildSource(), CONFIG, WINDOW);
+    expect(brief.skipped).toContainEqual({
+      code: "as_of_open_items",
+      reason: "1 invoice(s) have payments without dates; counted as paid at every date",
+    });
+  });
+
+  it("does not report as_of_open_items when every payment is dated", () => {
+    const brief = buildDailyBrief(ctx, buildSource({ invoices: [paidLater] }), CONFIG, WINDOW);
+    expect(brief.skipped.map((s) => s.code)).not.toContain("as_of_open_items");
   });
 });
 
