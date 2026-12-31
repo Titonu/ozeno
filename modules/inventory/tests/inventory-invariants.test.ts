@@ -828,28 +828,28 @@ describe("Adversarial Hardening Regressions", () => {
       ),
     ).toThrow(StockMoveError);
 
-    const avcoState: InventoryState = {
+    const stdNoCostState: InventoryState = {
       ...base,
       products: registerProduct(base.products, {
-        id: "prod-avco",
+        id: "prod-std-nocost",
         tenantId: TENANT,
         companyId: COMPANY,
-        sku: "AVCO-001",
-        name: "AVCO Item",
+        sku: "STD-ERR-001",
+        name: "Standard Item Missing Cost",
         uom: "unit",
         tracking: "none",
-        costingMethod: "avco",
+        costingMethod: "standard",
         isActive: true,
       }),
     };
     expect(() =>
       postStockMoveWithValuation(
-        avcoState,
+        stdNoCostState,
         {
-          id: "m-avco",
+          id: "m-std-err",
           tenantId: TENANT,
           companyId: COMPANY,
-          productId: "prod-avco",
+          productId: "prod-std-nocost",
           sourceLocationId: "loc-vendor",
           destLocationId: "loc-wh-a",
           quantity: toDecimalString("1"),
@@ -859,8 +859,8 @@ describe("Adversarial Hardening Regressions", () => {
           unitCost: createMoney(100n, USD, 2),
           accounts: VALUATION_ACCOUNTS,
           periods: OPEN_PERIODS,
-          entryId: "je-avco",
-          layerId: "l-avco",
+          entryId: "je-std-err",
+          layerId: "l-std-err",
         },
       ),
     ).toThrow(StockMoveError);
