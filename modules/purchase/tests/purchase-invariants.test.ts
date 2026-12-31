@@ -445,6 +445,137 @@ describe("I-PUR-04: 3-Way Matched Vendor Bill Bridge (@ozeno/accounting) & Stock
       ),
     ).toThrow(InvalidPurchaseOrderStateError);
   });
+
+  it("I-PULSE-00: validates optional dueDate >= issueDate on matched vendor bills", () => {
+    const poConfirmed = confirmPurchaseOrder(
+      makePo([
+        {
+          lineId: "line-1",
+          productId: "prod-bolt",
+          description: "Titanium Bolt",
+          orderedQty: toDecimalString("10"),
+          receivedQty: toDecimalString("0"),
+          billedQty: toDecimalString("0"),
+          unitPrice: createMoney(2000n, USD, 2),
+          taxRateBps: 0,
+          expenseOrInterimAccountId: VALUATION_ACCOUNTS.stockInterimAccountId,
+        },
+      ]),
+      "2026-04-02",
+    );
+    const receipt = receivePurchaseOrderLine(poConfirmed, makeInventoryState(), {
+      lineId: "line-1",
+      quantity: toDecimalString("10"),
+      receiveDate: "2026-04-05",
+      moveId: "mv-due",
+      vendorLocationId: "loc-vendor",
+      destLocationId: "loc-wh-main",
+      accounts: VALUATION_ACCOUNTS,
+      periods: OPEN_PERIODS,
+      entryId: "je-rec-due",
+      layerId: "layer-due",
+    });
+    const billLines = [
+      {
+        lineId: "line-1",
+        billedQty: toDecimalString("10"),
+        billedUnitPrice: createMoney(2000n, USD, 2),
+      },
+    ];
+
+    // Absent dueDate stays undefined (due on issueDate)
+    const { draftBill: noDue } = createMatchedVendorBill(
+      receipt.order,
+      "bill-nodue",
+      "2026-04-06",
+      billLines,
+      { maxPriceVarianceBps: 0 },
+    );
+    expect(noDue.dueDate).toBeUndefined();
+
+    // dueDate >= issueDate is attached to the draft bill
+    const { draftBill: withDue } = createMatchedVendorBill(
+      receipt.order,
+      "bill-due",
+      "2026-04-06",
+      billLines,
+      { maxPriceVarianceBps: 0 },
+      "2026-04-20",
+    );
+    expect(withDue.dueDate).toBe("2026-04-20");
+
+    // dueDate < issueDate, malformed, and impossible calendar dates are rejected
+    expect(() =>
+      createMatchedVendorBill(
+        receipt.order,
+        "bill-early",
+        "2026-04-06",
+        billLines,
+        { maxPriceVarianceBps: 0 },
+        "2026-04-05",
+      ),
+    ).toThrow(PurchaseOrderError);
+    expect(() =>
+      createMatchedVendorBill(
+        receipt.order,
+        "bill-bad",
+        "2026-04-06",
+        billLines,
+        { maxPriceVarianceBps: 0 },
+        "not-a-date",
+      ),
+    ).toThrow(PurchaseOrderError);
+    expect(() =>
+      createMatchedVendorBill(
+        receipt.order,
+        "bill-bad2",
+        "2026-04-06",
+        billLines,
+        { maxPriceVarianceBps: 0 },
+        "2026-02-30",
+      ),
+    ).toThrow(PurchaseOrderError);
+
+    const isoDateArb = fc
+      .date({
+        min: new Date("2026-04-01T00:00:00.000Z"),
+        max: new Date("2099-12-31T00:00:00.000Z"),
+      })
+      .map((d) => d.toISOString().slice(0, 10));
+
+    fc.assert(
+      fc.property(
+        isoDateArb,
+        fc.option(isoDateArb, { nil: undefined }),
+        (issueDate, dueDate) => {
+          if (dueDate !== undefined && dueDate < issueDate) {
+            expect(() =>
+              createMatchedVendorBill(
+                receipt.order,
+                "bill-prop",
+                issueDate,
+                billLines,
+                { maxPriceVarianceBps: 0 },
+                dueDate,
+              ),
+            ).toThrow(PurchaseOrderError);
+          } else {
+            const { draftBill } = createMatchedVendorBill(
+              receipt.order,
+              "bill-prop",
+              issueDate,
+              billLines,
+              { maxPriceVarianceBps: 0 },
+              dueDate,
+            );
+            expect(draftBill.dueDate).toBe(dueDate);
+            expect(draftBill.issueDate).toBe(issueDate);
+          }
+        },
+      ),
+      { numRuns: 1000 },
+    );
+  });
 });
 
 describe("I-PUR-05: AI Co-Pilot / Shadow PO Staging (SAVEPOINT Contract)", () => {

@@ -454,6 +454,7 @@ describe("Bank Statement Reconciliation Invariants (I-REC-*)", () => {
     expect(booked.entry.lines[0]?.debit.minorUnits).toBe(2500n);
     expect(booked.entry.lines[1]?.accountId).toBe("acct:bank-main");
     expect(booked.entry.lines[1]?.credit.minorUnits).toBe(2500n);
+    expect(booked.entry.entryDate).toBe(feeLine.txDate);
     expect(computeTrialBalance([booked.entry]).isBalanced).toBe(true);
   });
 
@@ -481,6 +482,7 @@ describe("Bank Statement Reconciliation Invariants (I-REC-*)", () => {
     );
     expect(undone.line.status).toBe("unmatched");
     expect(undone.reversalEntry.reversalOfId).toBe("je-lock-1");
+    expect(undone.reversalEntry.entryDate).toBe("2026-12-20");
     const tb = computeTrialBalance([booked.entry, undone.reversalEntry]);
     expect(tb.isBalanced).toBe(true);
     for (const acct of tb.accounts) {
@@ -540,5 +542,32 @@ describe("Bank Statement Reconciliation Invariants (I-REC-*)", () => {
       "accounting_bank_reconciliation.query",
       "accounting_bank_reconciliation.simulate",
     ]);
+  });
+
+  it("I-PULSE-00: rejects impossible calendar line/reversal dates with BankStatementError", () => {
+    const wideOpen: readonly FiscalPeriod[] = [
+      { id: "fy26-all", startDate: "2026-01-01", endDate: "2026-12-31", status: "open" },
+    ];
+
+    // Impossible txDate fails period validation before reaching the kernel
+    expect(() =>
+      reconcileBankLineDirect(
+        makeBankLine(-2500n, { id: "bl-bad-date", txDate: "2026-02-30" }),
+        "acct:bank-fees",
+        wideOpen,
+        "je-bad-date",
+      ),
+    ).toThrow(BankStatementError);
+
+    // Impossible reversalDate on unreconcile likewise
+    const booked = reconcileBankLineDirect(
+      makeBankLine(-2500n, { id: "bl-ok-date" }),
+      "acct:bank-fees",
+      openPeriods,
+      "je-ok-date",
+    );
+    expect(() =>
+      unreconcileBankLine(booked.line, booked.entry, "je-bad-rev-date", wideOpen, "2026-02-30"),
+    ).toThrow(BankStatementError);
   });
 });

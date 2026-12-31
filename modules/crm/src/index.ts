@@ -720,6 +720,7 @@ export function convertOrderToDraftInvoice(
   order: SalesOrder,
   invoiceId: string,
   issueDate: string,
+  dueDate?: string,
 ): { readonly order: SalesOrder; readonly draftInvoice: Invoice } {
   validateOrderMetadata(order);
   if (order.status !== "confirmed") {
@@ -738,6 +739,16 @@ export function convertOrderToDraftInvoice(
     throw new SalesOrderError(
       `Invoice issueDate (${issueDate}) cannot precede orderDate (${order.orderDate})`,
     );
+  }
+  if (dueDate !== undefined) {
+    if (!isValidIsoDate(dueDate)) {
+      throw new SalesOrderError(`Invalid ISO dueDate "${dueDate}"`);
+    }
+    if (dueDate < issueDate) {
+      throw new SalesOrderError(
+        `Invoice dueDate (${dueDate}) cannot precede issueDate (${issueDate})`,
+      );
+    }
   }
 
   const totals = computeSalesOrderTotals(order.lines, order.currency, order.scale);
@@ -774,6 +785,7 @@ export function convertOrderToDraftInvoice(
     currency: order.currency,
     scale: order.scale,
     issueDate,
+    ...(dueDate !== undefined ? { dueDate } : {}),
     lines: Object.freeze(invoiceLines),
     status: "draft",
     amountPaid: createMoney(0n, order.currency, order.scale),

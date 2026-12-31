@@ -1195,6 +1195,7 @@ export function postStockMoveWithValuation(
         companyId: move.companyId,
         currency,
         lines,
+        entryDate: move.moveDate,
       });
 
       const newPoolQty = pool.totalQty.plus(qtyDec);
@@ -1245,6 +1246,7 @@ export function postStockMoveWithValuation(
           memo: `Stock Interim ${frozenMove.id}`,
         },
       ],
+      entryDate: move.moveDate,
     });
 
     if (product.costingMethod === "avco") {
@@ -1433,6 +1435,7 @@ export function postStockMoveWithValuation(
           memo: `Inventory Issue ${frozenMove.id}`,
         },
       ],
+      entryDate: move.moveDate,
     });
 
     const nextState: InventoryState = Object.freeze({
@@ -1610,6 +1613,7 @@ export function postStockMoveWithValuation(
         memo: `Inventory Issue ${frozenMove.id}`,
       },
     ],
+    entryDate: move.moveDate,
   });
 
   const nextState: InventoryState = Object.freeze({
@@ -1794,6 +1798,7 @@ export function revalueStandardCost(
               memo: `Standard Cost Revaluation Down ${productId}`,
             },
           ],
+    entryDate: options.revaluationDate,
   });
 
   return Object.freeze({

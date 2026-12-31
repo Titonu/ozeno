@@ -549,6 +549,7 @@ describe("I-INV2-02: Standard Cost + PPV & Revaluation", () => {
     expect(revUp.deltaMinorUnits).toBe(4000n);
     state = revUp.state;
     entries.push(revUp.entry!);
+    expect(revUp.entry!.entryDate).toBe("2026-04-03");
 
     // Write-down $15.00 -> $9.00 (-$60.00 = -6000n)
     const revDown = revalueStandardCost(state, TENANT, COMPANY, "p-std", {
@@ -562,6 +563,7 @@ describe("I-INV2-02: Standard Cost + PPV & Revaluation", () => {
     expect(revDown.deltaMinorUnits).toBe(-6000n);
     state = revDown.state;
     entries.push(revDown.entry!);
+    expect(revDown.entry!.entryDate).toBe("2026-04-04");
 
     // Zero delta produces no GL entry
     const revSame = revalueStandardCost(state, TENANT, COMPANY, "p-std", {
@@ -595,6 +597,7 @@ describe("I-INV2-02: Standard Cost + PPV & Revaluation", () => {
     );
     entries.push(issue.entry!);
     expect(issue.valuationAmount?.minorUnits).toBe(9000n);
+    expect(issue.entry!.entryDate).toBe("2026-04-06");
 
     // Over-issue rejected
     expect(() =>

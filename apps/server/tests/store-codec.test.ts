@@ -91,6 +91,62 @@ describe("I-PG-API-05: Lossless BigInt JSON Codec & Safe Static SPA Fallback", (
     expect(restTb.totalCredits).toBe(origTb.totalCredits);
   });
 
+  it("I-PULSE-00: backfills legacy journalEntries missing entryDate from the postedAt UTC date", () => {
+    const original = createSeededWorkspaceState("tenant-legacy", "co-legacy");
+    const encoded = encodeWorkspaceState(original) as unknown as {
+      journalEntries: Array<Record<string, unknown>>;
+    };
+    expect(encoded.journalEntries.length).toBeGreaterThan(0);
+
+    // Simulate a pre-Pulse-0 snapshot: no entryDate, only postedAt timestamps
+    encoded.journalEntries.forEach((entry, idx) => {
+      delete entry["entryDate"];
+      entry["postedAt"] = `2026-04-0${idx + 1}T23:59:59.000Z`;
+    });
+
+    const restored = decodeWorkspaceState(encoded);
+    expect(restored.journalEntries).toHaveLength(encoded.journalEntries.length);
+    restored.journalEntries.forEach((entry, idx) => {
+      expect(entry.entryDate).toBe(`2026-04-0${idx + 1}`);
+    });
+  });
+
+  it("I-PULSE-00: throws CodecError when a journal entry carries a present-but-invalid entryDate", () => {
+    const invalidValues: unknown[] = ["not-a-date", "2026-02-30", 20260401, null];
+
+    for (const bad of invalidValues) {
+      const original = createSeededWorkspaceState("tenant-corrupt", "co-corrupt");
+      const encoded = encodeWorkspaceState(original) as unknown as {
+        journalEntries: Array<Record<string, unknown>>;
+      };
+      // postedAt stays valid so only the corrupt entryDate can trigger the failure
+      encoded.journalEntries[0]!["entryDate"] = bad;
+      encoded.journalEntries[0]!["postedAt"] = "2026-05-17T08:30:00.000Z";
+
+      expect(() => decodeWorkspaceState(encoded)).toThrow(CodecError);
+    }
+  });
+
+  it("I-PULSE-00: throws CodecError when a journal entry has neither valid entryDate nor postedAt prefix", () => {
+    const original = createSeededWorkspaceState("tenant-bad", "co-bad");
+    const encoded = encodeWorkspaceState(original) as unknown as {
+      journalEntries: Array<Record<string, unknown>>;
+    };
+
+    for (const entry of encoded.journalEntries) {
+      delete entry["entryDate"];
+      entry["postedAt"] = "not-a-timestamp";
+    }
+    expect(() => decodeWorkspaceState(encoded)).toThrow(CodecError);
+
+    // Non-object journal entry elements are rejected as well
+    const encoded2 = encodeWorkspaceState(original) as unknown as {
+      journalEntries: unknown[];
+    };
+    encoded2.journalEntries = ["garbage"];
+    expect(() => decodeWorkspaceState(encoded2)).toThrow(CodecError);
+  });
+
   it("rejects malformed __oz_bigint__ envelopes, reserved keys, and strips prototype keys", () => {
     expect(() =>
       decodeJsonWithBigInt({ __oz_bigint__: "12.34" }),

@@ -158,6 +158,7 @@ export async function initKernelPgSchema(pool: Pool): Promise<void> {
         scale SMALLINT NOT NULL CHECK (scale BETWEEN 0 AND 6),
         status TEXT NOT NULL CHECK (status IN ('posted', 'reversed')),
         reversal_of_id TEXT,
+        entry_date DATE NOT NULL,
         posted_at TIMESTAMPTZ NOT NULL DEFAULT now(),
         PRIMARY KEY (tenant_id, company_id, id)
       );
@@ -179,6 +180,41 @@ export async function initKernelPgSchema(pool: Pool): Promise<void> {
           ON DELETE RESTRICT
       );
     `);
+
+    // Idempotent migration for legacy kernel_journal_entries tables lacking
+    // entry_date: backfill from posted_at (UTC date) before RLS is (re)enabled,
+    // since FORCE ROW LEVEL SECURITY would otherwise hide rows from the owner.
+    const entryDateCol = await client.query<{ is_nullable: string }>(
+      `
+        SELECT is_nullable
+        FROM information_schema.columns
+        WHERE table_schema = current_schema()
+          AND table_name = 'kernel_journal_entries'
+          AND column_name = 'entry_date'
+      `,
+    );
+    const col = entryDateCol.rows[0];
+    if (col === undefined || col.is_nullable === "YES") {
+      await client.query(
+        "ALTER TABLE kernel_journal_entries NO FORCE ROW LEVEL SECURITY;",
+      );
+      await client.query(
+        "ALTER TABLE kernel_journal_entries DISABLE ROW LEVEL SECURITY;",
+      );
+      await client.query(
+        "ALTER TABLE kernel_journal_entries ADD COLUMN IF NOT EXISTS entry_date DATE;",
+      );
+      await client.query(
+        `
+          UPDATE kernel_journal_entries
+          SET entry_date = (posted_at AT TIME ZONE 'UTC')::date
+          WHERE entry_date IS NULL
+        `,
+      );
+      await client.query(
+        "ALTER TABLE kernel_journal_entries ALTER COLUMN entry_date SET NOT NULL;",
+      );
+    }
 
     for (const table of RLS_TABLES) {
       await client.query(`ALTER TABLE ${table} ENABLE ROW LEVEL SECURITY;`);
@@ -459,8 +495,8 @@ export async function postPgJournalEntry(
     await client.query(
       `
         INSERT INTO kernel_journal_entries (
-          id, tenant_id, company_id, currency, scale, status, reversal_of_id, posted_at
-        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+          id, tenant_id, company_id, currency, scale, status, reversal_of_id, entry_date, posted_at
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8::date, $9)
       `,
       [
         posted.id,
@@ -470,6 +506,7 @@ export async function postPgJournalEntry(
         scale,
         posted.status,
         posted.reversalOfId ?? null,
+        posted.entryDate,
         posted.postedAt,
       ],
     );

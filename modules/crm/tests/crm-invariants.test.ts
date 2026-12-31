@@ -395,6 +395,101 @@ describe("I-CRM-04: Zero-Drift Order-to-Invoice Bridge (@ozeno/accounting)", () 
       { numRuns: 1000 },
     );
   });
+
+  it("I-PULSE-00: validates optional dueDate >= issueDate on draft invoices", () => {
+    const order = confirmSalesOrder(
+      makeOrder([
+        {
+          description: "Annual License",
+          quantity: "1",
+          unitPrice: createMoney(10_000n, USD, 2),
+          discountBps: 0,
+          taxRateBps: 0,
+          revenueAccountId: "4000-rev",
+        },
+      ]),
+      "2026-04-10",
+    );
+
+    // Absent dueDate stays undefined (due on issueDate)
+    const { draftInvoice: noDue } = convertOrderToDraftInvoice(
+      order,
+      "inv-nodue",
+      "2026-04-10",
+    );
+    expect(noDue.dueDate).toBeUndefined();
+
+    // dueDate >= issueDate is attached to the draft invoice
+    const { draftInvoice: withDue } = convertOrderToDraftInvoice(
+      order,
+      "inv-due",
+      "2026-04-10",
+      "2026-04-20",
+    );
+    expect(withDue.dueDate).toBe("2026-04-20");
+    const { draftInvoice: sameDay } = convertOrderToDraftInvoice(
+      order,
+      "inv-same",
+      "2026-04-10",
+      "2026-04-10",
+    );
+    expect(sameDay.dueDate).toBe("2026-04-10");
+
+    // dueDate < issueDate, malformed, and impossible calendar dates are rejected
+    expect(() =>
+      convertOrderToDraftInvoice(order, "inv-early", "2026-04-10", "2026-04-09"),
+    ).toThrow(SalesOrderError);
+    expect(() =>
+      convertOrderToDraftInvoice(order, "inv-bad", "2026-04-10", "not-a-date"),
+    ).toThrow(SalesOrderError);
+    expect(() =>
+      convertOrderToDraftInvoice(order, "inv-bad2", "2026-04-10", "2026-02-30"),
+    ).toThrow(SalesOrderError);
+
+    const isoDateArb = fc
+      .date({
+        min: new Date("2026-04-01T00:00:00.000Z"),
+        max: new Date("2099-12-31T00:00:00.000Z"),
+      })
+      .map((d) => d.toISOString().slice(0, 10));
+
+    fc.assert(
+      fc.property(
+        isoDateArb,
+        fc.option(isoDateArb, { nil: undefined }),
+        (issueDate, dueDate) => {
+          const ord = confirmSalesOrder(
+            makeOrder([
+              {
+                description: "Annual License",
+                quantity: "1",
+                unitPrice: createMoney(10_000n, USD, 2),
+                discountBps: 0,
+                taxRateBps: 0,
+                revenueAccountId: "4000-rev",
+              },
+            ]),
+            "2026-04-10",
+          );
+          if (dueDate !== undefined && dueDate < issueDate) {
+            expect(() =>
+              convertOrderToDraftInvoice(ord, "inv-prop", issueDate, dueDate),
+            ).toThrow(SalesOrderError);
+          } else {
+            const { draftInvoice } = convertOrderToDraftInvoice(
+              ord,
+              "inv-prop",
+              issueDate,
+              dueDate,
+            );
+            expect(draftInvoice.dueDate).toBe(dueDate);
+            expect(draftInvoice.issueDate).toBe(issueDate);
+          }
+        },
+      ),
+      { numRuns: 1000 },
+    );
+  });
 });
 
 describe("I-CRM-05: AI Co-Pilot / Shadow Staging (SAVEPOINT Contract)", () => {

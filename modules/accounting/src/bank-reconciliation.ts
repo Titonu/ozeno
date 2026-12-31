@@ -725,6 +725,7 @@ export function reconcileBankLineToInvoices(
     companyId: line.companyId,
     currency,
     lines: journalLines,
+    entryDate: line.txDate,
   });
 
   return Object.freeze({
@@ -807,6 +808,7 @@ export function reconcileBankLineDirect(
     companyId: line.companyId,
     currency,
     lines: journalLines,
+    entryDate: line.txDate,
   });
 
   return Object.freeze({
@@ -844,7 +846,7 @@ export function unreconcileBankLine(
 
   assertOpenReconPeriod(reversalDate, periods);
 
-  const reversalEntry = reverseJournalEntry(originalEntry, reversalEntryId);
+  const reversalEntry = reverseJournalEntry(originalEntry, reversalEntryId, reversalDate);
   const { reconciledEntryId: _removed, ...rest } = line;
 
   return Object.freeze({

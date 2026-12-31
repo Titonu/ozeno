@@ -10,6 +10,7 @@ import {
   addMoney,
   createMoney,
   CurrencyMismatchError,
+  isValidIsoCalendarDate,
   reverseJournalEntry,
   subtractMoney,
   validateAndPostEntry,
@@ -26,7 +27,6 @@ import { z } from "zod";
 /* Internal Helpers                                                           */
 /* -------------------------------------------------------------------------- */
 
-const ISO_DATE_REGEX = /^\d{4}-\d{2}-\d{2}$/;
 const POSITIVE_QTY_REGEX = /^\d+(?:\.\d{1,6})?$/;
 
 function roundHalfUpToBigInt(value: Decimal): bigint {
@@ -37,7 +37,7 @@ function assertOpenPeriod(
   postingDate: string,
   periods: readonly FiscalPeriod[],
 ): void {
-  if (!ISO_DATE_REGEX.test(postingDate)) {
+  if (!isValidIsoCalendarDate(postingDate)) {
     throw new InvalidInvoiceError(`Invalid ISO posting date "${postingDate}"`);
   }
   let matchedOpen = false;
@@ -54,6 +54,21 @@ function assertOpenPeriod(
   if (!matchedOpen) {
     throw new PeriodClosedError(
       `No open fiscal period covers posting date "${postingDate}"`,
+    );
+  }
+}
+
+function assertValidInvoiceDueDate(invoice: Invoice): void {
+  if (invoice.dueDate === undefined) {
+    return;
+  }
+  if (
+    !isValidIsoCalendarDate(invoice.issueDate) ||
+    !isValidIsoCalendarDate(invoice.dueDate) ||
+    invoice.dueDate < invoice.issueDate
+  ) {
+    throw new InvalidInvoiceError(
+      `Invoice dueDate "${invoice.dueDate}" must be a valid ISO calendar date on or after a valid issueDate "${invoice.issueDate}"`,
     );
   }
 }
@@ -145,6 +160,8 @@ export interface Invoice {
   readonly currency: CurrencyCode;
   readonly scale: number;
   readonly issueDate: string;
+  /** Optional due date (`YYYY-MM-DD`); absent means the invoice is due on `issueDate`. */
+  readonly dueDate?: string;
   readonly lines: readonly InvoiceLine[];
   readonly status: InvoiceStatus;
   readonly amountPaid: Money;
@@ -322,6 +339,7 @@ export function postInvoice(
       `Only draft invoices can be posted (current status: "${invoice.status}")`,
     );
   }
+  assertValidInvoiceDueDate(invoice);
   assertOpenPeriod(postingDate, periods);
 
   const totals = computeInvoiceTotals(invoice.lines, invoice.currency, invoice.scale);
@@ -395,6 +413,7 @@ export function postInvoice(
     companyId: invoice.companyId,
     currency: invoice.currency,
     lines: journalLines,
+    entryDate: postingDate,
   });
 
   return Object.freeze({
@@ -411,6 +430,8 @@ export function voidInvoice(
   invoice: Invoice,
   originalEntry: JournalEntry,
   reversalEntryId: string,
+  reversalDate: string,
+  periods: readonly FiscalPeriod[],
 ): { readonly invoice: Invoice; readonly reversalEntry: JournalEntry } {
   if (invoice.status !== "posted") {
     throw new InvalidInvoiceStateError(
@@ -436,7 +457,8 @@ export function voidInvoice(
     );
   }
 
-  const reversalEntry = reverseJournalEntry(originalEntry, reversalEntryId);
+  assertOpenPeriod(reversalDate, periods);
+  const reversalEntry = reverseJournalEntry(originalEntry, reversalEntryId, reversalDate);
 
   return Object.freeze({
     invoice: Object.freeze({
@@ -531,6 +553,7 @@ export function applyPayment(
     companyId: invoice.companyId,
     currency: invoice.currency,
     lines: settlementLines,
+    entryDate: payment.paymentDate,
   });
 
   return Object.freeze({
@@ -610,6 +633,7 @@ export const ACCOUNTING_INVOICE_ZENBLOCK: ZenblockDefinition = {
     partyId: z.string().min(1),
     currency: z.string().regex(/^[A-Z]{3}$/),
     issueDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+    dueDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
     direction: z.enum(["customer_invoice", "vendor_bill"]),
     totalMinor: z.string().regex(/^\d+$/),
   }),

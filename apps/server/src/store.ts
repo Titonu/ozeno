@@ -23,6 +23,7 @@ import {
   formatMoney,
   initKernelPgSchema,
   InvalidLedgerLineError,
+  isValidIsoCalendarDate,
   OptimisticLockError,
   ProposalStateError,
   runInSavepointSandbox,
@@ -145,6 +146,28 @@ export function encodeWorkspaceState(state: WorkspaceState): Record<string, unkn
   return encoded;
 }
 
+function backfillJournalEntryDate(entry: Record<string, unknown>): Record<string, unknown> {
+  const existing = entry["entryDate"];
+  if (existing !== undefined) {
+    if (typeof existing !== "string" || !isValidIsoCalendarDate(existing)) {
+      throw new CodecError(
+        `Journal entry "${String(entry["id"] ?? "<unknown>")}" has an invalid entryDate`,
+      );
+    }
+    return entry;
+  }
+  const postedAt = entry["postedAt"];
+  if (typeof postedAt === "string") {
+    const datePrefix = postedAt.slice(0, 10);
+    if (isValidIsoCalendarDate(datePrefix)) {
+      return { ...entry, entryDate: datePrefix };
+    }
+  }
+  throw new CodecError(
+    `Journal entry "${String(entry["id"] ?? "<unknown>")}" is missing entryDate and a valid postedAt date prefix`,
+  );
+}
+
 export function decodeWorkspaceState(raw: unknown): WorkspaceState {
   const decoded = decodeJsonWithBigInt(raw);
   if (
@@ -158,7 +181,13 @@ export function decodeWorkspaceState(raw: unknown): WorkspaceState {
   ) {
     throw new CodecError("Decoded payload is not a valid WorkspaceState");
   }
-  return decoded as unknown as WorkspaceState;
+  const journalEntries = decoded["journalEntries"].map((entry) => {
+    if (!isPlainRecord(entry)) {
+      throw new CodecError("Journal entry in workspace snapshot must be an object");
+    }
+    return backfillJournalEntryDate(entry);
+  });
+  return { ...decoded, journalEntries } as unknown as WorkspaceState;
 }
 
 /* -------------------------------------------------------------------------- */
@@ -508,8 +537,8 @@ async function insertJournalEntryInTx(
   await client.query(
     `
       INSERT INTO kernel_journal_entries (
-        id, tenant_id, company_id, currency, scale, status, reversal_of_id, posted_at
-      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+        id, tenant_id, company_id, currency, scale, status, reversal_of_id, entry_date, posted_at
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8::date, $9)
     `,
     [
       entry.id,
@@ -519,6 +548,7 @@ async function insertJournalEntryInTx(
       scale,
       entry.status,
       entry.reversalOfId ?? null,
+      entry.entryDate,
       entry.postedAt,
     ],
   );
