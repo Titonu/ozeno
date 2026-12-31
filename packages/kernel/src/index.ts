@@ -698,6 +698,172 @@ export function verifyAuditChain(chain: readonly AuditEvent[]): boolean {
   return true;
 }
 
+/* -------------------------------------------------------------------------- */
+/* 2.7 Unified Party & Hierarchy Primitive                                    */
+/* -------------------------------------------------------------------------- */
+
+export type PartyKind = "person" | "organization";
+
+export interface Party {
+  readonly id: string;
+  readonly tenantId: string;
+  readonly companyId: string;
+  readonly kind: PartyKind;
+  readonly name: string;
+  readonly email?: string;
+  readonly phone?: string;
+  readonly parentPartyId?: string;
+  readonly isActive: boolean;
+}
+
+export class PartyError extends Error {
+  constructor(message = "Invalid party or hierarchy relation") {
+    super(message);
+    this.name = "PartyError";
+  }
+}
+
+const SIMPLE_EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const MAX_PARTY_HIERARCHY_DEPTH = 64;
+
+export function registerParty(
+  parties: readonly Party[],
+  party: Party,
+): readonly Party[] {
+  if (
+    party.id.trim().length === 0 ||
+    party.tenantId.trim().length === 0 ||
+    party.companyId.trim().length === 0 ||
+    party.name.trim().length === 0
+  ) {
+    throw new PartyError(
+      "Party id, tenantId, companyId, and name must be non-empty",
+    );
+  }
+
+  const scoped = parties.filter(
+    (p) => p.tenantId === party.tenantId && p.companyId === party.companyId,
+  );
+
+  if (scoped.some((p) => p.id === party.id)) {
+    throw new PartyError(
+      `Party id "${party.id}" already exists for ${party.tenantId}/${party.companyId}`,
+    );
+  }
+
+  let normalizedEmail: string | undefined;
+  if (party.email !== undefined) {
+    const trimmedEmail = party.email.trim();
+    if (!SIMPLE_EMAIL_REGEX.test(trimmedEmail)) {
+      throw new PartyError(`Invalid party email "${party.email}"`);
+    }
+    const lowerEmail = trimmedEmail.toLowerCase();
+    if (
+      scoped.some(
+        (p) => p.email !== undefined && p.email.trim().toLowerCase() === lowerEmail,
+      )
+    ) {
+      throw new PartyError(
+        `Party email "${trimmedEmail}" already exists for ${party.tenantId}/${party.companyId}`,
+      );
+    }
+    normalizedEmail = trimmedEmail;
+  }
+
+  let normalizedPhone: string | undefined;
+  if (party.phone !== undefined) {
+    const trimmedPhone = party.phone.trim();
+    if (trimmedPhone.length === 0) {
+      throw new PartyError("Party phone must be non-empty when provided");
+    }
+    normalizedPhone = trimmedPhone;
+  }
+
+  if (party.parentPartyId !== undefined) {
+    if (party.parentPartyId.trim().length === 0) {
+      throw new PartyError("parentPartyId must be non-empty when provided");
+    }
+    if (party.parentPartyId === party.id) {
+      throw new PartyError(`Party "${party.id}" cannot be its own parent`);
+    }
+    const parent = scoped.find((p) => p.id === party.parentPartyId);
+    if (!parent) {
+      throw new PartyError(
+        `Parent party "${party.parentPartyId}" not found in ${party.tenantId}/${party.companyId}`,
+      );
+    }
+    // Walk ancestors to guarantee cycle-free hierarchy and depth limit including this child
+    const parentChain = resolvePartyHierarchy(scoped, party.tenantId, party.companyId, parent.id);
+    if (parentChain.length >= MAX_PARTY_HIERARCHY_DEPTH) {
+      throw new PartyError(
+        `Party hierarchy exceeds maximum depth of ${MAX_PARTY_HIERARCHY_DEPTH}`,
+      );
+    }
+  }
+
+  const normalized: Party = {
+    id: party.id,
+    tenantId: party.tenantId,
+    companyId: party.companyId,
+    kind: party.kind,
+    name: party.name.trim(),
+    isActive: party.isActive,
+    ...(normalizedEmail !== undefined ? { email: normalizedEmail } : {}),
+    ...(normalizedPhone !== undefined ? { phone: normalizedPhone } : {}),
+    ...(party.parentPartyId !== undefined ? { parentPartyId: party.parentPartyId } : {}),
+  };
+
+  return Object.freeze([...parties, Object.freeze(normalized)]);
+}
+
+export function resolvePartyHierarchy(
+  parties: readonly Party[],
+  tenantId: string,
+  companyId: string,
+  partyId: string,
+): readonly Party[] {
+  if (
+    tenantId.trim().length === 0 ||
+    companyId.trim().length === 0 ||
+    partyId.trim().length === 0
+  ) {
+    throw new PartyError("tenantId, companyId, and partyId must be non-empty");
+  }
+
+  const byId = new Map<string, Party>();
+  for (const p of parties) {
+    if (p.tenantId === tenantId && p.companyId === companyId) {
+      byId.set(p.id, p);
+    }
+  }
+
+  const chain: Party[] = [];
+  const visited = new Set<string>();
+  let currentId: string | undefined = partyId;
+
+  while (currentId !== undefined) {
+    if (visited.has(currentId)) {
+      throw new PartyError(`Cycle detected in party hierarchy at "${currentId}"`);
+    }
+    if (chain.length >= MAX_PARTY_HIERARCHY_DEPTH) {
+      throw new PartyError(
+        `Party hierarchy exceeds maximum depth of ${MAX_PARTY_HIERARCHY_DEPTH}`,
+      );
+    }
+    const node = byId.get(currentId);
+    if (!node) {
+      throw new PartyError(
+        `Party "${currentId}" not found in ${tenantId}/${companyId}`,
+      );
+    }
+    visited.add(currentId);
+    chain.push(node);
+    currentId = node.parentPartyId;
+  }
+
+  return Object.freeze(chain);
+}
+
 export {
   approvePgProposal,
   initKernelPgSchema,

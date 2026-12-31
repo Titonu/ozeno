@@ -20,8 +20,11 @@ import {
   invokeMcpTool,
   OptimisticLockError,
   parseMoney,
+  PartyError,
   PermissionDeniedError,
   ProposalStateError,
+  registerParty,
+  resolvePartyHierarchy,
   reverseJournalEntry,
   runInSavepointSandbox,
   subtractMoney,
@@ -32,6 +35,7 @@ import {
   verifyAuditChain,
   type AgentManifest,
   type AuditEvent,
+  type Party,
   type PermissionAction,
   type RecordMessage,
   type SecurityContext,
@@ -584,5 +588,163 @@ describe("2.6 Omnichannel Record Timeline & Audit Hash Chain (I-AUD-*)", () => {
       chain[1]!,
     ];
     expect(verifyAuditChain(tampered)).toBe(false);
+  });
+});
+
+describe("2.7 Unified Party & Hierarchy Primitive (I-PTY-*)", () => {
+  it("I-PTY-01: validates party identity, rejects malformed/duplicate emails within tenant+company, allows cross-company", () => {
+    const org: Party = {
+      id: "p-org-1",
+      tenantId: "tenant-a",
+      companyId: "co-1",
+      kind: "organization",
+      name: "Acme Corp",
+      email: "Info@Acme.id",
+      isActive: true,
+    };
+
+    const list1 = registerParty([], org);
+    expect(list1).toHaveLength(1);
+
+    // Case-insensitive duplicate email in same tenant+company rejected
+    expect(() =>
+      registerParty(list1, {
+        ...org,
+        id: "p-org-2",
+        email: "info@acme.id",
+      }),
+    ).toThrow(PartyError);
+
+    // Duplicate id rejected
+    expect(() =>
+      registerParty(list1, {
+        ...org,
+        email: "other@acme.id",
+      }),
+    ).toThrow(PartyError);
+
+    // Malformed email rejected
+    expect(() =>
+      registerParty(list1, {
+        ...org,
+        id: "p-bad-email",
+        email: "not-an-email",
+      }),
+    ).toThrow(PartyError);
+
+    // Same email in different company allowed
+    const list2 = registerParty(list1, {
+      ...org,
+      id: "p-org-co2",
+      companyId: "co-2",
+    });
+    expect(list2).toHaveLength(2);
+  });
+
+  it("I-PTY-02: resolves person -> organization -> holding hierarchy and blocks self-parent, cross-tenant parent, and cycles", () => {
+    const holding: Party = {
+      id: "p-holding",
+      tenantId: "tenant-a",
+      companyId: "co-1",
+      kind: "organization",
+      name: "Acme Holding",
+      isActive: true,
+    };
+    const branch: Party = {
+      id: "p-branch",
+      tenantId: "tenant-a",
+      companyId: "co-1",
+      kind: "organization",
+      name: "Acme Jakarta",
+      parentPartyId: "p-holding",
+      isActive: true,
+    };
+    const alice: Party = {
+      id: "p-alice",
+      tenantId: "tenant-a",
+      companyId: "co-1",
+      kind: "person",
+      name: "Alice Tan",
+      email: "alice@acme.id",
+      parentPartyId: "p-branch",
+      isActive: true,
+    };
+
+    const parties = registerParty(registerParty(registerParty([], holding), branch), alice);
+    const chain = resolvePartyHierarchy(parties, "tenant-a", "co-1", "p-alice");
+    expect(chain.map((p) => p.id)).toEqual(["p-alice", "p-branch", "p-holding"]);
+
+    // Self-parent rejected
+    expect(() =>
+      registerParty(parties, {
+        id: "p-self",
+        tenantId: "tenant-a",
+        companyId: "co-1",
+        kind: "organization",
+        name: "Self Loop",
+        parentPartyId: "p-self",
+        isActive: true,
+      }),
+    ).toThrow(PartyError);
+
+    // Cross-tenant parent rejected
+    expect(() =>
+      registerParty(parties, {
+        id: "p-cross",
+        tenantId: "tenant-b",
+        companyId: "co-1",
+        kind: "person",
+        name: "Cross Tenant",
+        parentPartyId: "p-holding",
+        isActive: true,
+      }),
+    ).toThrow(PartyError);
+
+    // Cyclic hierarchy detected in resolvePartyHierarchy
+    const cyclic: Party[] = [
+      { ...holding, parentPartyId: "p-branch" },
+      branch,
+    ];
+    expect(() =>
+      resolvePartyHierarchy(cyclic, "tenant-a", "co-1", "p-branch"),
+    ).toThrow(PartyError);
+
+    // Blank phone rejected
+    expect(() =>
+      registerParty(parties, {
+        id: "p-blank-phone",
+        tenantId: "tenant-a",
+        companyId: "co-1",
+        kind: "person",
+        name: "Blank Phone",
+        phone: "   ",
+        isActive: true,
+      }),
+    ).toThrow(PartyError);
+
+    // Hierarchy depth capped at 64 during registration (65th node rejected)
+    let deep: readonly Party[] = [];
+    for (let i = 1; i <= 64; i++) {
+      deep = registerParty(deep, {
+        id: `node-${i}`,
+        tenantId: "tenant-a",
+        companyId: "co-depth",
+        kind: "organization",
+        name: `Node ${i}`,
+        ...(i > 1 ? { parentPartyId: `node-${i - 1}` } : {}),
+        isActive: true,
+      });
+    }
+    expect(() =>
+      registerParty(deep, {
+        id: "node-65",
+        tenantId: "tenant-a",
+        companyId: "co-depth",
+        kind: "organization",
+        name: "Node 65",
+        parentPartyId: "node-64",
+        isActive: true,
+      }),
+    ).toThrow(PartyError);
   });
 });

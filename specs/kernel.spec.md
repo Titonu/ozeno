@@ -84,11 +84,18 @@
   - **I-AUD-01 (Visibility Isolation):** Queries scoped to external/customer portals NEVER return `"internal_note"` messages.
   - **I-AUD-02 (Tamper-Evident Chain):** `audit_events` forms a linear hash chain (`event[i].prevHash === event[i - 1].hash`). Modifying any historical event invalidates `verifyAuditChain(events)`.
 
+### 2.7 Unified Party & Hierarchy Primitive
+- **Purpose:** Lean Layer 0 identity (`person` or `organization`) shared across all Zenblocks (`Accounting`, `CRM`, `Purchase`, `Inventory`, `Desk`, `HR`) via `partyId` composition — avoiding the `res.partner` god-object anti-pattern.
+- **Party:** `{ id, tenantId, companyId, kind: "person" | "organization", name, email?, phone?, parentPartyId?, isActive }`
+- **Invariants:**
+  - **I-PTY-01 (Identity & Email Uniqueness):** Rejects blank `id`/`tenantId`/`companyId`/`name`, duplicate `id`, malformed email syntax, or case-insensitive duplicate email within the same `(tenantId, companyId)` (`PartyError`).
+  - **I-PTY-02 (Cycle-Free Scoped Hierarchy):** `parentPartyId` must reference an existing `Party` in the exact same `(tenantId, companyId)`; rejects self-parenting and cyclic ancestor chains (`PartyError`). `resolvePartyHierarchy` returns `[self, parent, ...]`.
+
 ---
 
 ## 3. Acceptance Criteria for `P0` Exit
 
 1. `pnpm run typecheck` passes with `strict: true`, zero `any` in `packages/kernel/`.
-2. All `Vitest` + `fast-check` invariant tests (`I-FIN-*`, `I-LED-*`, `I-ACL-*`, `I-SAV-*`, `I-MCP-*`, `I-AUD-*`) pass with `>= 1,000` randomized iterations per property.
+2. All `Vitest` + `fast-check` invariant tests (`I-FIN-*`, `I-LED-*`, `I-ACL-*`, `I-SAV-*`, `I-MCP-*`, `I-AUD-*`, `I-PTY-*`) pass with `>= 1,000` randomized iterations per property.
 3. PostgreSQL 17 integration test verifies real `BEGIN + SAVEPOINT` rollback and `RLS` cross-tenant isolation in CI.
 4. License-boundary check confirms zero imports from `enterprise/` into `packages/kernel/` or `packages/zenui/`.
