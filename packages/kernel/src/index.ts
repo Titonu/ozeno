@@ -697,3 +697,13 @@ export function verifyAuditChain(chain: readonly AuditEvent[]): boolean {
   }
   return true;
 }
+
+export {
+  approvePgProposal,
+  initKernelPgSchema,
+  postPgJournalEntry,
+  runPgSavepointSandbox,
+  withTenantTransaction,
+  type PgRecordState,
+  type PgSavepointParams,
+} from "./pg.js";
