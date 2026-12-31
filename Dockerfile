@@ -13,6 +13,7 @@ COPY modules/accounting/package.json modules/accounting/package.json
 COPY modules/crm/package.json modules/crm/package.json
 COPY modules/inventory/package.json modules/inventory/package.json
 COPY modules/purchase/package.json modules/purchase/package.json
+COPY modules/pulse/package.json modules/pulse/package.json
 COPY apps/server/package.json apps/server/package.json
 COPY apps/web/package.json apps/web/package.json
 
