@@ -1,0 +1,19 @@
+services:
+  postgres:
+    image: pgvector/pgvector:pg17
+    environment:
+      POSTGRES_USER: ozeno
+      POSTGRES_PASSWORD: ozeno_dev_password
+      POSTGRES_DB: ozeno_dev
+    ports:
+      - "${OZENODB_PORT:-5432}:5432"
+    volumes:
+      - ozeno_pg17_dev_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ozeno -d ozeno_dev"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  ozeno_pg17_dev_data:

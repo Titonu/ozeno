@@ -12,7 +12,8 @@
   "scripts": {
     "typecheck": "pnpm -r run typecheck",
     "lint": "echo 'Pre-Alpha: linter not yet initialized'",
-    "test": "pnpm -r run test"
+    "test": "pnpm -r run test",
+    "test:pg": "pnpm -r --if-present run test:pg"
   },
   "pnpm": {
     "onlyBuiltDependencies": [
