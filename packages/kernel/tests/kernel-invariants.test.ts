@@ -29,6 +29,7 @@ import {
   reverseJournalEntry,
   runInSavepointSandbox,
   toRateString,
+  trimDecimalZeros,
   subtractMoney,
   TenantIsolationError,
   toDecimalString,
@@ -868,5 +869,15 @@ describe("toRateString: positive exchange rates with up to 12 decimals", () => {
     expect(() => toRateString("0.000000000000")).toThrow(InvalidMoneyError);
     expect(() => toRateString("-1.5")).toThrow(InvalidMoneyError);
     expect(() => toRateString("1e3")).toThrow(InvalidMoneyError);
+  });
+});
+
+describe("trimDecimalZeros", () => {
+  it("drops only trailing fractional zeros", () => {
+    const cases = [["100", "100"], ["100.000", "100"], ["1.2300", "1.23"], ["0.000061234567000", "0.000061234567"], [".0", ""]];
+    for (const [input, expected] of cases) {
+      expect(trimDecimalZeros(input!)).toBe(expected);
+    }
+    expect(trimDecimalZeros(`1.${"0".repeat(100_000)}1`)).toHaveLength(100_003);
   });
 });

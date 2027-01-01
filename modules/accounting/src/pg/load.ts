@@ -1,6 +1,6 @@
 import { and, asc, eq, inArray, isNull } from "drizzle-orm";
 import { companies, fiscalPeriods, journalEntries, loadJournalEntry, toMinorUnits, type OzenoDb } from "@ozeno/kernel/db";
-import { createMoney, toRateString, type CurrencyCode, type JournalEntry, type SecurityContext } from "@ozeno/kernel";
+import { createMoney, trimDecimalZeros, toRateString, type CurrencyCode, type JournalEntry, type SecurityContext } from "@ozeno/kernel";
 import type {
   BankStatementLine,
   DocumentDirection,
@@ -32,7 +32,7 @@ export interface PostingSettingsView {
 
 /** Canonical decimal text: trailing fractional zeros removed (so "2.000000" and "2" compare equal). */
 export function canonicalDecimal(text: string): string {
-  return text.includes(".") ? text.replace(/0+$/, "").replace(/\.$/, "") : text;
+  return trimDecimalZeros(text);
 }
 
 export async function loadJournalEntryRequired(db: OzenoDb, ctx: Scope, entryId: string): Promise<JournalEntry> {
