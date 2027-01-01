@@ -43,7 +43,7 @@ Business modules define their rules as pure TypeScript functions and `Zenblock` 
   - An agent submits a registered action and its input. The server runs it after a `SAVEPOINT`, checks the commit-time rules, records every row change with database triggers, and rolls it back.
   - On approval the same action runs again as the person who approved. It commits only if its changes equal the preview; otherwise nothing is saved and a new preview is shown.
   - Any new business table needs the `record_change` trigger in its migration and a rule in `apps/server/src/tables.ts`. Tests fail without them.
-  - Planned: the web screens, in **Zenith Indigo** (`--oz-agent-*`) until the commit and **Ozeno Jade** (`--oz-truth-*`) after it, and `Autopilot`.
+  - Planned: the web screens, in **Zenith Indigo** (`--oz-agent`) until the commit and **Ozeno Jade** (`--oz-truth`) after it, and `Autopilot`.
 - **Planned — Omnichannel Record Timeline & Message Bus (`record_messages` + `ChannelEnvelope`):** Every `Zenblock` record inherits an inline contextual thread (`Public Reply` vs. `Internal Note`) + immutable `audit_events`. External channels (Email, WhatsApp Business, Magic-Link Portal/Widget) and internal notifications (Slack/Teams) plug into one normalized bus — eliminating bloated standalone chat clones.
 
 ---
@@ -72,12 +72,13 @@ ozeno/
 
 ## 4. `ZenUI` Design System & Epistemic Color Contract
 
-- **Tokens:** `packages/zenui/tokens/ozeno-tokens.css` & `packages/zenui/tokens/ozeno-tokens.dtcg.json`.
+- **Tokens:** `packages/zenui/tokens/ozeno-tokens.css` and `ozeno-tokens.dtcg.json` hold the same values, one tier, named by use, in a light and a dark theme. Light is the default. Spec: `specs/zenui-v2.spec.md`.
 - **Epistemic Contract:**
-  - `Ozeno Jade` (`--oz-truth-*`) = Committed deterministic database truth.
-  - `Zenith Indigo` (`--oz-agent-*`) = AI-staged proposals, diffs, and `Shadow Mode` simulations.
-- **Typography & Density:** `Plus Jakarta Sans` (display/wordmark), `Inter` (UI), `JetBrains Mono` + `.tabular-nums` (ledgers/metrics); virtualized `TanStack Table v8` grids supporting `Compact (32px)`, `Default (40px)`, and `Comfortable (48px)`.
-- **Modular App Icons (`apps/web/public/brand/app-icons/`):** 16 official modules × 3 variants (`dark`, `light`, `glyph` — 48 vector SVGs) across 5 chromatic domain families (`--oz-app-*`).
+  - `Ozeno Jade` (`--oz-truth`) = Committed deterministic database truth.
+  - `Zenith Indigo` (`--oz-agent`) = AI-staged proposals, diffs, and `Shadow Mode` simulations.
+  - Neither colour is used for anything else. Every state also has its own shape and word. Tests enforce this (`I-UI-06`, `I-UI-07`).
+- **Typography & Density:** `Plus Jakarta Sans` (headings/wordmark) and `Hanken Grotesk` + `.tabular-nums` (everything else), bundled with the app; virtualized `TanStack Table v8` grids supporting `Compact (32px)`, `Default (40px)`, and `Comfortable (48px)`.
+- **Modular App Icons (`apps/web/public/brand/app-icons/`):** 16 official modules × 3 variants (`dark`, `light`, `glyph` — 48 vector SVGs).
 
 ---
 

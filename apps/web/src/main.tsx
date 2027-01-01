@@ -1,5 +1,7 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
+import "@fontsource-variable/hanken-grotesk";
+import "@fontsource-variable/plus-jakarta-sans";
 import "@ozeno/zenui/tokens.css";
 import "./styles.css";
 import { App } from "./App";
