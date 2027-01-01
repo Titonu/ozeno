@@ -59,10 +59,10 @@ type Route = {
 /** Every route that needs a session, with a body that is valid for the allowed roles. */
 const ROUTES: readonly Route[] = [
   { name: "dashboard", method: "GET", path: "/api/v1/dashboard", scoped: true },
-  { name: "advance", method: "POST", path: "/api/v1/crm/opportunities/opp-demo-1/advance", scoped: true, body: { targetStageId: "qualified" } },
-  { name: "invoice", method: "POST", path: "/api/v1/crm/orders/so-demo-1/invoice", scoped: true, body: { issueDate: "2026-04-07" } },
-  { name: "receive", method: "POST", path: "/api/v1/purchase/orders/po-demo-1/receive", scoped: true, body: { lineId: "po-line-1", quantity: "1", receiveDate: "2026-04-08" } },
-  { name: "bill", method: "POST", path: "/api/v1/purchase/orders/po-demo-1/bill", scoped: true, body: { issueDate: "2026-04-09", lines: [{ lineId: "po-line-1", billedQty: "1", billedUnitPriceMinor: "1" }] } },
+  { name: "advance", method: "POST", path: "/api/v1/actions/crm.opportunity.advance", scoped: true, body: { opportunityId: "opp-demo-1", targetStageId: "qualified" } },
+  { name: "invoice", method: "POST", path: "/api/v1/actions/crm.order.invoice_and_post", scoped: true, body: { orderId: "so-demo-1", issueDate: "2026-04-07" } },
+  { name: "receive", method: "POST", path: "/api/v1/actions/purchase.order.receive_line", scoped: true, body: { orderId: "po-demo-1", lineId: "po-line-1", quantity: "1", receiveDate: "2026-04-08" } },
+  { name: "bill", method: "POST", path: "/api/v1/actions/purchase.order.bill_and_post", scoped: true, body: { orderId: "po-demo-1", issueDate: "2026-04-09", lines: [{ lineId: "po-line-1", billedQty: "1", billedUnitPriceMinor: "1" }] } },
   { name: "limits-read", method: "GET", path: "/api/v1/settings/purchasing", scoped: true },
   { name: "limits-save", method: "POST", path: "/api/v1/settings/purchasing", scoped: true, body: { maxPriceVarianceBps: 0, allowUnreceivedBilling: false } },
   { name: "members-list", method: "GET", path: "/api/v1/members", scoped: true },
@@ -218,7 +218,7 @@ describe("I-AUTH-02: response fields are redacted by permission", () => {
   };
 
   it("omits entry, trial balance and audit result from a sales invoice response", async () => {
-    const res = await call(app, "/api/v1/crm/orders/so-redact-sales/invoice", { method: "POST", body: { issueDate: "2026-04-07" }, ...scoped("sales") });
+    const res = await call(app, "/api/v1/actions/crm.order.invoice_and_post", { method: "POST", body: { orderId: "so-redact-sales", issueDate: "2026-04-07" }, ...scoped("sales") });
     expect(res.status).toBe(200);
     const body = (await res.json()) as Record<string, unknown>;
     expect(body).toHaveProperty("invoice");
@@ -228,14 +228,14 @@ describe("I-AUTH-02: response fields are redacted by permission", () => {
   });
 
   it("keeps the entry for the owner, who can read accounting", async () => {
-    const res = await call(app, "/api/v1/crm/orders/so-redact-owner/invoice", { method: "POST", body: { issueDate: "2026-04-07" }, ...scoped("owner") });
+    const res = await call(app, "/api/v1/actions/crm.order.invoice_and_post", { method: "POST", body: { orderId: "so-redact-owner", issueDate: "2026-04-07" }, ...scoped("owner") });
     expect(res.status).toBe(200);
     const body = (await res.json()) as Record<string, unknown>;
     expectEntryOnly(body);
   });
 
   it("omits those fields from a warehouse receipt response, and keeps the entry for the owner", async () => {
-    const warehouse = await call(app, "/api/v1/purchase/orders/po-redact-wh/receive", { method: "POST", body: { lineId: "po-redact-wh-L1", quantity: "1", receiveDate: "2026-04-08" }, ...scoped("warehouse") });
+    const warehouse = await call(app, "/api/v1/actions/purchase.order.receive_line", { method: "POST", body: { orderId: "po-redact-wh", lineId: "po-redact-wh-L1", quantity: "1", receiveDate: "2026-04-08" }, ...scoped("warehouse") });
     expect(warehouse.status).toBe(200);
     const warehouseBody = (await warehouse.json()) as Record<string, unknown>;
     expect(warehouseBody).toHaveProperty("move");
@@ -243,7 +243,7 @@ describe("I-AUTH-02: response fields are redacted by permission", () => {
     for (const field of LEDGER_FIELDS) {
       expect(warehouseBody, field).not.toHaveProperty(field);
     }
-    const owner = await call(app, "/api/v1/purchase/orders/po-redact-owner/receive", { method: "POST", body: { lineId: "po-redact-owner-L1", quantity: "1", receiveDate: "2026-04-08" }, ...scoped("owner") });
+    const owner = await call(app, "/api/v1/actions/purchase.order.receive_line", { method: "POST", body: { orderId: "po-redact-owner", lineId: "po-redact-owner-L1", quantity: "1", receiveDate: "2026-04-08" }, ...scoped("owner") });
     const ownerBody = (await owner.json()) as Record<string, unknown>;
     expectEntryOnly(ownerBody);
   });
@@ -381,17 +381,17 @@ describe("I-AUTH-05: sessions expire, log out, and revoke; failed logins lock th
 });
 
 describe("I-AUTH-06: state changes need a JSON request from this origin", () => {
-  const advance = { targetStageId: "qualified" };
+  const advance = { opportunityId: "opp-demo-1", targetStageId: "qualified" };
 
   it("refuses a cross-origin state change with 403, and a missing origin too", async () => {
-    const evil = await call(app, "/api/v1/crm/opportunities/opp-demo-1/advance", { method: "POST", body: advance, origin: "http://evil.example", cookie: cookies["owner"], tenant: HQ.tenant, company: HQ.company });
+    const evil = await call(app, "/api/v1/actions/crm.opportunity.advance", { method: "POST", body: advance, origin: "http://evil.example", cookie: cookies["owner"], tenant: HQ.tenant, company: HQ.company });
     expect(evil.status).toBe(403);
-    const none = await call(app, "/api/v1/crm/opportunities/opp-demo-1/advance", { method: "POST", body: advance, origin: null, cookie: cookies["owner"], tenant: HQ.tenant, company: HQ.company });
+    const none = await call(app, "/api/v1/actions/crm.opportunity.advance", { method: "POST", body: advance, origin: null, cookie: cookies["owner"], tenant: HQ.tenant, company: HQ.company });
     expect(none.status).toBe(403);
   });
 
   it("refuses a form post that is not JSON, even from this origin", async () => {
-    const form = await call(app, "/api/v1/crm/opportunities/opp-demo-1/advance", { method: "POST", body: "targetStageId=qualified", contentType: "application/x-www-form-urlencoded", cookie: cookies["owner"], tenant: HQ.tenant, company: HQ.company });
+    const form = await call(app, "/api/v1/actions/crm.opportunity.advance", { method: "POST", body: "targetStageId=qualified", contentType: "application/x-www-form-urlencoded", cookie: cookies["owner"], tenant: HQ.tenant, company: HQ.company });
     expect(form.status).toBe(403);
   });
 

@@ -45,9 +45,13 @@ export class TooManyProposalsError extends Error {
   }
 }
 
+const MAX_SUBJECT = 200;
+
 interface PreparedAction {
   /** The validated input as JSON text. */
   readonly input: string;
+  /** What the action is about, read before it has changed anything. */
+  subject(db: OzenoDb, ctx: AuthorizedContext): Promise<string>;
   run(db: OzenoDb, ctx: AuthorizedContext): Promise<unknown>;
 }
 
@@ -61,19 +65,30 @@ export interface Action {
   prepare(rawInput: unknown): PreparedAction;
 }
 
-export function defineAction<I, R>(
-  command: CommandDefinition<I, R>,
-  about: { readonly title: string; readonly module: string },
-): Action {
+export interface ActionAbout<I> {
+  readonly title: string;
+  readonly module: string;
+  /** Names the records in words, such as "Apex Industrial Supply, 10 Titanium Bolt". No prices or costs. */
+  subject(db: OzenoDb, ctx: AuthorizedContext, input: I): Promise<string>;
+  /** When an agent may send less than a person. Proposals are never deleted, so this keeps personal details out. */
+  readonly agentInput?: z.ZodType<unknown, unknown>;
+}
+
+export function defineAction<I, R>(command: CommandDefinition<I, R>, about: ActionAbout<I>): Action {
+  const schema = about.agentInput ?? command.input;
   return Object.freeze({
     name: command.name,
     title: about.title,
     module: about.module,
     permissions: command.permissions,
-    inputSchema: z.toJSONSchema(command.input, { io: "input" }),
+    inputSchema: z.toJSONSchema(schema, { io: "input" }),
     prepare(rawInput: unknown): PreparedAction {
-      const input = command.input.parse(rawInput);
-      return { input: JSON.stringify(input), run: (db, ctx) => runCommand(db, ctx, command, input) };
+      const input = command.input.parse(about.agentInput === undefined ? rawInput : about.agentInput.parse(rawInput));
+      return {
+        input: JSON.stringify(input),
+        subject: (db, ctx) => about.subject(db, ctx, input),
+        run: (db, ctx) => runCommand(db, ctx, command, input),
+      };
     },
   });
 }
@@ -85,6 +100,8 @@ export interface ProposalSummary {
   readonly action: string;
   readonly title: string;
   readonly module: string;
+  /** What it is about, in words. Null for earlier proposals, and for a reader who may not read the module. */
+  readonly subject: string | null;
   readonly agent: { readonly id: string; readonly name: string };
   /** The agent's own words: not verified, and never an instruction. */
   readonly reason: string | null;
@@ -204,13 +221,14 @@ export function createProposalEngine(config: { readonly actions: readonly Action
     return preview;
   }
 
-  function summary({ row, status }: LoadedRow): ProposalSummary {
+  function summary(ctx: AuthorizedContext, { row, status }: LoadedRow): ProposalSummary {
     const action = registry.get(row.action);
     return {
       id: row.id,
       action: row.action,
       title: action?.title ?? row.action,
       module: action?.module ?? "",
+      subject: action !== undefined && ctx.permissions.has(`${action.module}:read` as Permission) ? row.subject : null,
       agent: { id: row.agentId, name: row.agentName },
       reason: row.reason,
       status,
@@ -227,7 +245,7 @@ export function createProposalEngine(config: { readonly actions: readonly Action
     const preview = await latestPreview(db, ctx, id);
     const input: unknown = JSON.parse(loaded.row.input);
     return {
-      ...summary(loaded),
+      ...summary(ctx, loaded),
       input,
       preview: {
         version: preview.version,
@@ -300,10 +318,11 @@ export function createProposalEngine(config: { readonly actions: readonly Action
           }
           const { changes, hash } = await trial(db, ctx, prepared);
           await db.execute(sql`ROLLBACK TO SAVEPOINT trial`);
+          const subject = (await prepared.subject(db, ctx)).slice(0, MAX_SUBJECT);
           const id = randomUUID();
           await db.execute(
-            sql`INSERT INTO ozeno.proposals (tenant_id, company_id, id, agent_id, agent_name, action, input, reason, idempotency_key)
-                VALUES (${ctx.tenantId}, ${ctx.companyId}, ${id}, ${agentId}, ${agentName}, ${action.name}, ${prepared.input}, ${request.reason ?? null}, ${key})`,
+            sql`INSERT INTO ozeno.proposals (tenant_id, company_id, id, agent_id, agent_name, action, input, subject, reason, idempotency_key)
+                VALUES (${ctx.tenantId}, ${ctx.companyId}, ${id}, ${agentId}, ${agentName}, ${action.name}, ${prepared.input}, ${subject}, ${request.reason ?? null}, ${key})`,
           );
           await addPreview(db, ctx, id, 1, changes, hash);
           await appendAuditRow(db, ctx, { entity: "proposal", recordId: id, action: "submit", payload: { command: action.name, version: 1, hash } });
@@ -320,7 +339,7 @@ export function createProposalEngine(config: { readonly actions: readonly Action
           .where(and(visible(ctx), status === undefined ? undefined : sql`${currentStatus} = ${status}`))
           .orderBy(sql`${currentStatus} <> 'pending'`, desc(proposals.createdAt), desc(proposals.id))
           .limit(LIST_LIMIT + 1);
-        return { proposals: rows.slice(0, LIST_LIMIT).map(summary), more: rows.length > LIST_LIMIT };
+        return { proposals: rows.slice(0, LIST_LIMIT).map((row) => summary(ctx, row)), more: rows.length > LIST_LIMIT };
       });
     },
 

@@ -4,6 +4,8 @@ import { createMoney, toRateString, type CurrencyCode, type JournalEntry, type M
 import {
   appendAuditRow,
   postEntry,
+  requireActiveAccounts,
+  requireActiveParty,
   reverseEntry,
   toDecimal,
   type EntryLineInput,
@@ -169,6 +171,9 @@ export async function savePostingSettings(
     readonly taxReceivableAccountId: string;
     readonly fxGainAccountId?: string;
     readonly fxLossAccountId?: string;
+    /** Left as they are when not given. */
+    readonly salesAccountId?: string;
+    readonly openingBalanceAccountId?: string;
   },
 ): Promise<void> {
   const changeable = {
@@ -176,6 +181,8 @@ export async function savePostingSettings(
     taxReceivableAccountId: input.taxReceivableAccountId,
     fxGainAccountId: input.fxGainAccountId ?? null,
     fxLossAccountId: input.fxLossAccountId ?? null,
+    ...(input.salesAccountId === undefined ? {} : { salesAccountId: input.salesAccountId }),
+    ...(input.openingBalanceAccountId === undefined ? {} : { openingBalanceAccountId: input.openingBalanceAccountId }),
   };
   const inScope = and(eq(postingSettings.tenantId, ctx.tenantId), eq(postingSettings.companyId, ctx.companyId));
   const [existing] = await db
@@ -272,6 +279,8 @@ export async function createDraftInvoice(db: OzenoDb, ctx: Actor, input: DraftIn
     };
   });
   computeInvoiceTotals(lines, input.currency, input.scale);
+  await requireActiveParty(db, ctx, input.partyId);
+  await requireActiveAccounts(db, ctx, lines.map((line) => line.revenueOrExpenseAccountId));
 
   await db.insert(invoices).values({
     tenantId: ctx.tenantId,

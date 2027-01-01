@@ -44,9 +44,9 @@ async function order(id: string, quantity = "10", productId = "prod-bolt"): Prom
 }
 
 const receive = (role: string, id: string, quantity: string, on?: AppHandle) =>
-  as(role, `/api/v1/purchase/orders/${id}/receive`, { lineId: `${id}-L1`, quantity, receiveDate: "2026-04-08" }, on);
+  as(role, "/api/v1/actions/purchase.order.receive_line", { orderId: id, lineId: `${id}-L1`, quantity, receiveDate: "2026-04-08" }, on);
 const bill = (role: string, id: string, billedQty: string, price: string, extra: object = {}, on?: AppHandle) =>
-  as(role, `/api/v1/purchase/orders/${id}/bill`, { issueDate: "2026-04-09", lines: [{ lineId: `${id}-L1`, billedQty, billedUnitPriceMinor: price }], ...extra }, on);
+  as(role, "/api/v1/actions/purchase.order.bill_and_post", { orderId: id, issueDate: "2026-04-09", lines: [{ lineId: `${id}-L1`, billedQty, billedUnitPriceMinor: price }], ...extra }, on);
 
 const chain = () => tx(test, ctx, (db) => loadAuditChain(db, ctx));
 
@@ -111,14 +111,14 @@ describe("I-HRD-01: bill limits belong to the company", () => {
 describe("I-HRD-02: each committed command leaves one event with its name and input", () => {
   it("records who ran it and with what, for every action, and nothing for a refused one", async () => {
     await order("po-audit");
-    const receipt = { lineId: "po-audit-L1", quantity: "2", receiveDate: "2026-04-08" };
-    const billed = { issueDate: "2026-04-09", lines: [{ lineId: "po-audit-L1", billedQty: "1", billedUnitPriceMinor: "12000" }] };
+    const receipt = { orderId: "po-audit", lineId: "po-audit-L1", quantity: "2", receiveDate: "2026-04-08" };
+    const billed = { orderId: "po-audit", issueDate: "2026-04-09", lines: [{ lineId: "po-audit-L1", billedQty: "1", billedUnitPriceMinor: "12000" }] };
     const cases = [
-      { name: "crm.opportunity.advance", path: "/api/v1/crm/opportunities/opp-demo-1/advance", body: { targetStageId: "negotiation" }, id: { opportunityId: "opp-demo-1" } },
-      { name: "crm.order.invoice_and_post", path: "/api/v1/crm/orders/so-demo-1/invoice", body: { issueDate: "2026-04-07" }, id: { orderId: "so-demo-1" } },
-      { name: "purchase.order.receive_line", path: "/api/v1/purchase/orders/po-audit/receive", body: receipt, id: { orderId: "po-audit" } },
-      { name: "purchase.order.bill_and_post", path: "/api/v1/purchase/orders/po-audit/bill", body: billed, id: { orderId: "po-audit" } },
-      { name: "purchase.settings.save", path: "/api/v1/settings/purchasing", body: { maxPriceVarianceBps: 0, allowUnreceivedBilling: false }, id: {} },
+      { name: "crm.opportunity.advance", path: "/api/v1/actions/crm.opportunity.advance", body: { opportunityId: "opp-demo-1", targetStageId: "negotiation" } },
+      { name: "crm.order.invoice_and_post", path: "/api/v1/actions/crm.order.invoice_and_post", body: { orderId: "so-demo-1", issueDate: "2026-04-07" } },
+      { name: "purchase.order.receive_line", path: "/api/v1/actions/purchase.order.receive_line", body: receipt },
+      { name: "purchase.order.bill_and_post", path: "/api/v1/actions/purchase.order.bill_and_post", body: billed },
+      { name: "purchase.settings.save", path: "/api/v1/settings/purchasing", body: { maxPriceVarianceBps: 0, allowUnreceivedBilling: false } },
     ];
     for (const item of cases) {
       const before = await chain();
@@ -127,12 +127,12 @@ describe("I-HRD-02: each committed command leaves one event with its name and in
       const added = (await chain()).slice(before.length).filter((event) => event.entity === "command");
       expect(added).toHaveLength(1);
       expect(added[0]).toMatchObject({ recordId: item.name, actorId: userIds["owner"], actorType: "person" });
-      expect(JSON.parse(added[0]?.payload ?? "null")).toEqual({ command: item.name, input: { ...item.body, ...item.id } });
+      expect(JSON.parse(added[0]?.payload ?? "null")).toEqual({ command: item.name, input: item.body });
     }
     const before = (await chain()).length;
     expect((await bill("owner", "po-audit", "9", "12000")).status).toBe(422);
     expect((await as("sales", cases[3]!.path, billed)).status).toBe(403);
-    expect((await as("owner", cases[0]!.path, { targetStageId: "no-such-stage" })).status).toBeGreaterThanOrEqual(400);
+    expect((await as("owner", cases[0]!.path, { opportunityId: "opp-demo-1", targetStageId: "no-such-stage" })).status).toBeGreaterThanOrEqual(400);
     expect((await chain()).length).toBe(before);
   });
 
@@ -232,7 +232,7 @@ describe("I-HRD-04: an action loads the same rows however long the history is", 
       await order(id);
       const out: number[] = [];
       for (const run of [
-        () => as("owner", "/api/v1/crm/opportunities/opp-demo-1/advance", { targetStageId: id.endsWith("a") ? "qualified" : "proposal" }, counted),
+        () => as("owner", "/api/v1/actions/crm.opportunity.advance", { opportunityId: "opp-demo-1", targetStageId: id.endsWith("a") ? "qualified" : "proposal" }, counted),
         () => receive("owner", id, "3", counted),
         () => bill("owner", id, "3", "12000", {}, counted),
       ]) {
@@ -264,11 +264,11 @@ describe("I-HRD-04: an action loads the same rows however long the history is", 
 
 describe("probability source is set by the server", () => {
   it("refuses a caller's label, and uses manual for a person's number and the stage default otherwise", async () => {
-    const path = "/api/v1/crm/opportunities/opp-demo-1/advance";
-    expect((await as("sales", path, { targetStageId: "negotiation", probabilityBps: 8000, probabilitySource: "ai_predicted" })).status).toBe(400);
-    const manual = (await (await as("sales", path, { targetStageId: "negotiation", probabilityBps: 8000 })).json()) as { opportunity: { probabilitySource: string } };
+    const path = "/api/v1/actions/crm.opportunity.advance";
+    expect((await as("sales", path, { opportunityId: "opp-demo-1", targetStageId: "negotiation", probabilityBps: 8000, probabilitySource: "ai_predicted" })).status).toBe(400);
+    const manual = (await (await as("sales", path, { opportunityId: "opp-demo-1", targetStageId: "negotiation", probabilityBps: 8000 })).json()) as { opportunity: { probabilitySource: string } };
     expect(manual.opportunity.probabilitySource).toBe("manual");
-    const standard = (await (await as("sales", path, { targetStageId: "proposal" })).json()) as { opportunity: { probabilitySource: string } };
+    const standard = (await (await as("sales", path, { opportunityId: "opp-demo-1", targetStageId: "proposal" })).json()) as { opportunity: { probabilitySource: string } };
     expect(standard.opportunity.probabilitySource).toBe("stage_default");
   });
 });
@@ -283,12 +283,12 @@ describe("an action proposed by an agent", () => {
     expect(last).toMatchObject({ entity: "command", actorType: "person", actorId: userIds["owner"], agentId: "agent-7" });
     expect(verifyAuditChain(events)).toBe(true);
     expect(verifyAuditChain([...events.slice(0, -1), { ...last, agentId: "agent-8" }])).toBe(false);
-    expect((await as("owner", "/api/v1/crm/opportunities/opp-demo-1/advance", { targetStageId: "proposal" })).status).toBe(200);
+    expect((await as("owner", "/api/v1/actions/crm.opportunity.advance", { opportunityId: "opp-demo-1", targetStageId: "proposal" })).status).toBe(200);
   });
 });
 
 describe("§5 and §6: refused input", () => {
-  const path = "/api/v1/crm/opportunities/opp-demo-1/advance";
+  const path = "/api/v1/actions/crm.opportunity.advance";
 
   it("answers 413 to a body over 1 MB, signed in or not", async () => {
     const big = JSON.stringify({ targetStageId: "x".repeat(1024 * 1024) });
@@ -300,7 +300,7 @@ describe("§5 and §6: refused input", () => {
     for (const body of [{ targetStageId: "lost", lostReason: "a\u0000b" }, { targetStageId: "won", "k\u0000": 1 }, { targetStageId: ["\u0000"] }]) {
       expect((await as("owner", path, body)).status).toBe(400);
     }
-    expect((await as("owner", "/api/v1/crm/opportunities/a%00b/advance", { targetStageId: "won" })).status).toBe(400);
+    expect((await as("owner", "/api/v1/actions/a%00b", { targetStageId: "won" })).status).toBe(400);
     expect((await call(app, "/api/v1/auth/login", { method: "POST", body: { email: "a\u0000@hq.test", password: PASSWORD } })).status).toBe(400);
   });
 
@@ -318,7 +318,7 @@ describe("I-HRD-08: unexpected errors are logged without secrets", () => {
     let action: Response;
     let login: Response;
     try {
-      action = await as("owner", "/api/v1/crm/opportunities/opp-demo-1/advance", { targetStageId: "lost", lostReason: canary });
+      action = await as("owner", "/api/v1/actions/crm.opportunity.advance", { opportunityId: "opp-demo-1", targetStageId: "lost", lostReason: canary });
       login = await call(app, "/api/v1/auth/login", { method: "POST", body: { email: "owner@hq.test", password: PASSWORD } });
     } finally {
       await test.owner.query("ALTER TABLE ozeno.stage_events_away RENAME TO stage_events");
@@ -330,7 +330,7 @@ describe("I-HRD-08: unexpected errors are logged without secrets", () => {
     expect(id).toMatch(/^[0-9a-f-]{36}$/);
     expect(await action.json()).toEqual({ error: "Internal server error", requestId: id });
     const entry = JSON.parse(logLines[0]!) as Record<string, unknown>;
-    expect(entry).toMatchObject({ requestId: id, route: "POST /api/v1/crm/opportunities/:id/advance", sqlstate: "42P01" });
+    expect(entry).toMatchObject({ requestId: id, route: "POST /api/v1/actions/:name", sqlstate: "42P01" });
     expect(entry["stack"]).toEqual(expect.stringContaining("at "));
     const token = cookies["owner"]!.split("=")[1]!;
     for (const secret of [canary, PASSWORD, token, "owner@hq.test", "opp-demo-1"]) {

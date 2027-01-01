@@ -94,6 +94,7 @@ export function ProposalView({ proposal, data }: { readonly proposal: ProposalDe
       <div>
         <ProposalState proposal={proposal} />
         <h2 className="oz-title">{proposal.title}</h2>
+        {proposal.subject !== null && <p>{proposal.subject}</p>}
         <p className="oz-muted">
           {proposal.agent.name}, {moment(proposal.createdAt)}.{" "}
           {pending ? `Expires ${moment(proposal.expiresAt)}.` : proposal.decidedAt !== null && `${inWords(proposal.status)} ${moment(proposal.decidedAt)}.`}

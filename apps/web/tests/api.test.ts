@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { advanceOpportunity, ApiError, billPo, convertSalesOrderToInvoice, receivePoLine, setScope } from "../src/api";
+import { ApiError, newId, runAction, setScope } from "../src/api";
 
 const fetchMock = vi.fn<typeof fetch>();
 
@@ -22,39 +22,47 @@ afterEach(() => {
   setScope(undefined);
 });
 
-describe("the action inputs the web app sends", () => {
-  it("sends the chosen receipt date and the company", async () => {
-    await receivePoLine("po/1", "line-1", "2.5", "2027-01-02");
+describe("running an action", () => {
+  it("names the action in the path and sends the input with the company", async () => {
+    await runAction("crm.opportunity.advance", { opportunityId: "opp/1", targetStageId: "won" });
     expect(sent()).toMatchObject({
-      path: "/api/v1/purchase/orders/po%2F1/receive",
+      path: "/api/v1/actions/crm.opportunity.advance",
       method: "POST",
-      body: { lineId: "line-1", quantity: "2.5", receiveDate: "2027-01-02" },
+      body: { opportunityId: "opp/1", targetStageId: "won" },
       headers: { "x-tenant-id": "t-1", "x-company-id": "c-1" },
     });
   });
 
-  it("sends the chosen bill date and no match limits", async () => {
-    await billPo("po-1", "line-1", "3", "12000", "2027-01-02");
-    expect(sent().body).toEqual({
-      issueDate: "2027-01-02",
-      lines: [{ lineId: "line-1", billedQty: "3", billedUnitPriceMinor: "12000" }],
-    });
-  });
-
-  it("sends the chosen invoice date", async () => {
-    await convertSalesOrderToInvoice("so-1", "2027-01-02");
-    expect(sent().body).toEqual({ issueDate: "2027-01-02" });
-  });
-
-  it("sends only the target stage, never a probability or its source", async () => {
-    await advanceOpportunity("opp-1", "negotiation");
-    expect(sent().body).toEqual({ targetStageId: "negotiation" });
-  });
+  const refused = async (status: number, body: unknown) => {
+    fetchMock.mockImplementation(async () => new Response(JSON.stringify(body), { status }));
+    return runAction("x", {}).catch((error: unknown) => error);
+  };
 
   it("reports the server's message and status", async () => {
-    fetchMock.mockImplementation(async () => new Response('{"error":"Period is closed"}', { status: 422 }));
-    const failure = await billPo("po-1", "line-1", "3", "12000", "2027-01-02").catch((error: unknown) => error);
+    const failure = await refused(422, { error: "Period is closed" });
     expect(failure).toBeInstanceOf(ApiError);
-    expect(failure).toMatchObject({ message: "Period is closed", status: 422 });
+    expect(failure).toMatchObject({ message: "Period is closed", status: 422, fields: {} });
   });
+
+  it("says which field is wrong, in plain words", async () => {
+    expect(await refused(409, { error: 'Another account already has the code "1100"', field: "code" })).toMatchObject({ fields: { code: 'Another account already has the code "1100"' } });
+    const invalid = await refused(400, {
+      error: "Validation failed",
+      details: [
+        { code: "too_small", path: ["name"], message: "Too small: expected string to have >=1 characters" },
+        { code: "invalid_format", path: ["email"], message: "Invalid email address" },
+      ],
+    });
+    expect(invalid).toMatchObject({ message: expect.stringMatching(/Check them/) as unknown, fields: { name: "Fill this in", email: "Check this value" } });
+  });
+});
+
+it("makes ids that are random UUIDs, without crypto.randomUUID", () => {
+  const original = crypto.randomUUID.bind(crypto);
+  vi.stubGlobal("crypto", { getRandomValues: crypto.getRandomValues.bind(crypto) });
+  const ids = new Set(Array.from({ length: 50 }, newId));
+  expect(ids.size).toBe(50);
+  for (const id of [...ids, original()]) {
+    expect(id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+  }
 });

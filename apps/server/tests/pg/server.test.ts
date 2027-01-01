@@ -86,18 +86,18 @@ describe("I-API-02: dashboard snapshot, balanced trial balance and verified audi
 
 describe("I-API-03: CRM opportunity advance and order-to-invoice posting", () => {
   it("advances the opportunity with a stage event, and rejects client-supplied ids", async () => {
-    const res = await api("/api/v1/crm/opportunities/opp-demo-1/advance", { method: "POST", body: { targetStageId: "negotiation" } });
+    const res = await api("/api/v1/actions/crm.opportunity.advance", { method: "POST", body: { opportunityId: "opp-demo-1", targetStageId: "negotiation" } });
     expect(res.status).toBe(200);
     const body = await json<{ opportunity: { stageId: string }; event: { toStageId: string } }>(res);
     expect(body.opportunity.stageId).toBe("negotiation");
     expect(body.event.toStageId).toBe("negotiation");
 
-    const rejected = await api("/api/v1/crm/orders/so-demo-1/invoice", { method: "POST", body: { issueDate: "2026-04-07", invoiceId: "client-chosen" } });
+    const rejected = await api("/api/v1/actions/crm.order.invoice_and_post", { method: "POST", body: { orderId: "so-demo-1", issueDate: "2026-04-07", invoiceId: "client-chosen" } });
     expect(rejected.status).toBe(400);
   });
 
   it("invoices and posts the confirmed order in one step, with the exact tax-inclusive AR movement", async () => {
-    const res = await api("/api/v1/crm/orders/so-demo-1/invoice", { method: "POST", body: { issueDate: "2026-04-07", dueDate: "2026-05-07" } });
+    const res = await api("/api/v1/actions/crm.order.invoice_and_post", { method: "POST", body: { orderId: "so-demo-1", issueDate: "2026-04-07", dueDate: "2026-05-07" } });
     expect(res.status).toBe(200);
     const body = await json<{ order: { status: string }; invoice: { status: string } }>(res);
     expect(body.order.status).toBe("invoiced");
@@ -114,24 +114,24 @@ describe("I-API-03: CRM opportunity advance and order-to-invoice posting", () =>
 
 describe("I-API-04: purchase receipt, three-way match and stock interim clearing", () => {
   it("receives the PO line into stock, blocks an overpriced bill with 422, then clears stock interim on a matched bill", async () => {
-    const received = await api("/api/v1/purchase/orders/po-demo-1/receive", { method: "POST", body: { lineId: "po-line-1", quantity: "10", receiveDate: "2026-04-08" } });
+    const received = await api("/api/v1/actions/purchase.order.receive_line", { method: "POST", body: { orderId: "po-demo-1", lineId: "po-line-1", quantity: "10", receiveDate: "2026-04-08" } });
     expect(received.status).toBe(200);
     const receipt = await json<{ move: { quantity: string }; entry?: unknown }>(received);
     expect(receipt.move.quantity).toBe("10");
     expect(receipt.entry).toBeDefined();
     expect(accountTotals(await trialBalance(), "1400-inventory")).toEqual({ debit: "370000", credit: "0" });
 
-    const overpriced = await api("/api/v1/purchase/orders/po-demo-1/bill", {
+    const overpriced = await api("/api/v1/actions/purchase.order.bill_and_post", {
       method: "POST",
-      body: { issueDate: "2026-04-09", lines: [{ lineId: "po-line-1", billedQty: "10", billedUnitPriceMinor: "99999" }] },
+      body: { orderId: "po-demo-1", issueDate: "2026-04-09", lines: [{ lineId: "po-line-1", billedQty: "10", billedUnitPriceMinor: "99999" }] },
     });
     expect(overpriced.status).toBe(422);
     const drafts = await test.owner.query<{ n: string }>("SELECT count(*)::text AS n FROM ozeno.invoices WHERE status = 'draft'");
     expect(drafts.rows[0]?.n).toBe("0");
 
-    const matched = await api("/api/v1/purchase/orders/po-demo-1/bill", {
+    const matched = await api("/api/v1/actions/purchase.order.bill_and_post", {
       method: "POST",
-      body: { issueDate: "2026-04-09", lines: [{ lineId: "po-line-1", billedQty: "10", billedUnitPriceMinor: "12000" }] },
+      body: { orderId: "po-demo-1", issueDate: "2026-04-09", lines: [{ lineId: "po-line-1", billedQty: "10", billedUnitPriceMinor: "12000" }] },
     });
     expect(matched.status).toBe(200);
     const bill = await json<{ order: { status: string }; bill: { status: string } }>(matched);
@@ -153,14 +153,14 @@ describe("I-API-06: health and compiled MCP tools", () => {
 
 describe("hardening", () => {
   it("maps malformed JSON to 400 and whitespace-only fields to 400", async () => {
-    const malformed = await api("/api/v1/crm/opportunities/opp-demo-1/advance", { method: "POST", raw: "{not json" });
+    const malformed = await api("/api/v1/actions/crm.opportunity.advance", { method: "POST", raw: "{not json" });
     expect(malformed.status).toBe(400);
     expect(await json(malformed)).toEqual({ error: "Invalid JSON request body" });
-    expect((await api("/api/v1/crm/opportunities/opp-demo-1/advance", { method: "POST", body: { targetStageId: "   " } })).status).toBe(400);
+    expect((await api("/api/v1/actions/crm.opportunity.advance", { method: "POST", body: { opportunityId: "opp-demo-1", targetStageId: "   " } })).status).toBe(400);
   });
 
   it("records the signed-in user's id as the audit actor", async () => {
-    const res = await api("/api/v1/crm/opportunities/opp-demo-1/advance", { method: "POST", body: { targetStageId: "proposal" } });
+    const res = await api("/api/v1/actions/crm.opportunity.advance", { method: "POST", body: { opportunityId: "opp-demo-1", targetStageId: "proposal" } });
     expect(res.status).toBe(200);
     const chain = await tx(test, demoCtx, (db) => loadAuditChain(db, demoCtx));
     expect(chain[chain.length - 1]?.actorId).toBe(ownerId);
@@ -190,7 +190,7 @@ describe("composite actions are atomic and safe under concurrency", () => {
 
   it("a failed invoice-and-post leaves the order confirmed and no draft invoice behind", async () => {
     await confirmedOrder("so-atomic", 100_000n);
-    const res = await api("/api/v1/crm/orders/so-atomic/invoice", { method: "POST", body: { issueDate: "2028-01-05" } });
+    const res = await api("/api/v1/actions/crm.order.invoice_and_post", { method: "POST", body: { orderId: "so-atomic", issueDate: "2028-01-05" } });
     expect(res.status).toBeGreaterThanOrEqual(400);
     expect(res.status).toBeLessThan(500);
 
@@ -202,8 +202,8 @@ describe("composite actions are atomic and safe under concurrency", () => {
   it("two concurrent invoicings of one order produce exactly one invoice", async () => {
     await confirmedOrder("so-race", 50_000n);
     const [first, second] = await Promise.all([
-      api("/api/v1/crm/orders/so-race/invoice", { method: "POST", body: { issueDate: "2026-04-10" } }),
-      api("/api/v1/crm/orders/so-race/invoice", { method: "POST", body: { issueDate: "2026-04-10" } }),
+      api("/api/v1/actions/crm.order.invoice_and_post", { method: "POST", body: { orderId: "so-race", issueDate: "2026-04-10" } }),
+      api("/api/v1/actions/crm.order.invoice_and_post", { method: "POST", body: { orderId: "so-race", issueDate: "2026-04-10" } }),
     ]);
     expect([first.status, second.status].sort()).toEqual([200, 409]);
     const drafts = await test.owner.query<{ n: string }>("SELECT count(*)::text AS n FROM ozeno.invoices WHERE status = 'draft'");

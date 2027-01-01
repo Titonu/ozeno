@@ -2,9 +2,9 @@ import { randomUUID } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import { toDecimalString, type CurrencyCode, type DecimalString, type Money, type SecurityContext } from "@ozeno/kernel";
-import { appendAuditRow, toDecimal, type OzenoDb } from "@ozeno/kernel/db";
+import { appendAuditRow, requireActiveAccounts, requireActiveParty, toDecimal, type OzenoDb } from "@ozeno/kernel/db";
 import { createDraftInvoice, loadLedger, loadPeriods, FunctionalCurrencyOnlyError } from "@ozeno/accounting/pg";
-import { loadInventoryState, persistStockResult, requireValuationAccounts, canonicalQuantity, type Scope } from "@ozeno/inventory/pg";
+import { loadInventoryState, persistStockResult, requireActiveProducts, requireValuationAccounts, canonicalQuantity, type Scope } from "@ozeno/inventory/pg";
 import {
   confirmPurchaseOrder,
   createMatchedVendorBill,
@@ -102,6 +102,9 @@ export async function createPurchaseOrder(
     lines,
     status: "rfq",
   };
+  await requireActiveParty(db, ctx, input.vendorPartyId);
+  await requireActiveProducts(db, ctx, lines.map((line) => line.productId));
+  await requireActiveAccounts(db, ctx, lines.map((line) => line.expenseOrInterimAccountId));
   await db.insert(purchaseOrders).values({
     tenantId: ctx.tenantId,
     companyId: ctx.companyId,

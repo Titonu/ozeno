@@ -12,6 +12,11 @@ export interface CommandDefinition<I, R> {
   /** Every listed permission must be held. A command cannot be defined without declaring them. */
   readonly permissions: readonly Permission[];
   readonly input: z.ZodType<I, unknown>;
+  /**
+   * Input fields that hold personal details. The audit log can never be edited, so it records that they
+   * were set and not their values.
+   */
+  readonly privateFields?: readonly string[];
   run(db: OzenoDb, ctx: AuthorizedContext, input: I): Promise<R>;
 }
 
@@ -45,16 +50,27 @@ export async function runCommand<I, R>(db: OzenoDb, ctx: AuthorizedContext, comm
     entity: "command",
     recordId: command.name,
     action: "run",
-    payload: { command: command.name, input },
+    payload: { command: command.name, ...loggedInput(input, command.privateFields) },
   });
   return result;
+}
+
+function loggedInput(input: unknown, privateFields: readonly string[] = []): { readonly input: unknown; readonly privateFields?: readonly string[] } {
+  if (privateFields.length === 0) {
+    return { input };
+  }
+  const entries = Object.entries(input as Record<string, unknown>).filter(([, value]) => value !== undefined);
+  return {
+    input: Object.fromEntries(entries.filter(([field]) => !privateFields.includes(field))),
+    privateFields: entries.map(([field]) => field).filter((field) => privateFields.includes(field)).sort(),
+  };
 }
 
 /**
  * Checks permissions first (no database work, no input validation), then validates the input and runs
  * the command in one SERIALIZABLE company transaction that first requires the company to be provisioned
  * (WorkspaceNotFoundError otherwise). Every command that commits leaves one audit event with its name
- * and input. A thrown error rolls back every write the command made, and the event with them.
+ * and input, private fields without their values. A thrown error rolls back every write the command made, and the event with them.
  * An agent is always refused: it can only propose (proposals.ts).
  */
 export async function executeCommand<I, R>(

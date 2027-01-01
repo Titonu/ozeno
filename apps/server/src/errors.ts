@@ -11,6 +11,9 @@ import {
 } from "@ozeno/kernel";
 import {
   EmptyProposalError,
+  FieldConflictError,
+  InactiveRecordError,
+  isDuplicateId,
   ProposalConflictError,
   RecordNotFoundError,
   ScopeError,
@@ -34,6 +37,7 @@ import { InsufficientStockError, LocationError, ProductError, StockMoveError } f
 import { InvalidPurchaseOrderStateError, OverReceiptError, PurchaseOrderError, ThreeWayMatchError } from "@ozeno/purchase";
 
 const CONFLICT_MESSAGE = "The request conflicts with existing data";
+const DUPLICATE_MESSAGE = "This record already exists";
 const CONCURRENT_MESSAGE = "A concurrent change was in progress; retry the request";
 
 const BUSY_MESSAGE = "The server is busy; nothing was changed. Try again shortly";
@@ -98,6 +102,10 @@ export function mapDomainError(c: Context, err: unknown, report: (err: unknown) 
     return c.json({ error: err.message }, 400);
   }
 
+  if (err instanceof FieldConflictError) {
+    return c.json({ error: err.message, field: err.field }, 409);
+  }
+
   const sqlstate = sqlstateOf(err);
   if (neverConnected(err) || (sqlstate !== undefined && TIMEOUT_SQLSTATES.has(sqlstate))) {
     report(err);
@@ -110,7 +118,7 @@ export function mapDomainError(c: Context, err: unknown, report: (err: unknown) 
     return c.json({ error: CONCURRENT_MESSAGE }, 409);
   }
   if (sqlstate !== undefined && sqlstate.startsWith("23")) {
-    return c.json({ error: CONFLICT_MESSAGE }, 409);
+    return c.json({ error: isDuplicateId(err) ? DUPLICATE_MESSAGE : CONFLICT_MESSAGE }, 409);
   }
 
   if (
@@ -118,6 +126,7 @@ export function mapDomainError(c: Context, err: unknown, report: (err: unknown) 
     err instanceof InvalidSalesOrderStateError ||
     err instanceof InvalidPurchaseOrderStateError ||
     err instanceof SubledgerError ||
+    err instanceof InactiveRecordError ||
     err instanceof ProposalConflictError
   ) {
     return c.json({ error: err.message }, 409);

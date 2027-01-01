@@ -5,6 +5,7 @@ import type { ScreenProps } from "./shared";
 import { TrialBalance } from "./TrialBalance";
 
 export function Accounting({ data }: ScreenProps) {
+  const names = new Map(data.parties.map((party) => [party.id, party.name]));
   return (
     <>
       <h1 className="oz-title">Accounting</h1>
@@ -20,7 +21,7 @@ export function Accounting({ data }: ScreenProps) {
           columns={[
             { head: "Number", cell: (invoice) => invoice.number ?? "Not assigned" },
             { head: "Type", cell: (invoice) => (invoice.direction === "vendor_bill" ? "Bill" : "Invoice") },
-            { head: "Customer or supplier", cell: (invoice) => invoice.partyId },
+            { head: "Customer or supplier", cell: (invoice) => names.get(invoice.partyId) ?? invoice.partyId },
             { head: "Date", cell: (invoice) => invoice.issueDate },
             { head: "Status", cell: (invoice) => statusOf("invoice", invoice.status).word },
           ]}

@@ -671,6 +671,10 @@ select {
   min-width: 0;
 }
 
+.oz-item-subject {
+  display: block;
+}
+
 .oz-clip {
   overflow: hidden;
   text-overflow: ellipsis;

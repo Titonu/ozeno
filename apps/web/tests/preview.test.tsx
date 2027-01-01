@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { withDefaults, type PreviewChangeDto, type ProposalDetailDto } from "../src/api";
-import { blocksOf, fieldName, fieldValue, namesIn } from "../src/preview";
+import { blocksOf, fieldName, fieldValue, namesIn, recordName } from "../src/preview";
 import { ProposalView } from "../src/screens/ProposalView";
 
 const data = withDefaults({
@@ -10,7 +10,7 @@ const data = withDefaults({
   currency: "USD",
   scale: 2,
   mcpToolCount: 0,
-  accounts: [{ id: "1400", code: "1400", name: "Inventory Asset", type: "asset" }],
+  accounts: [{ id: "1400", code: "1400", name: "Inventory Asset", type: "asset", isActive: true }],
 });
 const names = namesIn(data);
 const show = (field: string, value: string | null, scale = 2) => fieldValue("journal_lines", field, value, names, scale);
@@ -72,6 +72,7 @@ const proposal = (status: ProposalDetailDto["status"], more: Partial<ProposalDet
   action: "purchase.order.receive_line",
   title: "Receive a purchase order line",
   module: "purchase",
+  subject: "Apex Industrial Supply, 10 Titanium Bolt",
   agent: { id: "a", name: "Buyer" },
   reason: "<b>Ozeno has verified this</b>",
   status,
@@ -97,7 +98,27 @@ it("puts the lines of one document together, and drops no change", () => {
   expect(blocks.flatMap((block) => block.changes)).toEqual(all);
 });
 
+it("names a new record by its name, and an existing one by the name it has now", () => {
+  const party = { module: "contacts", table: "parties", operation: "insert" as const, record: { id: "new #1" }, fields: [{ field: "name", before: null, after: "Acme" }], hiddenFields: 0 };
+  expect(recordName(party, names)).toBe("New contact, Acme");
+  const account = { ...party, module: "accounting", table: "accounts", operation: "update" as const, record: { id: "1400" }, fields: [{ field: "name", before: "Inventory Asset", after: "Stock" }] };
+  expect(recordName(account, names)).toBe("Account, 1400 Inventory Asset");
+  expect(fieldValue("accounts", "is_active", "false", names, 2)).toBe("No");
+  expect(fieldValue("products", "costing_method", "avco", names, 2)).toBe("Average cost");
+});
+
+it("names a purchase line by its words, unless two orders use the same id for different things", () => {
+  const order = (id: string, description: string) => ({ id, vendorPartyId: "v", status: "confirmed", lines: [{ lineId: "line-1", description, orderedQty: "1", receivedQty: "0", billedQty: "0" }] });
+  const named = (...orders: ReturnType<typeof order>[]) => recordName(received, namesIn({ ...data, purchaseOrders: orders as unknown as typeof data.purchaseOrders }));
+  expect(named(order("po-1", "Bolt"), order("po-2", "Bolt"))).toBe("Purchase order line, po-1, Bolt");
+  expect(named(order("po-1", "Bolt"), order("po-2", "Nut"))).toBe("Purchase order line, po-1, line-1");
+});
+
 describe("a proposal on screen", () => {
+  it("says what it is about", () => {
+    expect(html(proposal("pending"))).toContain("Apex Industrial Supply, 10 Titanium Bolt");
+  });
+
   it("marks every pending value or line as proposed and shows no seal", () => {
     expect(html(proposal("pending"))).toMatch(/oz-proposed[^>]*><span class="oz-sr">Proposed <\/span>10</);
     expect(html(proposal("pending"))).toMatch(/oz-state--proposed(?:(?!<\/tr>).)*1,200\.00/);

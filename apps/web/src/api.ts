@@ -10,7 +10,9 @@ export interface PartyDto {
   readonly kind: "person" | "organization";
   readonly name: string;
   readonly email?: string;
+  readonly phone?: string;
   readonly parentPartyId?: string;
+  readonly isActive: boolean;
 }
 
 export interface AccountDto {
@@ -18,6 +20,29 @@ export interface AccountDto {
   readonly code: string;
   readonly name: string;
   readonly type: string;
+  readonly isActive: boolean;
+}
+
+export interface FiscalPeriodDto {
+  readonly id: string;
+  readonly startDate: string;
+  readonly endDate: string;
+  readonly status: string;
+}
+
+export interface ProductDto {
+  readonly id: string;
+  readonly sku: string;
+  readonly name: string;
+  readonly uom: string;
+  readonly costingMethod: string;
+  readonly barcode?: string;
+  readonly isActive: boolean;
+}
+
+export interface PurchasingLimitsDto {
+  readonly maxPriceVarianceBps: number;
+  readonly allowUnreceivedBilling: boolean;
 }
 
 export interface InvoiceDto {
@@ -169,8 +194,13 @@ export interface DashboardData {
   readonly role: string;
   readonly currency: string;
   readonly scale: number;
+  /** True until the owner has set the company up. */
+  readonly needsSetup: boolean;
   readonly parties: readonly PartyDto[];
   readonly accounts: readonly AccountDto[];
+  readonly fiscalPeriods: readonly FiscalPeriodDto[];
+  /** Absent unless the role can read accounting. */
+  readonly stockInterimAccountId?: string;
   readonly invoices: readonly InvoiceDto[];
   readonly journalEntries: readonly JournalEntryDto[];
   readonly trialBalance: TrialBalanceDto;
@@ -180,6 +210,8 @@ export interface DashboardData {
   readonly stageEvents: readonly StageEventDto[];
   readonly salesOrders: readonly SalesOrderDto[];
   readonly inventory: {
+    readonly products: readonly ProductDto[];
+    readonly locations: readonly { readonly id: string; readonly name: string }[];
     /** Absent unless the role can read accounting. */
     readonly valuationLayers?: readonly ValuationLayerDto[];
   };
@@ -232,6 +264,8 @@ export interface ProposalDto {
   readonly action: string;
   readonly title: string;
   readonly module: string;
+  /** What it is about, such as "Apex Industrial Supply, 10 Titanium Bolt". Null for earlier proposals. */
+  readonly subject: string | null;
   readonly agent: { readonly id: string; readonly name: string };
   /** The agent's own words, or null. */
   readonly reason: string | null;
@@ -296,12 +330,15 @@ export class ApiError extends Error {
   readonly status: number;
   /** The new preview, when an approval was refused because the result would differ. */
   readonly proposal: ProposalDetailDto | undefined;
+  /** What is wrong with each input field the server names. */
+  readonly fields: Readonly<Record<string, string>>;
 
-  constructor(message: string, status: number, proposal?: ProposalDetailDto) {
+  constructor(message: string, status: number, proposal?: ProposalDetailDto, fields: Readonly<Record<string, string>> = {}) {
     super(message);
     this.name = "ApiError";
     this.status = status;
     this.proposal = proposal;
+    this.fields = fields;
   }
 }
 
@@ -349,7 +386,13 @@ async function apiRequest<T>(path: string, init?: RequestInit): Promise<T> {
       typeof (parsed as { error?: unknown }).error === "string"
         ? (parsed as { error: string }).error
         : `Request failed (HTTP ${res.status})`;
-    throw new ApiError(errorMessage, res.status, (parsed as { proposal?: ProposalDetailDto } | null | undefined)?.proposal);
+    const body = (parsed ?? {}) as { proposal?: ProposalDetailDto; field?: string; details?: readonly { readonly code: string; readonly path: readonly PropertyKey[] }[] };
+    const fields: Record<string, string> = body.field === undefined ? {} : { [body.field]: errorMessage };
+    for (const { code, path } of body.details ?? []) {
+      // The checker's own words are for developers.
+      fields[String(path[0])] = code === "too_small" ? "Fill this in" : "Check this value";
+    }
+    throw new ApiError(body.details === undefined ? errorMessage : "Some values are missing or not valid. Check them and save again.", res.status, body.proposal, fields);
   }
   if (parsed === undefined) {
     throw new Error(`Invalid or empty JSON response (HTTP ${res.status})`);
@@ -448,6 +491,8 @@ export function revokeAgent(id: string): Promise<unknown> {
 export function withDefaults(raw: Partial<DashboardData> & Pick<DashboardData, "tenantId" | "companyId" | "currency" | "scale" | "mcpToolCount">): DashboardData {
   return {
     role: "",
+    needsSetup: false,
+    fiscalPeriods: [],
     parties: [],
     accounts: [],
     invoices: [],
@@ -458,7 +503,7 @@ export function withDefaults(raw: Partial<DashboardData> & Pick<DashboardData, "
     weightedPipeline: null,
     stageEvents: [],
     salesOrders: [],
-    inventory: {},
+    inventory: { products: [], locations: [] },
     inventoryAvailability: [],
     purchaseOrders: [],
     auditChain: [],
@@ -471,39 +516,27 @@ export function fetchMcpTools(): Promise<McpToolsResponse> {
   return apiRequest<McpToolsResponse>("/api/v1/mcp/tools");
 }
 
-export function advanceOpportunity(id: string, targetStageId: string): Promise<unknown> {
-  return apiRequest(`/api/v1/crm/opportunities/${encodeURIComponent(id)}/advance`, {
-    method: "POST",
-    body: JSON.stringify({ targetStageId }),
-  });
+/** Runs one action of the product. Its name and input are the same ones an agent proposes. */
+export function runAction(name: string, input: Readonly<Record<string, unknown>>): Promise<unknown> {
+  return apiRequest(`/api/v1/actions/${encodeURIComponent(name)}`, { method: "POST", body: JSON.stringify(input) });
 }
 
-export function convertSalesOrderToInvoice(id: string, issueDate: string): Promise<unknown> {
-  return apiRequest(`/api/v1/crm/orders/${encodeURIComponent(id)}/invoice`, {
-    method: "POST",
-    body: JSON.stringify({ issueDate }),
-  });
+/**
+ * An id for a record about to be created, chosen here so that sending the form twice creates it once.
+ * `crypto.randomUUID` is missing on a page served over plain HTTP, as on a small office network.
+ */
+export function newId(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  bytes[6] = (bytes[6]! & 0x0f) | 0x40;
+  bytes[8] = (bytes[8]! & 0x3f) | 0x80;
+  const hex = [...bytes].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+  return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join("-");
 }
 
-export function receivePoLine(poId: string, lineId: string, quantity: string, receiveDate: string): Promise<unknown> {
-  return apiRequest(`/api/v1/purchase/orders/${encodeURIComponent(poId)}/receive`, {
-    method: "POST",
-    body: JSON.stringify({ lineId, quantity, receiveDate }),
-  });
+export function fetchPurchasingLimits(): Promise<PurchasingLimitsDto> {
+  return apiRequest("/api/v1/settings/purchasing");
 }
 
-export function billPo(
-  poId: string,
-  lineId: string,
-  billedQty: string,
-  billedUnitPriceMinor: string,
-  issueDate: string,
-): Promise<unknown> {
-  return apiRequest(`/api/v1/purchase/orders/${encodeURIComponent(poId)}/bill`, {
-    method: "POST",
-    body: JSON.stringify({
-      issueDate,
-      lines: [{ lineId, billedQty, billedUnitPriceMinor }],
-    }),
-  });
+export function savePurchasingLimits(limits: PurchasingLimitsDto): Promise<unknown> {
+  return apiRequest("/api/v1/settings/purchasing", { method: "POST", body: JSON.stringify(limits) });
 }
