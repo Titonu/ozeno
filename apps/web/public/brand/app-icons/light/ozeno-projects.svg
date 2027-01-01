@@ -1,27 +1,5 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
-  <defs>
-    <linearGradient id="tileLight-projects" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#FFFFFF"/>
-      <stop offset="100%" stop-color="#ECFEFF"/>
-    </linearGradient>
-    <linearGradient id="g-prj-1" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#22D3EE"/>
-      <stop offset="100%" stop-color="#0891B2"/>
-    </linearGradient>
-    <linearGradient id="g-prj-2" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#8B93FF"/>
-      <stop offset="100%" stop-color="#4F46E5"/>
-    </linearGradient>
-  </defs>
-  <rect x="2" y="2" width="252" height="252" rx="56" fill="url(#tileLight-projects)" stroke="#D4DBE6" stroke-width="3"/>
-  <g>
-    <!-- Top Completed Milestone Bar -->
-    <rect x="54" y="62" width="112" height="34" rx="17" fill="url(#g-prj-1)"/>
-    <!-- Middle Active Milestone Bar (Zenith Indigo) -->
-    <rect x="86" y="111" width="116" height="34" rx="17" fill="url(#g-prj-2)"/>
-    <!-- Bottom Upcoming Milestone Bar -->
-    <rect x="54" y="160" width="90" height="34" rx="17" fill="url(#g-prj-1)"/>
-    <!-- Milestone Completion Node -->
-    <circle cx="176" cy="177" r="17" fill="url(#g-prj-2)"/>
-  </g>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="256" height="256">
+<title>Projects</title>
+<rect width="64" height="64" rx="14.5" fill="#5F943F"/>
+<mask id="m-projects" maskUnits="userSpaceOnUse" x="0" y="0" width="64" height="64"><g fill="#fff"><rect x="12" y="14" width="24" height="10" rx="2"/><rect x="21" y="27" width="31" height="10" rx="2"/><rect x="32" y="40" width="17" height="10" rx="2"/></g></mask><rect width="64" height="64" fill="#FFFFFF" mask="url(#m-projects)"/>
 </svg>

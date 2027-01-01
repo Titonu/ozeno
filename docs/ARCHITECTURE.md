@@ -78,7 +78,7 @@ ozeno/
   - `Zenith Indigo` (`--oz-agent`) = AI-staged proposals, diffs, and `Shadow Mode` simulations.
   - Neither colour is used for anything else. Every state also has its own shape and word. Tests enforce this (`I-UI-06`, `I-UI-07`).
 - **Typography & Density:** `Plus Jakarta Sans` (headings/wordmark) and `Hanken Grotesk` + `.tabular-nums` (everything else), bundled with the app; virtualized `TanStack Table v8` grids supporting `Compact (32px)`, `Default (40px)`, and `Comfortable (48px)`.
-- **Modular App Icons (`apps/web/public/brand/app-icons/`):** 16 official modules × 3 variants (`dark`, `light`, `glyph` — 48 vector SVGs).
+- **Modular App Icons (`apps/web/public/brand/app-icons/`):** 16 official modules × 3 variants (`dark`, `light`, `glyph` — 48 vector SVGs). Each is one flat shape on a tile. The tile colour shows the kind of work: money, goods, selling or work in `--oz-chart-1` to `--oz-chart-4`, platform in `--oz-ink`. Never Jade or Indigo.
 
 ---
 

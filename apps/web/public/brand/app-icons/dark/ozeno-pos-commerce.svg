@@ -1,35 +1,5 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
-  <defs>
-    <radialGradient id="tileBg-pos-commerce" cx="35%" cy="22%" r="82%">
-      <stop offset="0%" stop-color="#192330"/>
-      <stop offset="100%" stop-color="#0B0F14"/>
-    </radialGradient>
-    <radialGradient id="aura-pos-commerce" cx="50%" cy="48%" r="48%">
-      <stop offset="0%" stop-color="#EC4899" stop-opacity="0.22"/>
-      <stop offset="100%" stop-color="#EC4899" stop-opacity="0"/>
-    </radialGradient>
-    <linearGradient id="g-pos-1" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#F472B6"/>
-      <stop offset="100%" stop-color="#DB2777"/>
-    </linearGradient>
-    <linearGradient id="g-pos-2" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#FCD34D"/>
-      <stop offset="100%" stop-color="#F59E0B"/>
-    </linearGradient>
-  </defs>
-  <rect x="0" y="0" width="256" height="256" rx="58" fill="url(#tileBg-pos-commerce)"/>
-  <rect x="0" y="0" width="256" height="256" rx="58" fill="url(#aura-pos-commerce)"/>
-  <rect x="2" y="2" width="252" height="252" rx="56" fill="none" stroke="#FFFFFF" stroke-opacity="0.09" stroke-width="3"/>
-  <g>
-    <!-- 3 Architectural Awning Pills -->
-    <rect x="54" y="58" width="42" height="38" rx="14" fill="url(#g-pos-1)"/>
-    <rect x="107" y="58" width="42" height="38" rx="14" fill="url(#g-pos-2)"/>
-    <rect x="160" y="58" width="42" height="38" rx="14" fill="url(#g-pos-1)"/>
-    <!-- Storefront / POS Terminal Base -->
-    <rect x="60" y="108" width="136" height="90" rx="22" fill="url(#g-pos-1)"/>
-    <!-- Door / Terminal Display Screen -->
-    <rect x="84" y="132" width="52" height="42" rx="11" fill="#4A0426" fill-opacity="0.45"/>
-    <!-- Tap-to-Pay / Live Commerce Beacon -->
-    <circle cx="164" cy="153" r="14" fill="url(#g-pos-2)"/>
-  </g>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="256" height="256">
+<title>Point of sale</title>
+<rect width="64" height="64" rx="14.5" fill="#B0508F"/>
+<mask id="m-pos-commerce" maskUnits="userSpaceOnUse" x="0" y="0" width="64" height="64"><g fill="#fff"><path d="M16 12H48L54 26A5.5 5.5 0 0 1 43 27A5.5 5.5 0 0 1 32 27A5.5 5.5 0 0 1 21 27A5.5 5.5 0 0 1 10 26Z"/><path d="M15 36.5H49V50A2 2 0 0 1 47 52H17A2 2 0 0 1 15 50Z"/><rect x="35" y="41" width="8" height="12" fill="#000"/></g></mask><rect width="64" height="64" fill="#121815" mask="url(#m-pos-commerce)"/>
 </svg>
