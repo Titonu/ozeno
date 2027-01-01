@@ -1,8 +1,8 @@
 import process, { env } from "node:process";
 import { serve } from "@hono/node-server";
-import { Pool } from "pg";
 import { pendingMigrations } from "@ozeno/kernel/db";
 import { createOzenoApp } from "./app.js";
+import { openPool } from "./pool.js";
 
 function parsePort(raw: string | undefined): number {
   if (raw === undefined || raw.trim().length === 0) {
@@ -37,7 +37,7 @@ async function bootstrap(): Promise<void> {
   if (databaseUrl === undefined || databaseUrl.length === 0) {
     fail("DATABASE_URL is required: the ozeno_app login, e.g. postgresql://ozeno_app:<password>@localhost:5432/ozeno");
   }
-  const pool = new Pool({ connectionString: databaseUrl, max: 10 });
+  const pool = openPool(databaseUrl, 10);
   const identity = await pool.query<{ rolsuper: boolean; rolbypassrls: boolean }>(
     "SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = current_user",
   );

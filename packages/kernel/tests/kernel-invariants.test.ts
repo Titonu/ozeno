@@ -672,17 +672,24 @@ describe("2.6 Omnichannel Record Timeline & Audit Hash Chain (I-AUD-*)", () => {
     chain = appendAuditEvent(chain, {
       entity: "invoice",
       recordId: "inv-1",
+      tenantId: "t",
+      companyId: "c",
+      actorType: "person",
       actorId: "user-1",
       action: "create",
-      payloadHash: "sha256:aaa",
+      payload: { total: 100n, note: "\u00e9\u0000" },
       createdAt: "2026-12-31T00:00:00Z",
     });
     chain = appendAuditEvent(chain, {
       entity: "invoice",
       recordId: "inv-1",
+      tenantId: "t",
+      companyId: "c",
+      actorType: "person",
       actorId: "user-1",
+      agentId: "agent-1",
       action: "approve",
-      payloadHash: "sha256:bbb",
+      payload: null,
       createdAt: "2026-12-31T00:01:00Z",
     });
 
@@ -693,6 +700,38 @@ describe("2.6 Omnichannel Record Timeline & Audit Hash Chain (I-AUD-*)", () => {
       chain[1]!,
     ];
     expect(verifyAuditChain(tampered)).toBe(false);
+  });
+
+  it("I-HRD-03: events from before payloads were stored still verify, and cannot be altered or extended falsely", () => {
+    // Recorded from the code before format 2 existed.
+    const old: readonly AuditEvent[] = [
+      {
+        seq: 1, entity: "invoice", recordId: "inv-1", actorId: "user-1", action: "create", payloadHash: "sha256:aaa",
+        prevHash: `sha256:${"0".repeat(64)}`,
+        hash: "sha256:42f9239cf5f6b7c5b4aef779bb87dd13908acf842001131fd558ad82e37f9004",
+        createdAt: "2026-12-31T00:00:00.000Z",
+      },
+      {
+        seq: 2, entity: "invoice", recordId: "inv-1", actorId: "user-1", action: "post", payloadHash: "sha256:bbb",
+        prevHash: "sha256:42f9239cf5f6b7c5b4aef779bb87dd13908acf842001131fd558ad82e37f9004",
+        hash: "sha256:4c35c8788c14a53e67c07bd61c09602bff3a646d40625676668e16fd8a88f66a",
+        createdAt: "2026-12-31T00:01:00.000Z", format: 1,
+      },
+    ];
+    expect(verifyAuditChain(old)).toBe(true);
+    const mixed = [
+      ...old,
+      ...appendAuditEvent(old, { tenantId: "t", companyId: "c", entity: "invoice", recordId: "inv-1", actorType: "person", actorId: "u", action: "void", payload: {}, createdAt: "2027-01-02T00:00:00.000Z" }).slice(2),
+    ];
+    expect(mixed).toHaveLength(3);
+    expect(verifyAuditChain(mixed)).toBe(true);
+    const changes: Partial<AuditEvent>[] = [
+      { entity: "x" }, { recordId: "x" }, { actorId: "x" }, { action: "x" }, { payloadHash: "sha256:x" }, { createdAt: "x" },
+      { format: 2 }, { actorType: "agent" }, { agentId: "x" }, { payload: "{}" }, { tenantId: "t" }, { companyId: "c" },
+    ];
+    for (const change of changes) {
+      expect(verifyAuditChain([old[0]!, { ...old[1]!, ...change }, mixed[2]!]), JSON.stringify(change)).toBe(false);
+    }
   });
 });
 

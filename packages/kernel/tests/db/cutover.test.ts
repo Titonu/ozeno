@@ -1,8 +1,10 @@
 import { randomBytes } from "node:crypto";
+import { readdir, readFile } from "node:fs/promises";
 import { env } from "node:process";
 import { Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { migrateDatabase } from "../../src/db/index.js";
+import { verifyAuditChain } from "../../src/index.js";
+import { createAccount, loadAuditChain, migrateDatabase, withCompanyTransaction } from "../../src/db/index.js";
 
 const LEGACY_TABLES = [
   "kernel_journal_entries",
@@ -73,4 +75,40 @@ describe("0004_drop_legacy: the pre-foundation tables are removed by migration, 
     );
     expect(legacy.rows[0]?.n).toBe("0");
   });
+});
+
+describe("0006_hardening: a database with old audit events keeps them valid", () => {
+  it("applies over existing events, which still verify together with new ones", async () => {
+    // Its own database: the events must exist before 0006 runs.
+    const name = `ozeno_upgrade_${randomBytes(6).toString("hex")}`;
+    await admin.query(`CREATE DATABASE "${name}"`);
+    const url = new URL(env["DATABASE_URL"] ?? "");
+    url.pathname = `/${name}`;
+    const pool = new Pool({ connectionString: url.toString(), max: 2 });
+    try {
+      await pool.query("CREATE SCHEMA ozeno");
+      await pool.query("CREATE TABLE ozeno.schema_migrations (name text PRIMARY KEY, checksum text NOT NULL, applied_at timestamptz NOT NULL DEFAULT now())");
+      const dir = new URL("../../migrations/", import.meta.url);
+      const files = (await readdir(dir)).filter((file) => file.endsWith(".sql")).sort();
+      for (const file of files.filter((candidate) => candidate < "0006")) {
+        await pool.query(await readFile(new URL(file, dir), "utf8"));
+      }
+      await pool.query("INSERT INTO ozeno.companies (tenant_id, company_id, name, functional_currency, scale) VALUES ('t', 'c', 'Old Co', 'USD', 2)");
+      await pool.query(
+        `INSERT INTO ozeno.audit_events (tenant_id, company_id, seq, entity, record_id, actor_id, action, payload_hash, prev_hash, hash, created_at)
+         VALUES ('t', 'c', 1, 'invoice', 'inv-1', 'user-1', 'create', 'sha256:aaa', $1, $2, '2026-12-31T00:00:00.000Z')`,
+        [`sha256:${"0".repeat(64)}`, "sha256:42f9239cf5f6b7c5b4aef779bb87dd13908acf842001131fd558ad82e37f9004"],
+      );
+      await pool.query(await readFile(new URL("0006_hardening.sql", dir), "utf8"));
+
+      const ctx = { tenantId: "t", companyId: "c", actorType: "human", actorId: "user-1", grantedPermissions: new Map() } as const;
+      await withCompanyTransaction(pool, ctx, (db) => createAccount(db, ctx, { id: "cash", code: "1000", name: "Cash", type: "asset" }));
+      const chain = await withCompanyTransaction(pool, ctx, (db) => loadAuditChain(db, ctx));
+      expect(chain.map((event) => event.format)).toEqual([1, 2]);
+      expect(verifyAuditChain(chain)).toBe(true);
+    } finally {
+      await pool.end();
+      await admin.query(`DROP DATABASE IF EXISTS "${name}" WITH (FORCE)`);
+    }
+  }, 60_000);
 });

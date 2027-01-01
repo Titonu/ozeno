@@ -1,4 +1,4 @@
-import { and, asc, eq } from "drizzle-orm";
+import { and, asc, eq, or, sql } from "drizzle-orm";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import { createMoney, trimDecimalZeros, type CurrencyCode, type SecurityContext } from "@ozeno/kernel";
 import { toMinorUnits, type OzenoDb } from "@ozeno/kernel/db";
@@ -167,21 +167,37 @@ export function loadedRule(row: typeof reorderRules.$inferSelect, ctx: Scope): R
   };
 }
 
-/** Whole inventory of the company, in the shapes the pure module functions take. Layers keep FIFO order by seq. */
-export async function loadInventoryState(db: OzenoDb, ctx: Scope): Promise<InventoryState> {
+/**
+ * Inventory of the company, in the shapes the pure module functions take. Layers keep FIFO order by seq.
+ * With `only`, products, moves, reservations and layers are limited to the one product being moved, plus
+ * any move that already has the new move's id, so a duplicate is still refused.
+ */
+export async function loadInventoryState(
+  db: OzenoDb,
+  ctx: Scope,
+  only?: { readonly productId: string; readonly moveId: string },
+): Promise<InventoryState> {
   const ledger = await loadLedger(db, ctx);
-  const productRows = await db.select().from(products).where(scoped(products, ctx)).orderBy(asc(products.id));
+  const productRows = await db
+    .select()
+    .from(products)
+    .where(and(scoped(products, ctx), only && eq(products.id, only.productId)))
+    .orderBy(asc(products.id));
   const locationRows = await db.select().from(locations).where(scoped(locations, ctx)).orderBy(asc(locations.id));
-  const moveRows = await db.select().from(stockMoves).where(scoped(stockMoves, ctx)).orderBy(asc(stockMoves.seq));
+  const moveRows = await db
+    .select()
+    .from(stockMoves)
+    .where(and(scoped(stockMoves, ctx), only && or(eq(stockMoves.productId, only.productId), eq(stockMoves.id, only.moveId))))
+    .orderBy(asc(stockMoves.seq));
   const reservationRows = await db
     .select()
     .from(stockReservations)
-    .where(scoped(stockReservations, ctx))
+    .where(and(scoped(stockReservations, ctx), only && eq(stockReservations.productId, only.productId)))
     .orderBy(asc(stockReservations.id));
   const layerRows = await db
     .select()
     .from(valuationLayers)
-    .where(scoped(valuationLayers, ctx))
+    .where(and(scoped(valuationLayers, ctx), only && eq(valuationLayers.productId, only.productId)))
     .orderBy(asc(valuationLayers.seq));
   return {
     products: productRows.map((row) => loadedProduct(row, ledger, ctx)),
@@ -190,6 +206,17 @@ export async function loadInventoryState(db: OzenoDb, ctx: Scope): Promise<Inven
     reservations: reservationRows.map((row) => loadedReservation(row, ctx)),
     valuationLayers: layerRows.map((row) => loadedLayer(row, ledger, ctx)),
   };
+}
+
+/** The first active location of `type` in code order, or undefined. */
+export async function findDefaultLocation(db: OzenoDb, ctx: Scope, type: StockLocation["type"]): Promise<string | undefined> {
+  const [row] = await db
+    .select({ id: locations.id })
+    .from(locations)
+    .where(and(scoped(locations, ctx), eq(locations.type, type), eq(locations.isActive, true)))
+    .orderBy(sql`${locations.code} COLLATE "C"`)
+    .limit(1);
+  return row?.id;
 }
 
 export async function loadProduct(db: OzenoDb, ctx: Scope, id: string): Promise<Product> {

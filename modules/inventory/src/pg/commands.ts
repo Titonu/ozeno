@@ -47,7 +47,7 @@ import { RecordNotFoundError } from "@ozeno/kernel/db";
 
 type TenantColumn = AnyPgColumn;
 
-export type Actor = Scope & Pick<SecurityContext, "actorId">;
+export type Actor = Scope & Pick<SecurityContext, "actorId" | "actorType" | "agentId">;
 
 function dec(money: Money): string {
   return toDecimal(money.minorUnits, money.scale);
@@ -379,9 +379,10 @@ export async function postStockMove(db: OzenoDb, ctx: Actor, input: PostStockMov
   }
   const accounts = await requireValuationAccounts(db, ctx);
   const periods = await loadPeriods(db, ctx);
-  const before = await loadInventoryState(db, ctx);
+  const moveId = input.id ?? randomUUID();
+  const before = await loadInventoryState(db, ctx, { productId: input.productId, moveId });
   const move: StockMove = {
-    id: input.id ?? randomUUID(),
+    id: moveId,
     tenantId: ctx.tenantId,
     companyId: ctx.companyId,
     productId: input.productId,

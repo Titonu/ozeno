@@ -68,7 +68,7 @@ export async function readDashboard(
     });
     out["journalEntries"] = journalEntries;
     out["trialBalance"] = computeTrialBalance(journalEntries);
-    out["auditChain"] = auditChain;
+    out["auditChain"] = auditChain.map(({ payload: _payload, tenantId: _tenant, companyId: _company, ...event }) => event);
     out["auditChainValid"] = verifyAuditChain(auditChain);
   }
 

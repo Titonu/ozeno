@@ -1,6 +1,7 @@
 import { and, asc, eq } from "drizzle-orm";
 import type { Party, PartyKind, SecurityContext } from "../index.js";
 import { accounts, companies, fiscalPeriods, parties } from "./schema.js";
+import { appendAuditRow, type Actor } from "./audit.js";
 import type { OzenoDb } from "./tx.js";
 import { RecordNotFoundError, WorkspaceNotFoundError } from "./errors.js";
 
@@ -38,20 +39,18 @@ export interface FiscalPeriodInput {
   readonly endDate: string;
 }
 
-export function createCompany(db: OzenoDb, ctx: Scope, input: CompanyInput): Promise<void> {
+export async function createCompany(db: OzenoDb, ctx: Actor, input: CompanyInput): Promise<void> {
   if (!CURRENCY_PATTERN.test(input.functionalCurrency)) {
     throw new Error(`Invalid functional currency "${input.functionalCurrency}"`);
   }
-  return db
-    .insert(companies)
-    .values({
-      tenantId: ctx.tenantId,
-      companyId: ctx.companyId,
-      name: input.name,
-      functionalCurrency: input.functionalCurrency,
-      scale: input.scale,
-    })
-    .then(() => undefined);
+  await db.insert(companies).values({
+    tenantId: ctx.tenantId,
+    companyId: ctx.companyId,
+    name: input.name,
+    functionalCurrency: input.functionalCurrency,
+    scale: input.scale,
+  });
+  await appendAuditRow(db, ctx, { entity: "company", recordId: ctx.companyId, action: "create", payload: input });
 }
 
 export async function getCompany(db: OzenoDb, ctx: Scope): Promise<{ readonly functionalCurrency: string; readonly scale: number; readonly name: string }> {
@@ -65,19 +64,17 @@ export async function getCompany(db: OzenoDb, ctx: Scope): Promise<{ readonly fu
   return row;
 }
 
-export function createAccount(db: OzenoDb, ctx: Scope, input: AccountInput): Promise<void> {
-  return db
-    .insert(accounts)
-    .values({
-      tenantId: ctx.tenantId,
-      companyId: ctx.companyId,
-      id: input.id,
-      code: input.code,
-      name: input.name,
-      type: input.type,
-      isActive: input.isActive ?? true,
-    })
-    .then(() => undefined);
+export async function createAccount(db: OzenoDb, ctx: Actor, input: AccountInput): Promise<void> {
+  await db.insert(accounts).values({
+    tenantId: ctx.tenantId,
+    companyId: ctx.companyId,
+    id: input.id,
+    code: input.code,
+    name: input.name,
+    type: input.type,
+    isActive: input.isActive ?? true,
+  });
+  await appendAuditRow(db, ctx, { entity: "account", recordId: input.id, action: "create", payload: input });
 }
 
 export async function listAccounts(db: OzenoDb, ctx: Scope): Promise<readonly { readonly id: string; readonly code: string; readonly type: string }[]> {
@@ -88,38 +85,36 @@ export async function listAccounts(db: OzenoDb, ctx: Scope): Promise<readonly { 
     .orderBy(asc(accounts.code));
 }
 
-export function createParty(db: OzenoDb, ctx: Scope, input: PartyInput): Promise<void> {
-  return db
-    .insert(parties)
-    .values({
-      tenantId: ctx.tenantId,
-      companyId: ctx.companyId,
-      id: input.id,
-      kind: input.kind,
-      name: input.name,
-      email: input.email ?? null,
-      phone: input.phone ?? null,
-      parentPartyId: input.parentPartyId ?? null,
-      isActive: input.isActive ?? true,
-    })
-    .then(() => undefined);
+export async function createParty(db: OzenoDb, ctx: Actor, input: PartyInput): Promise<void> {
+  await db.insert(parties).values({
+    tenantId: ctx.tenantId,
+    companyId: ctx.companyId,
+    id: input.id,
+    kind: input.kind,
+    name: input.name,
+    email: input.email ?? null,
+    phone: input.phone ?? null,
+    parentPartyId: input.parentPartyId ?? null,
+    isActive: input.isActive ?? true,
+  });
+  // The log can never be edited, so it names the fields that were set and not the contact's details.
+  const fields = Object.entries(input).flatMap(([field, value]) => (value === undefined ? [] : [field]));
+  await appendAuditRow(db, ctx, { entity: "party", recordId: input.id, action: "create", payload: { kind: input.kind, fields: fields.sort() } });
 }
 
-export function createFiscalPeriod(db: OzenoDb, ctx: Scope, input: FiscalPeriodInput): Promise<void> {
-  return db
-    .insert(fiscalPeriods)
-    .values({
-      tenantId: ctx.tenantId,
-      companyId: ctx.companyId,
-      id: input.id,
-      startDate: input.startDate,
-      endDate: input.endDate,
-      status: "open",
-    })
-    .then(() => undefined);
+export async function createFiscalPeriod(db: OzenoDb, ctx: Actor, input: FiscalPeriodInput): Promise<void> {
+  await db.insert(fiscalPeriods).values({
+    tenantId: ctx.tenantId,
+    companyId: ctx.companyId,
+    id: input.id,
+    startDate: input.startDate,
+    endDate: input.endDate,
+    status: "open",
+  });
+  await appendAuditRow(db, ctx, { entity: "fiscal_period", recordId: input.id, action: "open", payload: input });
 }
 
-export async function closeFiscalPeriod(db: OzenoDb, ctx: Scope, periodId: string): Promise<void> {
+export async function closeFiscalPeriod(db: OzenoDb, ctx: Actor, periodId: string): Promise<void> {
   const closed = await db
     .update(fiscalPeriods)
     .set({ status: "closed" })
@@ -134,6 +129,7 @@ export async function closeFiscalPeriod(db: OzenoDb, ctx: Scope, periodId: strin
   if (closed.length !== 1) {
     throw new RecordNotFoundError(`Fiscal period "${periodId}" not found`);
   }
+  await appendAuditRow(db, ctx, { entity: "fiscal_period", recordId: periodId, action: "close", payload: {} });
 }
 
 export async function listFiscalPeriods(db: OzenoDb, ctx: Scope): Promise<readonly { readonly id: string; readonly startDate: string; readonly endDate: string; readonly status: string }[]> {

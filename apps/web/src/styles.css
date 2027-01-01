@@ -168,6 +168,15 @@ body,
   justify-content: center;
 }
 
+/* Native parts, such as the date picker's icon, follow the theme. */
+[data-theme="dark"] {
+  color-scheme: dark;
+}
+
+[data-theme="light"] {
+  color-scheme: light;
+}
+
 input,
 select {
   border: 1px solid var(--oz-border-default);

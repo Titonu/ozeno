@@ -1,41 +1,24 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
-import { computeTrialBalance, type Invoice } from "@ozeno/accounting";
-import { createMoney, toDecimalString, verifyAuditChain, type DecimalString } from "@ozeno/kernel";
+import type { Invoice } from "@ozeno/accounting";
+import { createMoney, toDecimalString, type DecimalString } from "@ozeno/kernel";
 import {
   defineCommand,
-  loadAuditChain,
-  loadJournalEntries,
   loadJournalEntry,
   type AuthorizedContext,
   type OzenoDb,
 } from "@ozeno/kernel/db";
 import { loadLedger, postInvoiceCommand, SubledgerError } from "@ozeno/accounting/pg";
 import { advanceStage, invoiceSalesOrder } from "@ozeno/crm/pg";
-import { loadInventoryState } from "@ozeno/inventory/pg";
-import { billPurchaseOrderCommand, receiveLineCommand } from "@ozeno/purchase/pg";
+import { findDefaultLocation } from "@ozeno/inventory/pg";
+import { billPurchaseOrderCommand, receiveLineCommand, savePurchaseSettings } from "@ozeno/purchase/pg";
 import { withoutPurchaseCost } from "./costs.js";
 
 const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 const quantity = z.string().regex(/^(?!0+(?:\.0+)?$)\d{1,14}(?:\.\d{1,6})?$/);
 const nonEmpty = z.string().trim().min(1);
 
-/**
- * Ledger data a command may return. Sent only to callers who can read the ledger; otherwise the
- * response omits the fields entirely.
- */
-async function ledgerFields(db: OzenoDb, ctx: AuthorizedContext) {
-  if (!ctx.permissions.has("accounting:read")) {
-    return {};
-  }
-  const entries = await loadJournalEntries(db, ctx);
-  const auditChain = await loadAuditChain(db, ctx);
-  return {
-    trialBalance: computeTrialBalance(entries),
-    auditChainValid: verifyAuditChain(auditChain),
-  };
-}
-
+/** The posted entry, only for callers who can read the ledger. */
 async function entryOf(db: OzenoDb, ctx: AuthorizedContext, entryId: string | null | undefined) {
   if (!ctx.permissions.has("accounting:read") || entryId === undefined || entryId === null) {
     return {};
@@ -44,12 +27,16 @@ async function entryOf(db: OzenoDb, ctx: AuthorizedContext, entryId: string | nu
   return entry === undefined ? {} : { entry };
 }
 
+/** True for an agent, and for a person approving what an agent proposed. */
+function proposedByAgent(ctx: AuthorizedContext): boolean {
+  return ctx.actorType === "agent" || ctx.agentId !== undefined;
+}
+
 const advanceInput = z
   .object({
     opportunityId: nonEmpty,
     targetStageId: nonEmpty,
     probabilityBps: z.number().int().min(0).max(10_000).optional(),
-    probabilitySource: z.enum(["stage_default", "manual", "ai_predicted"]).optional(),
     lostReason: nonEmpty.optional(),
   })
   .strict();
@@ -62,11 +49,13 @@ export const advanceOpportunity = defineCommand({
     const result = await advanceStage(db, ctx, {
       opportunityId: input.opportunityId,
       targetStageId: input.targetStageId,
-      ...(input.probabilityBps === undefined ? {} : { probabilityBps: input.probabilityBps }),
-      ...(input.probabilitySource === undefined ? {} : { probabilitySource: input.probabilitySource }),
+      // Without a number the stage's default applies, and is labelled so.
+      ...(input.probabilityBps === undefined
+        ? {}
+        : { probabilityBps: input.probabilityBps, probabilitySource: proposedByAgent(ctx) ? ("ai_predicted" as const) : ("manual" as const) }),
       ...(input.lostReason === undefined ? {} : { lostReason: input.lostReason }),
     });
-    return { opportunity: result.opportunity, event: result.event, ...(await ledgerFields(db, ctx)) };
+    return { opportunity: result.opportunity, event: result.event };
   },
 });
 
@@ -98,7 +87,6 @@ export const invoiceAndPostOrder = defineCommand({
       order: converted.order,
       invoice,
       ...(await entryOf(db, ctx, invoice.postedEntryId)),
-      ...(await ledgerFields(db, ctx)),
     };
   },
 });
@@ -115,16 +103,12 @@ const receiveInput = z
   })
   .strict();
 
-/** Picks the first active location of `type`, in code order, when the caller names none. */
-async function defaultLocation(db: OzenoDb, ctx: AuthorizedContext, type: "vendor" | "internal") {
-  const state = await loadInventoryState(db, ctx);
-  const candidate = state.locations
-    .filter((location) => location.type === type && location.isActive)
-    .sort((a, b) => (a.code < b.code ? -1 : a.code > b.code ? 1 : 0))[0];
-  if (candidate === undefined) {
+async function defaultLocation(db: OzenoDb, ctx: AuthorizedContext, type: "vendor" | "internal"): Promise<string> {
+  const id = await findDefaultLocation(db, ctx, type);
+  if (id === undefined) {
     throw new SubledgerError(`No active ${type} location is configured`);
   }
-  return candidate.id;
+  return id;
 }
 
 /** Receives a purchase order line into stock and posts the valued receipt. */
@@ -149,7 +133,6 @@ export const receivePurchaseLine = defineCommand({
       order: ctx.permissions.has("accounting:read") ? received.order : withoutPurchaseCost(received.order),
       move: received.move,
       ...(await entryOf(db, ctx, received.entry.id)),
-      ...(await ledgerFields(db, ctx)),
     };
   },
 });
@@ -159,8 +142,6 @@ const billInput = z
     orderId: nonEmpty,
     issueDate: isoDate,
     dueDate: isoDate.optional(),
-    maxPriceVarianceBps: z.number().int().min(0).max(10_000),
-    allowOverReceiptBilling: z.boolean().optional(),
     lines: z
       .array(
         z
@@ -191,10 +172,6 @@ export const billAndPostOrder = defineCommand({
         billedQty: toDecimalString(line.billedQty) as DecimalString,
         billedUnitPrice: createMoney(BigInt(line.billedUnitPriceMinor), ledger.functionalCurrency, ledger.scale),
       })),
-      tolerance: {
-        maxPriceVarianceBps: input.maxPriceVarianceBps,
-        ...(input.allowOverReceiptBilling === undefined ? {} : { allowOverReceiptBilling: input.allowOverReceiptBilling }),
-      },
     });
     const bill = await postInvoiceCommand(db, ctx, { invoiceId: billed.billId, postingDate: input.issueDate });
     return {
@@ -202,7 +179,16 @@ export const billAndPostOrder = defineCommand({
       bill,
       match: billed.match,
       ...(await entryOf(db, ctx, bill.postedEntryId)),
-      ...(await ledgerFields(db, ctx)),
     };
   },
+});
+
+/** Sets the limits vendor bills are checked against. Owners only, so whoever bills cannot loosen them. */
+export const savePurchasingSettings = defineCommand({
+  name: "purchase.settings.save",
+  permissions: ["company:configure"],
+  input: z
+    .object({ maxPriceVarianceBps: z.number().int().min(0).max(10_000), allowUnreceivedBilling: z.boolean() })
+    .strict(),
+  run: (db, ctx, input) => savePurchaseSettings(db, ctx, input),
 });

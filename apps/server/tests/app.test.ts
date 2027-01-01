@@ -62,6 +62,18 @@ describe("health reports PostgreSQL, and a down database is a 503", () => {
     const body = (await res.json()) as { status: string; postgres: string; persistence: string };
     expect(body).toMatchObject({ status: "degraded", postgres: "unavailable", persistence: "postgres" });
   }, 20_000);
+
+  it("answers 503 with Retry-After and logs it when the session cannot be looked up", async () => {
+    const lines: string[] = [];
+    const { app } = createOzenoApp({ pool: unreachablePool, log: (line) => lines.push(line) });
+    const token = "A".repeat(43);
+    const res = await app.request("/api/v1/auth/me", { headers: { cookie: `ozeno_session=${token}` } });
+    expect(res.status).toBe(503);
+    expect(res.headers.get("retry-after")).toBe("5");
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain(res.headers.get("x-request-id") ?? "no request id");
+    expect(lines[0]).not.toContain(token);
+  }, 20_000);
 });
 
 describe("static SPA serving is safe and keeps /api JSON", () => {

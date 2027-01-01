@@ -9,7 +9,7 @@ import {
   TenantIsolationError,
   UnbalancedEntryError,
 } from "@ozeno/kernel";
-import { RecordNotFoundError, ScopeError, WorkspaceNotFoundError, sqlstateOf } from "@ozeno/kernel/db";
+import { RecordNotFoundError, ScopeError, ServerBusyError, WorkspaceNotFoundError, sqlstateOf } from "@ozeno/kernel/db";
 import { NotSignedInError } from "./auth.js";
 import { PasswordPolicyError, UnsupportedPasswordParamsError } from "./password.js";
 import {
@@ -27,7 +27,43 @@ import { InvalidPurchaseOrderStateError, OverReceiptError, PurchaseOrderError, T
 const CONFLICT_MESSAGE = "The request conflicts with existing data";
 const CONCURRENT_MESSAGE = "A concurrent change was in progress; retry the request";
 
-export function mapDomainError(c: Context, err: unknown): Response {
+const BUSY_MESSAGE = "The server is busy; nothing was changed. Try again shortly";
+const RETRY_AFTER_SECONDS = "5";
+
+/** PostgreSQL gave up waiting for a lock, or the statement ran too long. It rolled the change back. */
+const TIMEOUT_SQLSTATES: ReadonlySet<string> = new Set(["55P03", "57014"]);
+
+/** A NUL character, which PostgreSQL cannot store in text. */
+export class InvalidTextError extends Error {
+  constructor() {
+    super("Text must not contain NUL characters");
+    this.name = "InvalidTextError";
+  }
+}
+
+/** No connection was made, so nothing can have been written. pg-pool gives its timeout no code. */
+function neverConnected(err: unknown): boolean {
+  return (
+    err instanceof Error &&
+    (err.message === "timeout exceeded when trying to connect" || ("code" in err && err.code === "ECONNREFUSED"))
+  );
+}
+
+function busy(c: Context): Response {
+  return c.json({ error: BUSY_MESSAGE }, 503, { "Retry-After": RETRY_AFTER_SECONDS });
+}
+
+/** `report` is called for every failure an operator should see; the caller never sends it to the client. */
+export function mapDomainError(c: Context, err: unknown, report: (err: unknown) => string = () => ""): Response {
+  if (err instanceof ServerBusyError) {
+    if (err.cause !== undefined) {
+      report(err);
+    }
+    return busy(c);
+  }
+  if (err instanceof InvalidTextError) {
+    return c.json({ error: err.message }, 400);
+  }
   if (err instanceof SyntaxError) {
     return c.json({ error: "Invalid JSON request body" }, 400);
   }
@@ -51,6 +87,10 @@ export function mapDomainError(c: Context, err: unknown): Response {
   }
 
   const sqlstate = sqlstateOf(err);
+  if (neverConnected(err) || (sqlstate !== undefined && TIMEOUT_SQLSTATES.has(sqlstate))) {
+    report(err);
+    return busy(c);
+  }
   if (sqlstate === "42501") {
     return c.json({ error: "Not allowed for this role" }, 403);
   }
@@ -97,5 +137,5 @@ export function mapDomainError(c: Context, err: unknown): Response {
   ) {
     return c.json({ error: err.message }, 400);
   }
-  return c.json({ error: "Internal server error" }, 500);
+  return c.json({ error: "Internal server error", requestId: report(err) }, 500);
 }

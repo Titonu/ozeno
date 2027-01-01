@@ -5,10 +5,13 @@
  * signed-in user's memberships, and every command and read declares the permissions it needs.
  * Routes call commands and reads only; none writes SQL.
  */
+import { randomUUID } from "node:crypto";
 import type { Pool } from "pg";
 import { Hono, type Context } from "hono";
+import { bodyLimit } from "hono/body-limit";
 import { cors } from "hono/cors";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
+import { routePath } from "hono/route";
 import { z } from "zod";
 import {
   ACCOUNTING_BANK_RECON_ZENBLOCK,
@@ -18,6 +21,7 @@ import {
 import { CRM_SALES_ZENBLOCK } from "@ozeno/crm";
 import { INVENTORY_ZENBLOCK } from "@ozeno/inventory";
 import { PURCHASE_ZENBLOCK } from "@ozeno/purchase";
+import { loadPurchaseSettings } from "@ozeno/purchase/pg";
 import { compileZenblockMcpTools, type CompiledMcpTool, type ZenblockDefinition } from "@ozeno/kernel";
 import {
   assertPermitted,
@@ -29,9 +33,10 @@ import {
   type Role,
 } from "@ozeno/kernel/db";
 import { acceptAsNewUser, acceptAsSignedIn, changeOwnPassword, createInvitation, createPasswordReset, inspectInvitation, listInvitations, listMembers, loginUser, logoutSession, permissionsOf, redeemPasswordReset, revokeInvitation, sessionUser, setMemberRole, type SessionMembership, type SessionUser } from "./auth.js";
-import { advanceOpportunity, billAndPostOrder, invoiceAndPostOrder, receivePurchaseLine } from "./commands.js";
+import { advanceOpportunity, billAndPostOrder, invoiceAndPostOrder, receivePurchaseLine, savePurchasingSettings } from "./commands.js";
 import { DASHBOARD_READ_PERMISSIONS, readDashboard } from "./dashboard.js";
-import { mapDomainError } from "./errors.js";
+import { InvalidTextError, mapDomainError } from "./errors.js";
+import { logFailure, type Log } from "./log.js";
 import { assertNewPassword } from "./password.js";
 import { registerStaticRoutes } from "./static.js";
 
@@ -44,6 +49,8 @@ export interface OzenoAppOptions {
   readonly publicOrigin?: string;
   /** Defaults to true. False only for plain-HTTP local use (OZENO_INSECURE_COOKIES). */
   readonly secureCookies?: boolean;
+  /** Receives one JSON line per unexpected failure. Defaults to stderr. */
+  readonly log?: Log;
 }
 
 const SESSION_COOKIE = "ozeno_session";
@@ -56,6 +63,7 @@ const P1_ZENBLOCKS: readonly ZenblockDefinition[] = [
   INVENTORY_ZENBLOCK,
   PURCHASE_ZENBLOCK,
 ];
+const MAX_BODY_BYTES = 1024 * 1024;
 const SCOPE_ID_REGEX = /^[\x21-\x7E]{1,128}$/;
 const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 const PUBLIC_ROUTES = new Set([
@@ -67,7 +75,7 @@ const PUBLIC_ROUTES = new Set([
 ]);
 const INVALID_LINK = "This link is invalid or has expired";
 
-type Variables = { session: SessionUser; token: string };
+type Variables = { session: SessionUser; token: string; requestId: string };
 type AppContext = Context<{ Variables: Variables }>;
 
 /** Converts bigint to decimal strings and drops undefined, so payloads are plain JSON. */
@@ -90,8 +98,26 @@ export function toJsonSafe(value: unknown): unknown {
   return out;
 }
 
+/** Walks without recursion: a deeply nested body must not exhaust the stack. */
+function assertNoNul(body: unknown): void {
+  const pending: unknown[] = [body];
+  while (pending.length > 0) {
+    const value = pending.pop();
+    if (typeof value === "string" && value.includes("\0")) {
+      throw new InvalidTextError();
+    }
+    if (typeof value === "object" && value !== null) {
+      for (const [key, item] of Object.entries(value)) {
+        pending.push(key, item);
+      }
+    }
+  }
+}
+
 /** Parsed JSON body as an object; anything else is left to the command's strict schema to reject. */
-function objectBody(body: unknown): Record<string, unknown> {
+async function readBody(c: Context): Promise<Record<string, unknown>> {
+  const body: unknown = await c.req.json();
+  assertNoNul(body);
   return typeof body === "object" && body !== null && !Array.isArray(body) ? (body as Record<string, unknown>) : {};
 }
 
@@ -139,6 +165,26 @@ export function createOzenoApp(options: OzenoAppOptions): { readonly app: Hono<{
   const mcpTools: readonly CompiledMcpTool[] = P1_ZENBLOCKS.flatMap((zb) => compileZenblockMcpTools(zb));
   const secure = options.secureCookies !== false;
   const { pool } = options;
+  const log: Log = options.log ?? console.error;
+
+  /** The response for an error. Unexpected ones are logged under the request id the caller also gets. */
+  function failed(c: AppContext, err: unknown): Response {
+    return mapDomainError(c, err, (reported) => {
+      const requestId = c.get("requestId");
+      // The route pattern, not the path: a path can carry record ids.
+      logFailure(log, { requestId, route: `${c.req.method} ${routePath(c)}` }, reported);
+      return requestId;
+    });
+  }
+
+  app.onError((err, c) => failed(c, err));
+
+  app.use("*", async (c, next) => {
+    const requestId = randomUUID();
+    c.set("requestId", requestId);
+    await next();
+    c.header("X-Request-Id", requestId);
+  });
 
   if (options.allowCorsOrigin) {
     app.use(
@@ -163,6 +209,14 @@ export function createOzenoApp(options: OzenoAppOptions): { readonly app: Hono<{
     const origin = c.req.header("origin");
     if (!isJsonContentType(c.req.header("content-type")) || origin === undefined || !trustedOrigins.includes(origin)) {
       return c.json({ error: "Request origin or content type refused" }, 403);
+    }
+    return next();
+  });
+
+  app.use("/api/*", bodyLimit({ maxSize: MAX_BODY_BYTES, onError: (c) => c.json({ error: "Request body is larger than 1 MB" }, 413) }));
+  app.use("/api/*", async (c, next) => {
+    if (new URL(c.req.url).pathname.includes("%00")) {
+      throw new InvalidTextError();
     }
     return next();
   });
@@ -209,7 +263,7 @@ export function createOzenoApp(options: OzenoAppOptions): { readonly app: Hono<{
   const loginBody = z.object({ email: z.string().trim().min(3).max(254), password: z.string().min(1).max(1024) }).strict();
   app.post("/api/v1/auth/login", async (c) => {
     try {
-      const body = loginBody.parse(objectBody(await c.req.json()));
+      const body = loginBody.parse(await readBody(c));
       const token = await loginUser(pool, body.email, body.password);
       if (token === undefined) {
         return c.json({ error: "Invalid email or password" }, 401);
@@ -217,7 +271,7 @@ export function createOzenoApp(options: OzenoAppOptions): { readonly app: Hono<{
       setCookie(c, SESSION_COOKIE, token, sessionCookieOptions(secure));
       return c.json({ ok: true });
     } catch (err) {
-      return mapDomainError(c, err);
+      return failed(c, err);
     }
   });
 
@@ -246,14 +300,14 @@ export function createOzenoApp(options: OzenoAppOptions): { readonly app: Hono<{
       }
       return c.json({ user: { id: session.userId, email: session.email }, memberships });
     } catch (err) {
-      return mapDomainError(c, err);
+      return failed(c, err);
     }
   });
 
   const passwordChangeBody = z.object({ currentPassword: z.string().min(1).max(1024), newPassword: z.string().min(1).max(1024) }).strict();
   app.post("/api/v1/auth/password", async (c) => {
     try {
-      const body = passwordChangeBody.parse(objectBody(await c.req.json()));
+      const body = passwordChangeBody.parse(await readBody(c));
       assertNewPassword(body.newPassword);
       const session = c.get("session");
       const changed = await changeOwnPassword(pool, c.get("token"), session.email, body.currentPassword, body.newPassword);
@@ -262,7 +316,7 @@ export function createOzenoApp(options: OzenoAppOptions): { readonly app: Hono<{
       }
       return c.json({ ok: true });
     } catch (err) {
-      return mapDomainError(c, err);
+      return failed(c, err);
     }
   });
 
@@ -274,17 +328,17 @@ export function createOzenoApp(options: OzenoAppOptions): { readonly app: Hono<{
 
   app.post("/api/v1/auth/invitations/inspect", async (c) => {
     try {
-      const body = inspectBody.parse(objectBody(await c.req.json()));
+      const body = inspectBody.parse(await readBody(c));
       const info = await inspectInvitation(pool, body.token);
       return info === undefined ? c.json({ error: INVALID_LINK }, 404) : c.json(info);
     } catch (err) {
-      return mapDomainError(c, err);
+      return failed(c, err);
     }
   });
 
   app.post("/api/v1/auth/invitations/accept", async (c) => {
     try {
-      const body = acceptBody.parse(objectBody(await c.req.json()));
+      const body = acceptBody.parse(await readBody(c));
       const info = await inspectInvitation(pool, body.token);
       if (info === undefined) {
         return c.json({ error: INVALID_LINK }, 404);
@@ -302,18 +356,18 @@ export function createOzenoApp(options: OzenoAppOptions): { readonly app: Hono<{
       setCookie(c, SESSION_COOKIE, token, sessionCookieOptions(secure));
       return c.json({ ok: true });
     } catch (err) {
-      return mapDomainError(c, err);
+      return failed(c, err);
     }
   });
 
   app.post("/api/v1/auth/reset", async (c) => {
     try {
-      const body = resetBody.parse(objectBody(await c.req.json()));
+      const body = resetBody.parse(await readBody(c));
       assertNewPassword(body.password);
       const done = await redeemPasswordReset(pool, body.token, body.password);
       return done ? c.json({ ok: true }) : c.json({ error: INVALID_LINK }, 404);
     } catch (err) {
-      return mapDomainError(c, err);
+      return failed(c, err);
     }
   });
 
@@ -347,7 +401,7 @@ export function createOzenoApp(options: OzenoAppOptions): { readonly app: Hono<{
       const members = await listMembers(pool, c.get("token"), ctx);
       return c.json({ members, invitations: await listInvitations(pool, c.get("token"), ctx) });
     } catch (err) {
-      return mapDomainError(c, err);
+      return failed(c, err);
     }
   });
 
@@ -357,11 +411,11 @@ export function createOzenoApp(options: OzenoAppOptions): { readonly app: Hono<{
       if (ctx instanceof Response) {
         return ctx;
       }
-      const body = inviteBody.parse(objectBody(await c.req.json()));
+      const body = inviteBody.parse(await readBody(c));
       const token = await createInvitation(pool, c.get("token"), ctx, body.email, body.role as Role);
       return c.json({ link: linkTo(c, "invite", token) }, 201);
     } catch (err) {
-      return mapDomainError(c, err);
+      return failed(c, err);
     }
   });
 
@@ -374,7 +428,7 @@ export function createOzenoApp(options: OzenoAppOptions): { readonly app: Hono<{
       const revoked = await revokeInvitation(pool, c.get("token"), ctx, c.req.param("id"));
       return revoked ? c.json({ ok: true }) : c.json({ error: "Invitation not found" }, 404);
     } catch (err) {
-      return mapDomainError(c, err);
+      return failed(c, err);
     }
   });
 
@@ -384,12 +438,12 @@ export function createOzenoApp(options: OzenoAppOptions): { readonly app: Hono<{
       if (ctx instanceof Response) {
         return ctx;
       }
-      const body = memberRole.parse(objectBody(await c.req.json()));
+      const body = memberRole.parse(await readBody(c));
       const role = body.role === null ? null : (body.role as Role);
       const changed = await setMemberRole(pool, c.get("token"), ctx, c.req.param("userId"), role);
       return changed ? c.json({ ok: true }) : c.json({ error: "Member not found" }, 404);
     } catch (err) {
-      return mapDomainError(c, err);
+      return failed(c, err);
     }
   });
 
@@ -402,7 +456,7 @@ export function createOzenoApp(options: OzenoAppOptions): { readonly app: Hono<{
       const token = await createPasswordReset(pool, c.get("token"), ctx, c.req.param("userId"));
       return token === undefined ? c.json({ error: "Member not found" }, 404) : c.json({ link: linkTo(c, "reset", token) }, 201);
     } catch (err) {
-      return mapDomainError(c, err);
+      return failed(c, err);
     }
   });
 
@@ -426,7 +480,19 @@ export function createOzenoApp(options: OzenoAppOptions): { readonly app: Hono<{
       const role = c.get("session").memberships.find((m) => m.tenantId === ctx.tenantId && m.companyId === ctx.companyId)?.role;
       return c.json(toJsonSafe({ ...section, role }));
     } catch (err) {
-      return mapDomainError(c, err);
+      return failed(c, err);
+    }
+  });
+
+  app.get("/api/v1/settings/purchasing", async (c) => {
+    try {
+      const ctx = companyContext(c);
+      if (ctx instanceof Response) {
+        return ctx;
+      }
+      return c.json(await authorizedRead(pool, ctx, ["purchase:read"], "all", (db) => loadPurchaseSettings(db, ctx)));
+    } catch (err) {
+      return failed(c, err);
     }
   });
 
@@ -437,11 +503,11 @@ export function createOzenoApp(options: OzenoAppOptions): { readonly app: Hono<{
       if (ctx instanceof Response) {
         return ctx;
       }
-      const body = objectBody(await c.req.json());
+      const body = await readBody(c);
       const result = await executeCommand(pool, ctx, command, { ...body, ...params });
       return c.json(toJsonSafe(result));
     } catch (err) {
-      return mapDomainError(c, err);
+      return failed(c, err);
     }
   }
 
@@ -449,6 +515,8 @@ export function createOzenoApp(options: OzenoAppOptions): { readonly app: Hono<{
   app.post("/api/v1/crm/orders/:id/invoice", (c) => action(c, invoiceAndPostOrder, { orderId: c.req.param("id") }));
   app.post("/api/v1/purchase/orders/:id/receive", (c) => action(c, receivePurchaseLine, { orderId: c.req.param("id") }));
   app.post("/api/v1/purchase/orders/:id/bill", (c) => action(c, billAndPostOrder, { orderId: c.req.param("id") }));
+
+  app.post("/api/v1/settings/purchasing", (c) => action(c, savePurchasingSettings, {}));
 
   app.all("/api", (c) => c.json({ error: "API route not found" }, 404));
   app.all("/api/*", (c) => c.json({ error: "API route not found" }, 404));

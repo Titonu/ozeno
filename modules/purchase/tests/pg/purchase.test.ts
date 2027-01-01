@@ -12,6 +12,7 @@ import {
   createPurchaseOrder,
   loadPurchaseOrder,
   receiveLineCommand,
+  savePurchaseSettings,
   sendRfqCommand,
 } from "../../src/pg/index.js";
 import { OverReceiptError, ThreeWayMatchError } from "../../src/index.js";
@@ -138,7 +139,6 @@ describe("purchasing: receipt and billing flow", () => {
         billId: "bill-4a",
         issueDate: "2026-03-06",
         lines: [{ lineId: "po-4-L1", billedQty: "4" as DecimalString, billedUnitPrice: usd(500n) }],
-        tolerance: { maxPriceVarianceBps: 0 },
       }),
     );
     expect(bill.order.lines[0]!.billedQty).toBe("4");
@@ -148,7 +148,7 @@ describe("purchasing: receipt and billing flow", () => {
     expect(invoice?.status).toBe("draft");
   });
 
-  it("refuses a bill for more than was received unless over-receipt billing is allowed", async () => {
+  it("refuses a bill for more than was received by default", async () => {
     const ctx = await freshPurchasing();
     await confirmedOrder(ctx, "po-5", "10", 500n);
     await tx(test, ctx, (db) =>
@@ -160,7 +160,6 @@ describe("purchasing: receipt and billing flow", () => {
           billId: "bill-5x",
           issueDate: "2026-03-06",
           lines: [{ lineId: "po-5-L1", billedQty: "6" as DecimalString, billedUnitPrice: usd(500n) }],
-          tolerance: { maxPriceVarianceBps: 0 },
         }),
       ),
     ).rejects.toThrow(ThreeWayMatchError);
@@ -168,18 +167,18 @@ describe("purchasing: receipt and billing flow", () => {
     expect((await tx(test, ctx, (db) => loadPurchaseOrder(db, ctx, "po-5"))).order.lines[0]!.billedQty).toBe("0");
   });
 
-  it("allows over-receipt billing up to the ordered quantity when the tolerance says so", async () => {
+  it("allows over-receipt billing up to the ordered quantity when the company allows it", async () => {
     const ctx = await freshPurchasing();
     await confirmedOrder(ctx, "po-6", "10", 500n);
     await tx(test, ctx, (db) =>
       receiveLineCommand(db, ctx, { orderId: "po-6", lineId: "po-6-L1", quantity: "4", receiveDate: "2026-03-05", vendorLocationId: "vendor", destLocationId: "stock", moveId: "rcpt-6" }),
     );
+    await tx(test, ctx, (db) => savePurchaseSettings(db, ctx, { maxPriceVarianceBps: 0, allowUnreceivedBilling: true }));
     const bill = await tx(test, ctx, (db) =>
       billPurchaseOrderCommand(db, ctx, "po-6", {
         billId: "bill-6",
         issueDate: "2026-03-06",
         lines: [{ lineId: "po-6-L1", billedQty: "6" as DecimalString, billedUnitPrice: usd(500n) }],
-        tolerance: { maxPriceVarianceBps: 0, allowOverReceiptBilling: true },
       }),
     );
     expect(bill.order.lines[0]!.billedQty).toBe("6");
@@ -206,7 +205,6 @@ describe("purchasing: receipt and billing flow", () => {
         billId: "bill-8",
         issueDate: "2026-03-06",
         lines: [{ lineId: "po-8-L1", billedQty: "10" as DecimalString, billedUnitPrice: usd(500n) }],
-        tolerance: { maxPriceVarianceBps: 0 },
       }),
     );
     expect(bill.order.status).toBe("billed");
@@ -241,7 +239,6 @@ describe("purchasing: integrity and ledger", () => {
           billId: "bill-10x",
           issueDate: "2026-03-06",
           lines: [{ lineId: "po-10-L1", billedQty: "2" as DecimalString, billedUnitPrice: usd(999n) }],
-          tolerance: { maxPriceVarianceBps: 0 },
         }),
       ),
     ).rejects.toThrow(ThreeWayMatchError);

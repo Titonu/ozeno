@@ -1,10 +1,11 @@
 import { parseArgs } from "node:util";
 import process, { env, stderr, stdin, stdout } from "node:process";
 import { sql } from "drizzle-orm";
-import { Pool, type PoolClient } from "pg";
+import type { Pool, PoolClient } from "pg";
 import type { CurrencyCode, SecurityContext } from "@ozeno/kernel";
 import { createCompany, getCompany, withCompanyTransaction, WorkspaceNotFoundError, type OzenoDb } from "@ozeno/kernel/db";
 import { assertNewPassword, hashNewPassword } from "./password.js";
+import { openPool } from "./pool.js";
 
 /**
  * Owner-side administration. Runs with DATABASE_OWNER_URL only; the application login cannot reach
@@ -91,7 +92,7 @@ async function createCompanyCommand(client: Pool, values: Record<string, string 
   const ctx: SecurityContext = {
     tenantId,
     companyId,
-    actorType: "human",
+    actorType: "system",
     actorId: "admin-cli",
     grantedPermissions: new Map(),
   };
@@ -200,7 +201,7 @@ async function main(): Promise<void> {
   if (values["password"] !== undefined) {
     fail("Passwords are never accepted as arguments; the tool prompts for them");
   }
-  const pool = new Pool({ connectionString: ownerUrl, max: 2 });
+  const pool = openPool(ownerUrl, 2);
   try {
     if (command === "create-company") {
       await createCompanyCommand(pool, values);

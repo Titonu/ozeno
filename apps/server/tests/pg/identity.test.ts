@@ -62,7 +62,9 @@ const ROUTES: readonly Route[] = [
   { name: "advance", method: "POST", path: "/api/v1/crm/opportunities/opp-demo-1/advance", scoped: true, body: { targetStageId: "qualified" } },
   { name: "invoice", method: "POST", path: "/api/v1/crm/orders/so-demo-1/invoice", scoped: true, body: { issueDate: "2026-04-07" } },
   { name: "receive", method: "POST", path: "/api/v1/purchase/orders/po-demo-1/receive", scoped: true, body: { lineId: "po-line-1", quantity: "1", receiveDate: "2026-04-08" } },
-  { name: "bill", method: "POST", path: "/api/v1/purchase/orders/po-demo-1/bill", scoped: true, body: { issueDate: "2026-04-09", maxPriceVarianceBps: 0, lines: [{ lineId: "po-line-1", billedQty: "1", billedUnitPriceMinor: "1" }] } },
+  { name: "bill", method: "POST", path: "/api/v1/purchase/orders/po-demo-1/bill", scoped: true, body: { issueDate: "2026-04-09", lines: [{ lineId: "po-line-1", billedQty: "1", billedUnitPriceMinor: "1" }] } },
+  { name: "limits-read", method: "GET", path: "/api/v1/settings/purchasing", scoped: true },
+  { name: "limits-save", method: "POST", path: "/api/v1/settings/purchasing", scoped: true, body: { maxPriceVarianceBps: 0, allowUnreceivedBilling: false } },
   { name: "members-list", method: "GET", path: "/api/v1/members", scoped: true },
   { name: "invite", method: "POST", path: "/api/v1/invitations", scoped: true, body: { email: "added@hq.test", role: "viewer" } },
   { name: "invite-revoke", method: "POST", path: "/api/v1/invitations/no-such-id/revoke", scoped: true, body: {} },
@@ -84,6 +86,8 @@ const EXPECTED: Readonly<Record<string, Readonly<Record<Role, "allow" | "deny">>
   invoice: { owner: "allow", accountant: "allow", sales: "allow", warehouse: "deny", viewer: "deny" },
   receive: { owner: "allow", accountant: "allow", sales: "deny", warehouse: "allow", viewer: "deny" },
   bill: { owner: "allow", accountant: "allow", sales: "deny", warehouse: "deny", viewer: "deny" },
+  "limits-read": { owner: "allow", accountant: "allow", sales: "deny", warehouse: "allow", viewer: "allow" },
+  "limits-save": { owner: "allow", accountant: "deny", sales: "deny", warehouse: "deny", viewer: "deny" },
   "members-list": { owner: "allow", accountant: "deny", sales: "deny", warehouse: "deny", viewer: "deny" },
   invite: { owner: "allow", accountant: "deny", sales: "deny", warehouse: "deny", viewer: "deny" },
   "invite-revoke": { owner: "allow", accountant: "deny", sales: "deny", warehouse: "deny", viewer: "deny" },
@@ -186,7 +190,13 @@ describe("I-AUTH-02: response fields are redacted by permission", () => {
   }, 120_000);
 
   const scoped = (role: Role) => ({ cookie: cookies[role], tenant: HQ.tenant, company: HQ.company });
+  /** The posted entry depends on the role. The totals are on the dashboard only, for everyone. */
   const LEDGER_FIELDS = ["entry", "trialBalance", "auditChainValid"];
+  const expectEntryOnly = (body: Record<string, unknown>) => {
+    expect(body).toHaveProperty("entry");
+    expect(body).not.toHaveProperty("trialBalance");
+    expect(body).not.toHaveProperty("auditChainValid");
+  };
 
   it("omits entry, trial balance and audit result from a sales invoice response", async () => {
     const res = await call(app, "/api/v1/crm/orders/so-redact-sales/invoice", { method: "POST", body: { issueDate: "2026-04-07" }, ...scoped("sales") });
@@ -198,16 +208,14 @@ describe("I-AUTH-02: response fields are redacted by permission", () => {
     }
   });
 
-  it("keeps those fields for the owner, who can read accounting", async () => {
+  it("keeps the entry for the owner, who can read accounting", async () => {
     const res = await call(app, "/api/v1/crm/orders/so-redact-owner/invoice", { method: "POST", body: { issueDate: "2026-04-07" }, ...scoped("owner") });
     expect(res.status).toBe(200);
     const body = (await res.json()) as Record<string, unknown>;
-    for (const field of LEDGER_FIELDS) {
-      expect(body, field).toHaveProperty(field);
-    }
+    expectEntryOnly(body);
   });
 
-  it("omits those fields from a warehouse receipt response, and keeps them for the owner", async () => {
+  it("omits those fields from a warehouse receipt response, and keeps the entry for the owner", async () => {
     const warehouse = await call(app, "/api/v1/purchase/orders/po-redact-wh/receive", { method: "POST", body: { lineId: "po-redact-wh-L1", quantity: "1", receiveDate: "2026-04-08" }, ...scoped("warehouse") });
     expect(warehouse.status).toBe(200);
     const warehouseBody = (await warehouse.json()) as Record<string, unknown>;
@@ -218,9 +226,7 @@ describe("I-AUTH-02: response fields are redacted by permission", () => {
     }
     const owner = await call(app, "/api/v1/purchase/orders/po-redact-owner/receive", { method: "POST", body: { lineId: "po-redact-owner-L1", quantity: "1", receiveDate: "2026-04-08" }, ...scoped("owner") });
     const ownerBody = (await owner.json()) as Record<string, unknown>;
-    for (const field of LEDGER_FIELDS) {
-      expect(ownerBody, field).toHaveProperty(field);
-    }
+    expectEntryOnly(ownerBody);
   });
 
   it("dashboard for sales carries CRM and stock sections, with no ledger and no purchasing", async () => {

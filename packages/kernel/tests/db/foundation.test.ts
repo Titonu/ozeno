@@ -100,6 +100,9 @@ async function provision(ctx: SecurityContext): Promise<void> {
   });
 }
 
+/** The company, three accounts and one fiscal period each leave an event. */
+const SEEDED_EVENTS = 5;
+
 async function seedCompany(): Promise<SecurityContext> {
   const ctx = newScope();
   await provision(ctx);
@@ -336,7 +339,7 @@ describe("I-FND-01 raw SQL as ozeno_app: the ledger rejects invalid writes", () 
     }
     expect(await countOwner(ctx, "journal_entries")).toBe(1);
     expect(await countOwner(ctx, "journal_lines")).toBe(2);
-    expect(await countOwner(ctx, "audit_events")).toBe(1);
+    expect(await countOwner(ctx, "audit_events")).toBe(SEEDED_EVENTS + 1);
   });
 
   it("keeps the owner from changing or deleting posted rows: triggers reject as well", async () => {
@@ -360,7 +363,7 @@ describe("I-FND-01 raw SQL as ozeno_app: the ledger rejects invalid writes", () 
       /TRUNCATE on ozeno\.journal_entries is not allowed|cannot truncate a table referenced/,
     );
     expect(await countOwner(ctx, "journal_lines")).toBe(2);
-    expect(await countOwner(ctx, "audit_events")).toBe(1);
+    expect(await countOwner(ctx, "audit_events")).toBe(SEEDED_EVENTS + 1);
   });
 
   it("rejects a second reversal of the same entry", async () => {
@@ -500,15 +503,16 @@ describe("I-FND-01 raw SQL as ozeno_app: the ledger rejects invalid writes", () 
     const insertAudit = (client: PoolClient, seq: number, prevHash: string): Promise<unknown> =>
       client.query(
         `INSERT INTO ozeno.audit_events
-           (tenant_id, company_id, seq, entity, record_id, actor_id, action, payload_hash, prev_hash, hash, created_at)
-         VALUES ($1, $2, $3, 't', 'r', 'a', 'forged', 'sha256:x', $4, 'sha256:y', now()::text)`,
+           (tenant_id, company_id, seq, format, entity, record_id, actor_type, actor_id, action, payload, payload_hash, prev_hash, hash, created_at)
+         VALUES ($1, $2, $3, 2, 't', 'r', 'person', 'a', 'forged', '{}',
+                 'sha256:' || encode(sha256('{}'), 'hex'), $4, 'sha256:y', now()::text)`,
         [ctx.tenantId, ctx.companyId, seq, prevHash],
       );
     await expect(scoped(ctx, (c) => insertAudit(c, head.seq + 2, head.hash))).rejects.toThrow(/does not extend the chain/);
     await expect(scoped(ctx, (c) => insertAudit(c, head.seq + 1, `sha256:${"1".repeat(64)}`))).rejects.toThrow(
       /does not extend the chain/,
     );
-    expect(await countVisible(ctx, "audit_events")).toBe(1);
+    expect(await countVisible(ctx, "audit_events")).toBe(SEEDED_EVENTS + 1);
   });
 });
 
@@ -546,7 +550,7 @@ describe("I-FND-02 tenancy: unset scope, cross-tenant reads and writes, and role
 
     expect(await countVisible(b, "journal_entries")).toBe(0);
     expect(await countVisible(b, "journal_lines")).toBe(0);
-    expect(await countVisible(b, "audit_events")).toBe(0);
+    expect(await countVisible(b, "audit_events")).toBe(SEEDED_EVENTS);
     const bAccounts = await scoped(b, (c) => c.query<{ n: number }>("SELECT count(*)::int AS n FROM ozeno.accounts WHERE id = 'only-in-a'"));
     expect(bAccounts.rows[0]).toEqual({ n: 0 });
     const bEntries = await withCompanyTransaction(app, b, (db) => loadJournalEntries(db, b));
@@ -811,7 +815,7 @@ describe("I-FND-05/06 concurrency and atomicity", () => {
 
     expect(await countOwner(ctx, "journal_entries")).toBe(0);
     expect(await countOwner(ctx, "journal_lines")).toBe(0);
-    expect(await countOwner(ctx, "audit_events")).toBe(0);
+    expect(await countOwner(ctx, "audit_events")).toBe(SEEDED_EVENTS);
     const next = await postPair(ctx, "2026-03-10", 100n);
     expect(next.number).toBe(1n);
   });
@@ -872,7 +876,7 @@ describe("audit chain", () => {
     await withCompanyTransaction(app, ctx, (db) => appendAuditRow(db, ctx, { entity: "journal", recordId: "a", action: "post", payload: { n: 1 } }));
     await withCompanyTransaction(app, ctx, (db) => appendAuditRow(db, ctx, { entity: "journal", recordId: "b", action: "post", payload: { n: 2 } }));
     const chain = await withCompanyTransaction(app, ctx, (db) => loadAuditChain(db, ctx));
-    expect(chain.map((event) => event.seq)).toEqual([1, 2]);
+    expect(chain.slice(SEEDED_EVENTS).map((event) => [event.seq, event.payload])).toEqual([[6, '{"n":1}'], [7, '{"n":2}']]);
     expect(verifyAuditChain(chain)).toBe(true);
   });
 });
@@ -881,9 +885,9 @@ describe("migrations", () => {
   it("is idempotent: a rerun applies nothing and records one row", async () => {
     const result = await migrateDatabase(owner, { appPassword: appPassword });
     expect(result.applied).toEqual([]);
-    expect(result.skipped).toEqual(["0001_foundation.sql", "0002_subledger.sql", "0003_operations.sql", "0004_drop_legacy.sql", "0005_identity.sql"]);
+    expect(result.skipped).toEqual(["0001_foundation.sql", "0002_subledger.sql", "0003_operations.sql", "0004_drop_legacy.sql", "0005_identity.sql", "0006_hardening.sql"]);
     const rows = await owner.query<{ n: string }>("SELECT count(*)::text AS n FROM ozeno.schema_migrations");
-    expect(rows.rows[0]?.n).toBe("5");
+    expect(rows.rows[0]?.n).toBe("6");
   });
 
   it("throws when an applied migration's checksum has changed", async () => {
@@ -917,7 +921,7 @@ describe("migrations", () => {
     const probe = new Pool({ connectionString: probeUrl.toString(), max: 2 });
     try {
       const result = await migrateDatabase(probe);
-      expect(result.applied).toEqual(["0001_foundation.sql", "0002_subledger.sql", "0003_operations.sql", "0004_drop_legacy.sql", "0005_identity.sql"]);
+      expect(result.applied).toEqual(["0001_foundation.sql", "0002_subledger.sql", "0003_operations.sql", "0004_drop_legacy.sql", "0005_identity.sql", "0006_hardening.sql"]);
       const check = await probe.query<{ rolsuper: boolean }>("SELECT rolsuper FROM pg_roles WHERE rolname = current_user");
       expect(check.rows[0]?.rolsuper).toBe(false);
     } finally {
