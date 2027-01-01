@@ -1,15 +1,15 @@
-import { env, argv } from "node:process";
+import { argv, env } from "node:process";
+import { parseArgs } from "node:util";
 import { pathToFileURL } from "node:url";
 import { Pool } from "pg";
 import { createMoney, type CurrencyCode, type SecurityContext } from "@ozeno/kernel";
 import {
   createAccount,
-  createCompany,
   createFiscalPeriod,
   createParty,
   getCompany,
+  loadAccounts,
   withCompanyTransaction,
-  WorkspaceNotFoundError,
   type OzenoDb,
 } from "@ozeno/kernel/db";
 import { createDraftInvoice, postInvoiceCommand, savePostingSettings } from "@ozeno/accounting/pg";
@@ -30,16 +30,15 @@ const usd = (minor: bigint) => createMoney(minor, USD, 2);
 
 export type SeedResult = "seeded" | "already-present";
 
-/** Demo data through module commands, in one transaction. A no-op when the demo company already exists. */
+/**
+ * Demo data through module commands, in one transaction. The company must already exist (created by
+ * the admin tool). A no-op when the demo data is already present.
+ */
 export async function seedDemoWorkspace(pool: Pool, ctx: SecurityContext): Promise<SeedResult> {
   return withCompanyTransaction(pool, ctx, async (db) => {
-    try {
-      await getCompany(db, ctx);
+    await getCompany(db, ctx);
+    if ((await loadAccounts(db, ctx)).some((account) => account.id === "1010-cash")) {
       return "already-present";
-    } catch (err) {
-      if (!(err instanceof WorkspaceNotFoundError)) {
-        throw err;
-      }
     }
     await provisionDemo(db, ctx);
     return "seeded";
@@ -47,7 +46,6 @@ export async function seedDemoWorkspace(pool: Pool, ctx: SecurityContext): Promi
 }
 
 async function provisionDemo(db: OzenoDb, ctx: SecurityContext): Promise<void> {
-  await createCompany(db, ctx, { name: "Ozeno HQ", functionalCurrency: USD, scale: 2 });
 
   const coa: readonly { readonly id: string; readonly code: string; readonly name: string; readonly type: "asset" | "liability" | "revenue" | "expense" }[] = [
     { id: "1010-cash", code: "1010", name: "Operating Bank (USD)", type: "asset" },
@@ -203,16 +201,21 @@ async function main(): Promise<void> {
   if (databaseUrl === undefined || databaseUrl.length === 0) {
     throw new Error("DATABASE_URL is required (the ozeno_app login)");
   }
+  const { values } = parseArgs({
+    args: argv.slice(2),
+    options: { tenant: { type: "string" }, company: { type: "string" } },
+    strict: true,
+  });
   const pool = new Pool({ connectionString: databaseUrl, max: 2 });
   try {
     const result = await seedDemoWorkspace(pool, {
-      tenantId: DEMO_TENANT_ID,
-      companyId: DEMO_COMPANY_ID,
+      tenantId: values["tenant"] ?? DEMO_TENANT_ID,
+      companyId: values["company"] ?? DEMO_COMPANY_ID,
       actorType: "human",
       actorId: "system-seed",
       grantedPermissions: new Map(),
     });
-    console.log(`Demo workspace ${DEMO_TENANT_ID}/${DEMO_COMPANY_ID}: ${result}`);
+    console.log(`Demo workspace ${values["tenant"] ?? DEMO_TENANT_ID}/${values["company"] ?? DEMO_COMPANY_ID}: ${result}`);
   } finally {
     await pool.end();
   }

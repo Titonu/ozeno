@@ -11,7 +11,7 @@
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "test": "vitest run tests/kernel-invariants.test.ts",
+    "test": "vitest run tests/kernel-invariants.test.ts tests/permissions.test.ts",
     "test:pg": "vitest run --no-file-parallelism tests/db"
   },
   "dependencies": {

@@ -3,6 +3,7 @@ import { computeTrialBalance } from "@ozeno/accounting";
 import { loadJournalEntries } from "@ozeno/kernel/db";
 import { createTestDatabase, disposeTestDatabase, tx, type TestDatabase } from "@ozeno/kernel/db/testing";
 import { DEMO_COMPANY_ID, DEMO_TENANT_ID, seedDemoWorkspace } from "../../src/seed.js";
+import { provisionCompany } from "./fixtures.js";
 import type { SecurityContext } from "@ozeno/kernel";
 
 /**
@@ -26,6 +27,7 @@ let test: TestDatabase;
 
 beforeAll(async () => {
   test = await createTestDatabase();
+  await provisionCompany(test, DEMO_TENANT_ID, DEMO_COMPANY_ID, "Ozeno HQ");
 }, 120_000);
 
 afterAll(async () => {
@@ -56,9 +58,15 @@ describe("demo seed reproduces the pre-cutover ledger", () => {
     expect(accounts).toEqual([...RECORDED_OLD_SEED.accounts].sort((a, b) => a.accountId.localeCompare(b.accountId)));
   });
 
-  it("is a no-op when the demo company already exists", async () => {
+  it("is a no-op when the demo data is already present", async () => {
     expect(await seedDemoWorkspace(test.app, demoCtx)).toBe("already-present");
     const entries = await tx(test, demoCtx, (db) => loadJournalEntries(db, demoCtx));
     expect(entries).toHaveLength(RECORDED_OLD_SEED.entryCount);
+  });
+
+  it("refuses to seed a company that has not been created", async () => {
+    await expect(
+      seedDemoWorkspace(test.app, { ...demoCtx, companyId: "company-missing" }),
+    ).rejects.toThrow(/not provisioned|not found/i);
   });
 });

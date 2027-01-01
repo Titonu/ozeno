@@ -2,24 +2,46 @@ import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { computeTrialBalance, type Invoice } from "@ozeno/accounting";
 import { createMoney, toDecimalString, verifyAuditChain, type DecimalString } from "@ozeno/kernel";
-import { defineCommand, loadAuditChain, loadJournalEntries, loadJournalEntry, type OzenoDb } from "@ozeno/kernel/db";
+import {
+  defineCommand,
+  loadAuditChain,
+  loadJournalEntries,
+  loadJournalEntry,
+  type AuthorizedContext,
+  type OzenoDb,
+} from "@ozeno/kernel/db";
 import { loadLedger, postInvoiceCommand, SubledgerError } from "@ozeno/accounting/pg";
 import { advanceStage, invoiceSalesOrder } from "@ozeno/crm/pg";
 import { loadInventoryState } from "@ozeno/inventory/pg";
 import { billPurchaseOrderCommand, receiveLineCommand } from "@ozeno/purchase/pg";
+import { withoutPurchaseCost } from "./costs.js";
 
 const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 const quantity = z.string().regex(/^(?!0+(?:\.0+)?$)\d{1,14}(?:\.\d{1,6})?$/);
 const nonEmpty = z.string().trim().min(1);
 
-/** Ledger state after a command, computed inside the same transaction so it reflects that command. */
-async function ledgerProof(db: OzenoDb, ctx: { readonly tenantId: string; readonly companyId: string }) {
+/**
+ * Ledger data a command may return. Sent only to callers who can read the ledger; otherwise the
+ * response omits the fields entirely.
+ */
+async function ledgerFields(db: OzenoDb, ctx: AuthorizedContext) {
+  if (!ctx.permissions.has("accounting:read")) {
+    return {};
+  }
   const entries = await loadJournalEntries(db, ctx);
   const auditChain = await loadAuditChain(db, ctx);
   return {
     trialBalance: computeTrialBalance(entries),
     auditChainValid: verifyAuditChain(auditChain),
   };
+}
+
+async function entryOf(db: OzenoDb, ctx: AuthorizedContext, entryId: string | null | undefined) {
+  if (!ctx.permissions.has("accounting:read") || entryId === undefined || entryId === null) {
+    return {};
+  }
+  const entry = await loadJournalEntry(db, ctx, entryId);
+  return entry === undefined ? {} : { entry };
 }
 
 const advanceInput = z
@@ -34,6 +56,7 @@ const advanceInput = z
 
 export const advanceOpportunity = defineCommand({
   name: "crm.opportunity.advance",
+  permissions: ["crm:write"],
   input: advanceInput,
   async run(db, ctx, input) {
     const result = await advanceStage(db, ctx, {
@@ -43,7 +66,7 @@ export const advanceOpportunity = defineCommand({
       ...(input.probabilitySource === undefined ? {} : { probabilitySource: input.probabilitySource }),
       ...(input.lostReason === undefined ? {} : { lostReason: input.lostReason }),
     });
-    return { opportunity: result.opportunity, event: result.event, auditChainValid: (await ledgerProof(db, ctx)).auditChainValid };
+    return { opportunity: result.opportunity, event: result.event, ...(await ledgerFields(db, ctx)) };
   },
 });
 
@@ -58,6 +81,7 @@ const invoiceInput = z
 /** Converts a confirmed sales order to an invoice and posts it, in one transaction. */
 export const invoiceAndPostOrder = defineCommand({
   name: "crm.order.invoice_and_post",
+  permissions: ["crm:invoice"],
   input: invoiceInput,
   async run(db, ctx, input) {
     const converted = await invoiceSalesOrder(db, ctx, {
@@ -70,8 +94,12 @@ export const invoiceAndPostOrder = defineCommand({
       invoiceId: converted.draftInvoice.id,
       postingDate: input.issueDate,
     });
-    const entry = invoice.postedEntryId === undefined ? undefined : await loadJournalEntry(db, ctx, invoice.postedEntryId);
-    return { order: converted.order, invoice, entry, ...(await ledgerProof(db, ctx)) };
+    return {
+      order: converted.order,
+      invoice,
+      ...(await entryOf(db, ctx, invoice.postedEntryId)),
+      ...(await ledgerFields(db, ctx)),
+    };
   },
 });
 
@@ -88,7 +116,7 @@ const receiveInput = z
   .strict();
 
 /** Picks the first active location of `type`, in code order, when the caller names none. */
-async function defaultLocation(db: OzenoDb, ctx: { readonly tenantId: string; readonly companyId: string }, type: "vendor" | "internal") {
+async function defaultLocation(db: OzenoDb, ctx: AuthorizedContext, type: "vendor" | "internal") {
   const state = await loadInventoryState(db, ctx);
   const candidate = state.locations
     .filter((location) => location.type === type && location.isActive)
@@ -102,6 +130,7 @@ async function defaultLocation(db: OzenoDb, ctx: { readonly tenantId: string; re
 /** Receives a purchase order line into stock and posts the valued receipt. */
 export const receivePurchaseLine = defineCommand({
   name: "purchase.order.receive_line",
+  permissions: ["purchase:receive"],
   input: receiveInput,
   async run(db, ctx, input) {
     const vendorLocationId = input.vendorLocationId ?? (await defaultLocation(db, ctx, "vendor"));
@@ -117,10 +146,10 @@ export const receivePurchaseLine = defineCommand({
       ...(input.lotNumber === undefined ? {} : { lotNumber: input.lotNumber }),
     });
     return {
-      order: received.order,
+      order: ctx.permissions.has("accounting:read") ? received.order : withoutPurchaseCost(received.order),
       move: received.move,
-      entry: received.entry,
-      ...(await ledgerProof(db, ctx)),
+      ...(await entryOf(db, ctx, received.entry.id)),
+      ...(await ledgerFields(db, ctx)),
     };
   },
 });
@@ -149,6 +178,7 @@ const billInput = z
 /** Three-way matches a vendor bill against a purchase order, then posts it, in one transaction. */
 export const billAndPostOrder = defineCommand({
   name: "purchase.order.bill_and_post",
+  permissions: ["purchase:write", "accounting:write"],
   input: billInput,
   async run(db, ctx, input) {
     const ledger = await loadLedger(db, ctx);
@@ -167,7 +197,12 @@ export const billAndPostOrder = defineCommand({
       },
     });
     const bill = await postInvoiceCommand(db, ctx, { invoiceId: billed.billId, postingDate: input.issueDate });
-    const entry = bill.postedEntryId === undefined ? undefined : await loadJournalEntry(db, ctx, bill.postedEntryId);
-    return { order: billed.order, bill, entry, match: billed.match, ...(await ledgerProof(db, ctx)) };
+    return {
+      order: billed.order,
+      bill,
+      match: billed.match,
+      ...(await entryOf(db, ctx, bill.postedEntryId)),
+      ...(await ledgerFields(db, ctx)),
+    };
   },
 });

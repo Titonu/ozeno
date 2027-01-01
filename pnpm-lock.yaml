@@ -28,6 +28,9 @@ importers:
       '@ozeno/purchase':
         specifier: workspace:*
         version: link:../../modules/purchase
+      drizzle-orm:
+        specifier: 0.45.4
+        version: 0.45.4(@types/pg@8.23.1)(pg@8.23.1)
       hono:
         specifier: ^4.7.0
         version: 4.13.28
@@ -44,9 +47,6 @@ importers:
       '@types/pg':
         specifier: ^8.11.11
         version: 8.23.1
-      drizzle-orm:
-        specifier: 0.45.4
-        version: 0.45.4(@types/pg@8.23.1)(pg@8.23.1)
       fast-check:
         specifier: ^3.23.2
         version: 3.23.2

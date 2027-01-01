@@ -17,35 +17,40 @@ afterAll(async () => {
   await unreachablePool.end();
 });
 
-describe("I-API-01 (no database): scope headers fail closed before any work", () => {
+describe("I-AUTH-01 (no database): routes refuse anonymous callers before any work", () => {
   const { app } = createOzenoApp({ pool: unreachablePool });
 
-  it("answers 400 for missing and blank scope headers and for characters outside printable ASCII", async () => {
-    expect((await app.request("/api/v1/dashboard")).status).toBe(400);
-    expect((await app.request("/api/v1/dashboard", { headers: { "x-tenant-id": "  ", "x-company-id": "company-hq" } })).status).toBe(400);
-    expect((await app.request("/api/v1/dashboard", { headers: { "x-tenant-id": "bad id", "x-company-id": "company-hq" } })).status).toBe(400);
+  it("answers 401 to every protected route without a session cookie, including unknown ones", async () => {
+    expect((await app.request("/api/v1/dashboard", { headers: scope })).status).toBe(401);
+    expect((await app.request("/api/v1/mcp/tools")).status).toBe(401);
+    expect((await app.request("/api/v1/auth/me")).status).toBe(401);
+    expect((await app.request("/api/v1/members", { headers: scope })).status).toBe(401);
+    expect((await app.request("/api/v1/nonexistent")).status).toBe(401);
   });
 
-  it("answers 400 to a malformed JSON action body before touching the database", async () => {
-    const res = await app.request("/api/v1/crm/opportunities/opp-1/advance", {
+  it("refuses a state change from a foreign origin or a non-JSON body before the session check", async () => {
+    const foreign = await app.request("/api/v1/crm/opportunities/opp-1/advance", {
       method: "POST",
-      headers: { "content-type": "application/json", ...scope },
+      headers: { "content-type": "application/json", origin: "http://evil.example" },
+      body: "{}",
+    });
+    expect(foreign.status).toBe(403);
+    const form = await app.request("/api/v1/auth/login", {
+      method: "POST",
+      headers: { "content-type": "text/plain", origin: "http://localhost" },
+      body: "x",
+    });
+    expect(form.status).toBe(403);
+  });
+
+  it("answers the login route with a JSON 400 for a malformed body, not a server error", async () => {
+    const res = await app.request("/api/v1/auth/login", {
+      method: "POST",
+      headers: { "content-type": "application/json", origin: "http://localhost" },
       body: "{not json",
     });
     expect(res.status).toBe(400);
     expect(await res.json()).toEqual({ error: "Invalid JSON request body" });
-  });
-});
-
-describe("I-API-06 (no database): compiled MCP tool discovery", () => {
-  const { app } = createOzenoApp({ pool: unreachablePool });
-
-  it("compiles 24 scoped MCP tools across the six P1 Zenblocks", async () => {
-    const res = await app.request("/api/v1/mcp/tools");
-    expect(res.status).toBe(200);
-    const body = (await res.json()) as { count: number; tools: readonly { name: string }[] };
-    expect(body.count).toBe(24);
-    expect(body.tools).toHaveLength(24);
   });
 });
 
@@ -111,7 +116,7 @@ describe("static SPA serving is safe and keeps /api JSON", () => {
     expect(rootApi.status).toBe(404);
     expect(rootApi.headers.get("content-type")).toContain("application/json");
 
-    const unknownApi = await app.request("/api/v1/nonexistent");
+    const unknownApi = await app.request("/api/nonexistent");
     expect(unknownApi.status).toBe(404);
     expect(unknownApi.headers.get("content-type")).toContain("application/json");
 
@@ -126,6 +131,12 @@ describe("domain errors map to HTTP without leaking SQL text", () => {
     probe.get("/", (c) => mapDomainError(c, err));
     return Promise.resolve(probe.request("/"));
   }
+
+  it("answers insufficient_privilege (42501) with a generic 403", async () => {
+    const res = await respond(Object.assign(new Error("Only an owner can manage members"), { code: "42501" }));
+    expect(res.status).toBe(403);
+    expect(await res.text()).not.toContain("owner");
+  });
 
   it("answers a class-23 driver error with a generic 409 that omits the SQL and constraint text", async () => {
     const driverError = Object.assign(new Error('duplicate key value violates unique constraint "invoices_pkey" DETAIL: Key (id)=(secret-id)'), { code: "23505" });

@@ -13,10 +13,19 @@ import {
   convertSalesOrderToInvoice,
   fetchDashboard,
   fetchMcpTools,
+  fetchMe,
+  logout,
   receivePoLine,
+  setScope,
+  withDefaults,
   type DashboardData,
+  type MeResponse,
   type McpToolDto,
+  type Scope,
 } from "./api";
+import { Login } from "./Login";
+import { Members } from "./Members";
+import { LinkPage, readLink } from "./LinkPage";
 
 type WorkspaceId =
   | "overview"
@@ -24,7 +33,8 @@ type WorkspaceId =
   | "crm"
   | "inventory"
   | "purchase"
-  | "mcp";
+  | "mcp"
+  | "members";
 
 interface WorkspaceDefinition {
   readonly id: WorkspaceId;
@@ -41,7 +51,19 @@ const WORKSPACE_REGISTRY: readonly WorkspaceDefinition[] = [
   { id: "inventory", label: "Inventory", iconFile: "ozeno-inventory.svg", section: "core" },
   { id: "purchase", label: "Purchase (3-Way)", iconFile: "ozeno-purchase.svg", section: "core" },
   { id: "mcp", label: "MCP Tools", iconFile: "ozeno-studio.svg", section: "platform" },
+  { id: "members", label: "Members", iconFile: "ozeno-studio.svg", section: "platform" },
 ];
+
+/** The permission a workspace needs to be shown; null means any signed-in user. */
+const WORKSPACE_PERMISSION: Readonly<Record<WorkspaceId, string | null>> = {
+  overview: null,
+  accounting: "accounting:read",
+  crm: "crm:read",
+  inventory: "inventory:read",
+  purchase: "purchase:read",
+  mcp: null,
+  members: "members:manage",
+};
 
 const DECIMAL_QTY_REGEX = /^\d+(?:\.\d{1,6})?$/;
 
@@ -77,6 +99,10 @@ export function App() {
   const [data, setData] = useState<DashboardData | null>(null);
   const [mcpTools, setMcpTools] = useState<readonly McpToolDto[]>([]);
   const [busy, setBusy] = useState(false);
+  const [link, setLink] = useState(() => readLink(window.location.hash));
+  const [me, setMe] = useState<MeResponse | null>(null);
+  const [authChecked, setAuthChecked] = useState(false);
+  const [scope, setScopeState] = useState<Scope | undefined>(undefined);
   const [accessDenied, setAccessDenied] = useState(false);
   const [toast, setToast] = useState<{ kind: "success" | "error"; text: string } | null>(null);
 
@@ -88,13 +114,35 @@ export function App() {
     document.documentElement.dataset.density = density;
   }, [density]);
 
+  useEffect(() => {
+    const onHashChange = () => setLink(readLink(window.location.hash));
+    window.addEventListener("hashchange", onHashChange);
+    return () => window.removeEventListener("hashchange", onHashChange);
+  }, []);
+
+  const chooseScope = useCallback((next: Scope | undefined) => {
+    setScope(next);
+    setScopeState(next);
+  }, []);
+
+  const signOutLocally = useCallback(() => {
+    setMe(null);
+    setData(null);
+    setToast(null);
+    chooseScope(undefined);
+  }, [chooseScope]);
+
   const loadAll = useCallback(async () => {
     try {
       const [dash, mcp] = await Promise.all([fetchDashboard(), fetchMcpTools()]);
-      setData(dash);
+      setData(withDefaults(dash));
       setMcpTools(mcp.tools);
       setAccessDenied(false);
     } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        signOutLocally();
+        return;
+      }
       if (err instanceof ApiError && err.status === 403) {
         setAccessDenied(true);
         return;
@@ -104,11 +152,33 @@ export function App() {
         text: err instanceof Error ? err.message : "Failed to connect to Ozeno API server",
       });
     }
-  }, []);
+  }, [signOutLocally]);
+
+  const loadSession = useCallback(async () => {
+    try {
+      const session = await fetchMe();
+      setMe(session);
+      const first = session.memberships[0];
+      chooseScope(first === undefined ? undefined : { tenantId: first.tenantId, companyId: first.companyId });
+    } catch (err) {
+      setMe(null);
+      if (!(err instanceof ApiError && err.status === 401)) {
+        setToast({ kind: "error", text: err instanceof Error ? err.message : "Failed to connect to Ozeno API server" });
+      }
+    } finally {
+      setAuthChecked(true);
+    }
+  }, [chooseScope]);
 
   useEffect(() => {
-    void loadAll();
-  }, [loadAll]);
+    void loadSession();
+  }, [loadSession]);
+
+  useEffect(() => {
+    if (me !== null && scope !== undefined) {
+      void loadAll();
+    }
+  }, [me, scope, loadAll]);
 
   const runAction = async (label: string, fn: () => Promise<unknown>) => {
     setBusy(true);
@@ -127,7 +197,62 @@ export function App() {
     }
   };
 
+  // Stable identities: Members reloads whenever these change.
+  const showError = useCallback((text: string) => setToast({ kind: "error", text }), []);
+  const showSuccess = useCallback((text: string) => setToast({ kind: "success", text }), []);
+
   const activeWorkspace = WORKSPACE_REGISTRY.find((w) => w.id === active)!;
+  const currentMembership = me?.memberships.find(
+    (m) => scope !== undefined && m.tenantId === scope.tenantId && m.companyId === scope.companyId,
+  );
+  const can = (permission: string) => currentMembership?.permissions.includes(permission) ?? false;
+  const visible = (workspace: WorkspaceDefinition) => {
+    const required = WORKSPACE_PERMISSION[workspace.id];
+    return required === null || can(required);
+  };
+  const scopeIndex =
+    me === null || scope === undefined
+      ? -1
+      : me.memberships.findIndex((m) => m.tenantId === scope.tenantId && m.companyId === scope.companyId);
+
+  const handleSignOut = async () => {
+    await logout().catch(() => undefined);
+    signOutLocally();
+  };
+
+  useEffect(() => {
+    if (me !== null && !visible(activeWorkspace)) {
+      setActive("overview");
+    }
+  }, [me, scope, activeWorkspace]);
+
+  if (link !== null) {
+    return (
+      <LinkPage
+        link={link}
+        onDone={() => {
+          window.history.replaceState(null, "", window.location.pathname);
+          setLink(null);
+          signOutLocally();
+          setAuthChecked(false);
+          void loadSession();
+        }}
+      />
+    );
+  }
+
+  if (!authChecked) {
+    return (
+      <div className="oz-shell">
+        <main className="oz-main">
+          <div className="oz-card">Loading…</div>
+        </main>
+      </div>
+    );
+  }
+  if (me === null) {
+    return <Login onSignedIn={() => void loadSession()} />;
+  }
   const truthSpec = getEpistemicTokenSpec("ozeno_jade");
   const agentSpec = getEpistemicTokenSpec("zenith_indigo");
 
@@ -152,7 +277,7 @@ export function App() {
         <div>
           <div className="oz-nav-section-label">P1 Zero-State Wedge</div>
           <nav className="oz-nav-list">
-            {WORKSPACE_REGISTRY.filter((w) => w.section === "core").map((item) => (
+            {WORKSPACE_REGISTRY.filter((w) => w.section === "core" && visible(w)).map((item) => (
               <button
                 key={item.id}
                 type="button"
@@ -174,7 +299,7 @@ export function App() {
         <div>
           <div className="oz-nav-section-label">Kernel &amp; AI Surface</div>
           <nav className="oz-nav-list">
-            {WORKSPACE_REGISTRY.filter((w) => w.section === "platform").map((item) => (
+            {WORKSPACE_REGISTRY.filter((w) => w.section === "platform" && visible(w)).map((item) => (
               <button
                 key={item.id}
                 type="button"
@@ -188,17 +313,32 @@ export function App() {
                   alt=""
                 />
                 <span>{item.label}</span>
-                <span className="oz-pill">{mcpTools.length}</span>
+                {item.id === "mcp" && <span className="oz-pill">{mcpTools.length}</span>}
               </button>
             ))}
           </nav>
         </div>
 
         <div className="oz-sidebar-footer">
-          <div>Active Scope (RLS Gate)</div>
-          <div className="oz-scope-val">
-            {data ? `${data.tenantId} / ${data.companyId}` : "connecting..."}
-          </div>
+          <div>Signed in as {me.user.email}</div>
+          <select
+            aria-label="Company"
+            className="oz-scope-val"
+            value={String(scopeIndex)}
+            onChange={(e) => {
+              const next = me.memberships[Number(e.target.value)];
+              chooseScope(next === undefined ? undefined : { tenantId: next.tenantId, companyId: next.companyId });
+            }}
+          >
+            {me.memberships.map((m, index) => (
+              <option key={`${m.tenantId}|${m.companyId}`} value={String(index)}>
+                {m.companyName} · {m.role}
+              </option>
+            ))}
+          </select>
+          <button type="button" className="oz-btn" onClick={() => void handleSignOut()}>
+            Sign out
+          </button>
           <div>Open Core · AGPLv3 + MIT ZenUI</div>
         </div>
       </aside>
@@ -208,7 +348,8 @@ export function App() {
         <header className="oz-topbar">
           <div className="oz-topbar-left">
             <h1 className="oz-topbar-title">{activeWorkspace.label}</h1>
-            {data && (
+            {/* Only for roles that received the data: withDefaults would otherwise claim "balanced". */}
+            {data && can("accounting:read") && (
               <>
                 <span
                   className={`oz-pill ${
@@ -289,6 +430,7 @@ export function App() {
               {active === "overview" && (
                 <>
                   <div className="oz-kpi-grid">
+                    {can("accounting:read") && (
                     <div className="oz-card">
                       <span className="oz-kpi-label">Trial Balance Debits = Credits</span>
                       <span className="oz-kpi-value tabular-nums">
@@ -299,7 +441,9 @@ export function App() {
                         {truthSpec.label}
                       </span>
                     </div>
+                    )}
 
+                    {can("crm:read") && (
                     <div className="oz-card">
                       <span className="oz-kpi-label">Weighted Sales Pipeline</span>
                       <span className="oz-kpi-value tabular-nums">
@@ -315,7 +459,9 @@ export function App() {
                         {data.weightedPipeline?.openCount ?? 0} open deal(s)
                       </span>
                     </div>
+                    )}
 
+                    {can("accounting:read") && (
                     <div className="oz-card">
                       <span className="oz-kpi-label">Stock Interim (GR/IR Clearing)</span>
                       <span className="oz-kpi-value tabular-nums">
@@ -325,8 +471,14 @@ export function App() {
                         {stockInterimNet === "0" ? "Fully cleared" : "Awaiting 3-way matched bill"}
                       </span>
                     </div>
+                    )}
                   </div>
 
+                  {!can("accounting:read") && !can("crm:read") && (
+                    <div className="oz-card">Open a workspace from the menu to get started.</div>
+                  )}
+
+                  {can("accounting:read") && (
                   <div className="oz-card">
                     <h2 className="oz-card-title">Tamper-Evident SHA-256 Audit Chain</h2>
                     <div className="oz-table-wrap">
@@ -356,6 +508,7 @@ export function App() {
                       </table>
                     </div>
                   </div>
+                  )}
                 </>
               )}
 
@@ -473,7 +626,7 @@ export function App() {
                               </td>
                               <td>{opp.probabilitySource}</td>
                               <td>
-                                {opp.stageId !== "won" && (
+                                {opp.stageId !== "won" && can("crm:write") && (
                                   <button
                                     type="button"
                                     className="oz-btn oz-btn-agent"
@@ -535,7 +688,7 @@ export function App() {
                               </td>
                               <td className="tabular-nums">{so.invoiceId ?? "—"}</td>
                               <td>
-                                {so.status === "confirmed" && (
+                                {so.status === "confirmed" && can("crm:invoice") && (
                                   <button
                                     type="button"
                                     className="oz-btn oz-btn-truth"
@@ -596,6 +749,7 @@ export function App() {
                     </div>
                   </div>
 
+                  {can("accounting:read") && (
                   <div className="oz-card">
                     <h2 className="oz-card-title">FIFO Perpetual Valuation Layers</h2>
                     <div className="oz-table-wrap">
@@ -611,7 +765,7 @@ export function App() {
                           </tr>
                         </thead>
                         <tbody>
-                          {data.inventory.valuationLayers.map((layer) => (
+                          {(data.inventory.valuationLayers ?? []).map((layer) => (
                             <tr key={layer.id}>
                               <td className="tabular-nums">{layer.id}</td>
                               <td className="tabular-nums">{layer.productId}</td>
@@ -639,6 +793,7 @@ export function App() {
                       </table>
                     </div>
                   </div>
+                  )}
                 </>
               )}
 
@@ -683,8 +838,9 @@ export function App() {
                             const remainingToBill = formatMicrosToQty(
                               remainingToBillMicros,
                             );
+                            const unitPriceMinor = line.unitPrice?.minorUnits;
                             const overpricedMinor = (
-                              BigInt(line.unitPrice.minorUnits) * 2n +
+                              BigInt(unitPriceMinor ?? "0") * 2n +
                               100n
                             ).toString();
                             const canReceive =
@@ -718,7 +874,7 @@ export function App() {
                                 <td className="oz-num tabular-nums">{line.billedQty}</td>
                                 <td>
                                   <div className="oz-actions">
-                                    {canReceive && (
+                                    {canReceive && can("purchase:receive") && (
                                       <button
                                         type="button"
                                         className="oz-btn oz-btn-truth"
@@ -738,7 +894,7 @@ export function App() {
                                         Receive Goods ({remainingToReceive})
                                       </button>
                                     )}
-                                    {canBill && (
+                                    {canBill && unitPriceMinor !== undefined && can("purchase:write") && can("accounting:write") && (
                                       <>
                                         <button
                                           type="button"
@@ -771,7 +927,7 @@ export function App() {
                                                   po.id,
                                                   line.lineId,
                                                   remainingToBill,
-                                                  line.unitPrice.minorUnits,
+                                                  unitPriceMinor,
                                                 ),
                                             )
                                           }
@@ -790,6 +946,14 @@ export function App() {
                     </table>
                   </div>
                 </div>
+              )}
+
+              {active === "members" && (
+                <Members
+                  key={`${scope?.tenantId}|${scope?.companyId}`}
+                  onError={showError}
+                  onDone={showSuccess}
+                />
               )}
 
               {/* MCP TOOLS INSPECTOR */}

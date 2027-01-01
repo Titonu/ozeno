@@ -1,13 +1,15 @@
 /**
  * @ozeno/server — Hono API over PostgreSQL (AGPLv3)
  *
- * Routes call commands and reads only; no route writes SQL. Invariants: fail-closed X-Tenant-Id /
- * X-Company-Id scope gate, exact string BigInt money on the wire, every write through a module
- * command inside one scoped transaction, and a read-only snapshot for the dashboard.
+ * Every route except health and login needs a session cookie. The company is chosen from the
+ * signed-in user's memberships, and every command and read declares the permissions it needs.
+ * Routes call commands and reads only; none writes SQL.
  */
 import type { Pool } from "pg";
 import { Hono, type Context } from "hono";
 import { cors } from "hono/cors";
+import { deleteCookie, getCookie, setCookie } from "hono/cookie";
+import { z } from "zod";
 import {
   ACCOUNTING_BANK_RECON_ZENBLOCK,
   ACCOUNTING_FX_ZENBLOCK,
@@ -16,19 +18,36 @@ import {
 import { CRM_SALES_ZENBLOCK } from "@ozeno/crm";
 import { INVENTORY_ZENBLOCK } from "@ozeno/inventory";
 import { PURCHASE_ZENBLOCK } from "@ozeno/purchase";
-import { compileZenblockMcpTools, type CompiledMcpTool, type SecurityContext, type ZenblockDefinition } from "@ozeno/kernel";
-import { executeCommand } from "@ozeno/kernel/db";
+import { compileZenblockMcpTools, type CompiledMcpTool, type ZenblockDefinition } from "@ozeno/kernel";
+import {
+  assertPermitted,
+  authorizedRead,
+  executeCommand,
+  getCompany,
+  type AuthorizedContext,
+  type CommandDefinition,
+  type Role,
+} from "@ozeno/kernel/db";
+import { acceptAsNewUser, acceptAsSignedIn, changeOwnPassword, createInvitation, createPasswordReset, inspectInvitation, listInvitations, listMembers, loginUser, logoutSession, permissionsOf, redeemPasswordReset, revokeInvitation, sessionUser, setMemberRole, type SessionMembership, type SessionUser } from "./auth.js";
 import { advanceOpportunity, billAndPostOrder, invoiceAndPostOrder, receivePurchaseLine } from "./commands.js";
-import { readDashboard } from "./dashboard.js";
+import { DASHBOARD_READ_PERMISSIONS, readDashboard } from "./dashboard.js";
 import { mapDomainError } from "./errors.js";
+import { assertNewPassword } from "./password.js";
 import { registerStaticRoutes } from "./static.js";
 
 export interface OzenoAppOptions {
   readonly pool: Pool;
   readonly staticDir?: string;
+  /** The one cross-origin caller allowed, with credentials (local web dev server). */
   readonly allowCorsOrigin?: string;
+  /** The public origin the app is served from, in addition to the request's own origin. */
+  readonly publicOrigin?: string;
+  /** Defaults to true. False only for plain-HTTP local use (OZENO_INSECURE_COOKIES). */
+  readonly secureCookies?: boolean;
 }
 
+const SESSION_COOKIE = "ozeno_session";
+const SESSION_MAX_AGE_SECONDS = 7 * 24 * 60 * 60;
 const P1_ZENBLOCKS: readonly ZenblockDefinition[] = [
   ACCOUNTING_INVOICE_ZENBLOCK,
   ACCOUNTING_BANK_RECON_ZENBLOCK,
@@ -37,8 +56,19 @@ const P1_ZENBLOCKS: readonly ZenblockDefinition[] = [
   INVENTORY_ZENBLOCK,
   PURCHASE_ZENBLOCK,
 ];
-
 const SCOPE_ID_REGEX = /^[\x21-\x7E]{1,128}$/;
+const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
+const PUBLIC_ROUTES = new Set([
+  "/api/v1/health",
+  "/api/v1/auth/login",
+  "/api/v1/auth/invitations/inspect",
+  "/api/v1/auth/invitations/accept",
+  "/api/v1/auth/reset",
+]);
+const INVALID_LINK = "This link is invalid or has expired";
+
+type Variables = { session: SessionUser; token: string };
+type AppContext = Context<{ Variables: Variables }>;
 
 /** Converts bigint to decimal strings and drops undefined, so payloads are plain JSON. */
 export function toJsonSafe(value: unknown): unknown {
@@ -60,55 +90,105 @@ export function toJsonSafe(value: unknown): unknown {
   return out;
 }
 
-function resolveActorId(c: Context): string {
-  const trimmed = c.req.header("x-actor-id")?.trim();
-  return trimmed !== undefined && trimmed.length > 0 ? trimmed : "api-user";
-}
-
-function extractRequestContext(c: Context): SecurityContext | Response {
-  const tenantId = c.req.header("x-tenant-id");
-  const companyId = c.req.header("x-company-id");
-  if (tenantId === undefined || companyId === undefined) {
-    return c.json({ error: "Missing or blank X-Tenant-Id / X-Company-Id header" }, 400);
-  }
-  const trimmedTenant = tenantId.trim();
-  const trimmedCompany = companyId.trim();
-  if (!SCOPE_ID_REGEX.test(trimmedTenant) || !SCOPE_ID_REGEX.test(trimmedCompany)) {
-    return c.json({ error: "Invalid X-Tenant-Id / X-Company-Id header (must be 1-128 printable ASCII chars)" }, 400);
-  }
-  return {
-    tenantId: trimmedTenant,
-    companyId: trimmedCompany,
-    actorType: "human",
-    actorId: resolveActorId(c),
-    grantedPermissions: new Map(),
-  };
-}
-
 /** Parsed JSON body as an object; anything else is left to the command's strict schema to reject. */
 function objectBody(body: unknown): Record<string, unknown> {
   return typeof body === "object" && body !== null && !Array.isArray(body) ? (body as Record<string, unknown>) : {};
 }
 
-export function createOzenoApp(options: OzenoAppOptions): { readonly app: Hono } {
-  const app = new Hono();
+function isJsonContentType(value: string | undefined): boolean {
+  return value !== undefined && value.split(";")[0]?.trim().toLowerCase() === "application/json";
+}
+
+/** The membership named by X-Tenant-Id and X-Company-Id, as an authorized context, or a response. */
+function companyContext(c: AppContext): AuthorizedContext | Response {
+  const tenantHeader = c.req.header("x-tenant-id");
+  const companyHeader = c.req.header("x-company-id");
+  if (tenantHeader === undefined || companyHeader === undefined) {
+    return c.json({ error: "Missing or blank X-Tenant-Id / X-Company-Id header" }, 400);
+  }
+  const tenantId = tenantHeader.trim();
+  const companyId = companyHeader.trim();
+  if (!SCOPE_ID_REGEX.test(tenantId) || !SCOPE_ID_REGEX.test(companyId)) {
+    return c.json({ error: "Invalid X-Tenant-Id / X-Company-Id header (must be 1-128 printable ASCII chars)" }, 400);
+  }
+  const session = c.get("session");
+  const membership = session.memberships.find((m) => m.tenantId === tenantId && m.companyId === companyId);
+  if (membership === undefined) {
+    return c.json({ error: "Not a member of this company" }, 403);
+  }
+  return authorizedFor(session, membership);
+}
+
+function authorizedFor(session: SessionUser, membership: SessionMembership): AuthorizedContext {
+  return {
+    tenantId: membership.tenantId,
+    companyId: membership.companyId,
+    actorType: "human",
+    actorId: session.userId,
+    grantedPermissions: new Map(),
+    permissions: permissionsOf(membership.role),
+  };
+}
+
+function sessionCookieOptions(secure: boolean) {
+  return { httpOnly: true, sameSite: "Strict" as const, path: "/", maxAge: SESSION_MAX_AGE_SECONDS, secure };
+}
+
+export function createOzenoApp(options: OzenoAppOptions): { readonly app: Hono<{ Variables: Variables }> } {
+  const app = new Hono<{ Variables: Variables }>();
   const mcpTools: readonly CompiledMcpTool[] = P1_ZENBLOCKS.flatMap((zb) => compileZenblockMcpTools(zb));
+  const secure = options.secureCookies !== false;
+  const { pool } = options;
 
   if (options.allowCorsOrigin) {
     app.use(
       "/api/*",
       cors({
         origin: options.allowCorsOrigin,
+        credentials: true,
         allowMethods: ["GET", "POST", "OPTIONS"],
-        allowHeaders: ["Content-Type", "X-Tenant-Id", "X-Company-Id", "X-Actor-Id"],
+        allowHeaders: ["Content-Type", "X-Tenant-Id", "X-Company-Id"],
       }),
     );
   }
 
+  /* ---- State-changing requests: JSON only, from this origin only ---- */
+  app.use("/api/*", async (c, next) => {
+    if (SAFE_METHODS.has(c.req.method)) {
+      return next();
+    }
+    const trustedOrigins = [new URL(c.req.url).origin, options.publicOrigin, options.allowCorsOrigin].filter(
+      (origin): origin is string => origin !== undefined,
+    );
+    const origin = c.req.header("origin");
+    if (!isJsonContentType(c.req.header("content-type")) || origin === undefined || !trustedOrigins.includes(origin)) {
+      return c.json({ error: "Request origin or content type refused" }, 403);
+    }
+    return next();
+  });
+
+  /* ---- Every /api/v1 route except health and login needs a session ---- */
+  app.use("/api/v1/*", async (c, next) => {
+    if (PUBLIC_ROUTES.has(new URL(c.req.url).pathname)) {
+      return next();
+    }
+    const token = getCookie(c, SESSION_COOKIE);
+    const session = token === undefined ? undefined : await sessionUser(pool, token);
+    if (token !== undefined && session === undefined) {
+      deleteCookie(c, SESSION_COOKIE, { path: "/" });
+    }
+    if (token === undefined || session === undefined) {
+      return c.json({ error: "Sign in required" }, 401);
+    }
+    c.set("session", session);
+    c.set("token", token);
+    return next();
+  });
+
   app.get("/api/v1/health", async (c) => {
     let postgres: "ok" | "unavailable" = "ok";
     try {
-      await options.pool.query("SELECT 1");
+      await pool.query("SELECT 1");
     } catch {
       postgres = "unavailable";
     }
@@ -125,6 +205,208 @@ export function createOzenoApp(options: OzenoAppOptions): { readonly app: Hono }
     );
   });
 
+  /* ---- Authentication ---- */
+  const loginBody = z.object({ email: z.string().trim().min(3).max(254), password: z.string().min(1).max(1024) }).strict();
+  app.post("/api/v1/auth/login", async (c) => {
+    try {
+      const body = loginBody.parse(objectBody(await c.req.json()));
+      const token = await loginUser(pool, body.email, body.password);
+      if (token === undefined) {
+        return c.json({ error: "Invalid email or password" }, 401);
+      }
+      setCookie(c, SESSION_COOKIE, token, sessionCookieOptions(secure));
+      return c.json({ ok: true });
+    } catch (err) {
+      return mapDomainError(c, err);
+    }
+  });
+
+  app.post("/api/v1/auth/logout", async (c) => {
+    await logoutSession(pool, c.get("token"));
+    deleteCookie(c, SESSION_COOKIE, { path: "/" });
+    return c.json({ ok: true });
+  });
+
+  app.get("/api/v1/auth/me", async (c) => {
+    try {
+      const session = c.get("session");
+      const memberships = [];
+      for (const membership of session.memberships) {
+        const authorized = authorizedFor(session, membership);
+        const companyName = await authorizedRead(pool, authorized, [...permissionsOf(membership.role)], "any", async (db) =>
+          (await getCompany(db, authorized)).name,
+        );
+        memberships.push({
+          tenantId: membership.tenantId,
+          companyId: membership.companyId,
+          companyName,
+          role: membership.role,
+          permissions: [...permissionsOf(membership.role)],
+        });
+      }
+      return c.json({ user: { id: session.userId, email: session.email }, memberships });
+    } catch (err) {
+      return mapDomainError(c, err);
+    }
+  });
+
+  const passwordChangeBody = z.object({ currentPassword: z.string().min(1).max(1024), newPassword: z.string().min(1).max(1024) }).strict();
+  app.post("/api/v1/auth/password", async (c) => {
+    try {
+      const body = passwordChangeBody.parse(objectBody(await c.req.json()));
+      assertNewPassword(body.newPassword);
+      const session = c.get("session");
+      const changed = await changeOwnPassword(pool, c.get("token"), session.email, body.currentPassword, body.newPassword);
+      if (!changed) {
+        return c.json({ error: "Current password is incorrect" }, 403);
+      }
+      return c.json({ ok: true });
+    } catch (err) {
+      return mapDomainError(c, err);
+    }
+  });
+
+  /* ---- One-time links. Tokens travel in the body, never in a URL path or query. ---- */
+  const linkToken = z.string().min(1).max(128);
+  const inspectBody = z.object({ token: linkToken }).strict();
+  const acceptBody = z.object({ token: linkToken, password: z.string().min(1).max(1024).optional() }).strict();
+  const resetBody = z.object({ token: linkToken, password: z.string().min(1).max(1024) }).strict();
+
+  app.post("/api/v1/auth/invitations/inspect", async (c) => {
+    try {
+      const body = inspectBody.parse(objectBody(await c.req.json()));
+      const info = await inspectInvitation(pool, body.token);
+      return info === undefined ? c.json({ error: INVALID_LINK }, 404) : c.json(info);
+    } catch (err) {
+      return mapDomainError(c, err);
+    }
+  });
+
+  app.post("/api/v1/auth/invitations/accept", async (c) => {
+    try {
+      const body = acceptBody.parse(objectBody(await c.req.json()));
+      const info = await inspectInvitation(pool, body.token);
+      if (info === undefined) {
+        return c.json({ error: INVALID_LINK }, 404);
+      }
+      if (info.hasAccount) {
+        const session = getCookie(c, SESSION_COOKIE);
+        const accepted = session !== undefined && (await acceptAsSignedIn(pool, session, body.token));
+        return accepted ? c.json({ ok: true }) : c.json({ error: `Sign in as ${info.email} to accept` }, 401);
+      }
+      assertNewPassword(body.password);
+      const token = await acceptAsNewUser(pool, body.token, body.password);
+      if (token === undefined) {
+        return c.json({ error: INVALID_LINK }, 404);
+      }
+      setCookie(c, SESSION_COOKIE, token, sessionCookieOptions(secure));
+      return c.json({ ok: true });
+    } catch (err) {
+      return mapDomainError(c, err);
+    }
+  });
+
+  app.post("/api/v1/auth/reset", async (c) => {
+    try {
+      const body = resetBody.parse(objectBody(await c.req.json()));
+      assertNewPassword(body.password);
+      const done = await redeemPasswordReset(pool, body.token, body.password);
+      return done ? c.json({ ok: true }) : c.json({ error: INVALID_LINK }, 404);
+    } catch (err) {
+      return mapDomainError(c, err);
+    }
+  });
+
+  /* ---- Members (owners only; the database enforces the same check) ---- */
+  const roleName = z.enum(["owner", "accountant", "sales", "warehouse", "viewer"]);
+  const inviteBody = z.object({ email: z.string().trim().min(3).max(254), role: roleName }).strict();
+  const memberRole = z.object({ role: roleName.nullable() }).strict();
+
+  /** The web page that redeems a link. The token sits in the fragment, which is never sent to a server. */
+  function linkTo(c: AppContext, kind: "invite" | "reset", token: string): string {
+    const origin = options.publicOrigin ?? options.allowCorsOrigin ?? new URL(c.req.url).origin;
+    return `${origin}/#${kind}=${token}`;
+  }
+
+  /** A membership context that may manage members, or the refusal to send back. */
+  function memberContext(c: AppContext): AuthorizedContext | Response {
+    const ctx = companyContext(c);
+    if (ctx instanceof Response) {
+      return ctx;
+    }
+    assertPermitted(ctx, ["members:manage"]);
+    return ctx;
+  }
+
+  app.get("/api/v1/members", async (c) => {
+    try {
+      const ctx = memberContext(c);
+      if (ctx instanceof Response) {
+        return ctx;
+      }
+      const members = await listMembers(pool, c.get("token"), ctx);
+      return c.json({ members, invitations: await listInvitations(pool, c.get("token"), ctx) });
+    } catch (err) {
+      return mapDomainError(c, err);
+    }
+  });
+
+  app.post("/api/v1/invitations", async (c) => {
+    try {
+      const ctx = memberContext(c);
+      if (ctx instanceof Response) {
+        return ctx;
+      }
+      const body = inviteBody.parse(objectBody(await c.req.json()));
+      const token = await createInvitation(pool, c.get("token"), ctx, body.email, body.role as Role);
+      return c.json({ link: linkTo(c, "invite", token) }, 201);
+    } catch (err) {
+      return mapDomainError(c, err);
+    }
+  });
+
+  app.post("/api/v1/invitations/:id/revoke", async (c) => {
+    try {
+      const ctx = memberContext(c);
+      if (ctx instanceof Response) {
+        return ctx;
+      }
+      const revoked = await revokeInvitation(pool, c.get("token"), ctx, c.req.param("id"));
+      return revoked ? c.json({ ok: true }) : c.json({ error: "Invitation not found" }, 404);
+    } catch (err) {
+      return mapDomainError(c, err);
+    }
+  });
+
+  app.post("/api/v1/members/:userId/role", async (c) => {
+    try {
+      const ctx = memberContext(c);
+      if (ctx instanceof Response) {
+        return ctx;
+      }
+      const body = memberRole.parse(objectBody(await c.req.json()));
+      const role = body.role === null ? null : (body.role as Role);
+      const changed = await setMemberRole(pool, c.get("token"), ctx, c.req.param("userId"), role);
+      return changed ? c.json({ ok: true }) : c.json({ error: "Member not found" }, 404);
+    } catch (err) {
+      return mapDomainError(c, err);
+    }
+  });
+
+  app.post("/api/v1/members/:userId/reset-link", async (c) => {
+    try {
+      const ctx = memberContext(c);
+      if (ctx instanceof Response) {
+        return ctx;
+      }
+      const token = await createPasswordReset(pool, c.get("token"), ctx, c.req.param("userId"));
+      return token === undefined ? c.json({ error: "Member not found" }, 404) : c.json({ link: linkTo(c, "reset", token) }, 201);
+    } catch (err) {
+      return mapDomainError(c, err);
+    }
+  });
+
+  /* ---- Reads ---- */
   app.get("/api/v1/mcp/tools", (c) =>
     c.json({
       count: mcpTools.length,
@@ -133,84 +415,40 @@ export function createOzenoApp(options: OzenoAppOptions): { readonly app: Hono }
   );
 
   app.get("/api/v1/dashboard", async (c) => {
-    const ctxOrErr = extractRequestContext(c);
-    if (ctxOrErr instanceof Response) {
-      return ctxOrErr;
-    }
     try {
-      return c.json(toJsonSafe(await readDashboard(options.pool, ctxOrErr, mcpTools.length)));
+      const ctx = companyContext(c);
+      if (ctx instanceof Response) {
+        return ctx;
+      }
+      const section = await authorizedRead(pool, ctx, DASHBOARD_READ_PERMISSIONS, "any", (db) =>
+        readDashboard(db, ctx, mcpTools.length),
+      );
+      const role = c.get("session").memberships.find((m) => m.tenantId === ctx.tenantId && m.companyId === ctx.companyId)?.role;
+      return c.json(toJsonSafe({ ...section, role }));
     } catch (err) {
       return mapDomainError(c, err);
     }
   });
 
-  app.post("/api/v1/crm/opportunities/:id/advance", async (c) => {
-    const ctxOrErr = extractRequestContext(c);
-    if (ctxOrErr instanceof Response) {
-      return ctxOrErr;
-    }
+  /* ---- Actions: each runs one command, checked against its declared permissions ---- */
+  async function action<I, R>(c: AppContext, command: CommandDefinition<I, R>, params: Record<string, string>) {
     try {
+      const ctx = companyContext(c);
+      if (ctx instanceof Response) {
+        return ctx;
+      }
       const body = objectBody(await c.req.json());
-      const result = await executeCommand(options.pool, ctxOrErr, advanceOpportunity, {
-        ...body,
-        opportunityId: c.req.param("id"),
-      });
+      const result = await executeCommand(pool, ctx, command, { ...body, ...params });
       return c.json(toJsonSafe(result));
     } catch (err) {
       return mapDomainError(c, err);
     }
-  });
+  }
 
-  app.post("/api/v1/crm/orders/:id/invoice", async (c) => {
-    const ctxOrErr = extractRequestContext(c);
-    if (ctxOrErr instanceof Response) {
-      return ctxOrErr;
-    }
-    try {
-      const body = objectBody(await c.req.json());
-      const result = await executeCommand(options.pool, ctxOrErr, invoiceAndPostOrder, {
-        ...body,
-        orderId: c.req.param("id"),
-      });
-      return c.json(toJsonSafe(result));
-    } catch (err) {
-      return mapDomainError(c, err);
-    }
-  });
-
-  app.post("/api/v1/purchase/orders/:id/receive", async (c) => {
-    const ctxOrErr = extractRequestContext(c);
-    if (ctxOrErr instanceof Response) {
-      return ctxOrErr;
-    }
-    try {
-      const body = objectBody(await c.req.json());
-      const result = await executeCommand(options.pool, ctxOrErr, receivePurchaseLine, {
-        ...body,
-        orderId: c.req.param("id"),
-      });
-      return c.json(toJsonSafe(result));
-    } catch (err) {
-      return mapDomainError(c, err);
-    }
-  });
-
-  app.post("/api/v1/purchase/orders/:id/bill", async (c) => {
-    const ctxOrErr = extractRequestContext(c);
-    if (ctxOrErr instanceof Response) {
-      return ctxOrErr;
-    }
-    try {
-      const body = objectBody(await c.req.json());
-      const result = await executeCommand(options.pool, ctxOrErr, billAndPostOrder, {
-        ...body,
-        orderId: c.req.param("id"),
-      });
-      return c.json(toJsonSafe(result));
-    } catch (err) {
-      return mapDomainError(c, err);
-    }
-  });
+  app.post("/api/v1/crm/opportunities/:id/advance", (c) => action(c, advanceOpportunity, { opportunityId: c.req.param("id") }));
+  app.post("/api/v1/crm/orders/:id/invoice", (c) => action(c, invoiceAndPostOrder, { orderId: c.req.param("id") }));
+  app.post("/api/v1/purchase/orders/:id/receive", (c) => action(c, receivePurchaseLine, { orderId: c.req.param("id") }));
+  app.post("/api/v1/purchase/orders/:id/bill", (c) => action(c, billAndPostOrder, { orderId: c.req.param("id") }));
 
   app.all("/api", (c) => c.json({ error: "API route not found" }, 404));
   app.all("/api/*", (c) => c.json({ error: "API route not found" }, 404));

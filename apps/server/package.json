@@ -13,7 +13,9 @@
     "seed": "tsx src/seed.ts",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "test:pg": "vitest run --config vitest.pg.config.ts"
+    "test:pg": "vitest run --config vitest.pg.config.ts",
+    "migrate": "tsx src/migrate.ts",
+    "admin": "tsx src/admin.ts"
   },
   "dependencies": {
     "@hono/node-server": "^1.14.0",
@@ -22,6 +24,7 @@
     "@ozeno/inventory": "workspace:*",
     "@ozeno/kernel": "workspace:*",
     "@ozeno/purchase": "workspace:*",
+    "drizzle-orm": "0.45.4",
     "hono": "^4.7.0",
     "pg": "^8.14.0",
     "zod": "^3.24.0"
@@ -29,7 +32,6 @@
   "devDependencies": {
     "@types/node": "^24.0.0",
     "@types/pg": "^8.11.11",
-    "drizzle-orm": "0.45.4",
     "fast-check": "^3.23.2",
     "tsx": "^4.19.2",
     "typescript": "^5.8.0",

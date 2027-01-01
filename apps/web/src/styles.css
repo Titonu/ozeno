@@ -143,6 +143,58 @@ body,
   font-size: var(--oz-text-2xs);
 }
 
+/* Sign-in and one-time link pages (no sidebar) */
+.oz-auth {
+  min-height: 100vh;
+  display: grid;
+  place-items: center;
+  padding: var(--oz-space-4);
+}
+
+.oz-auth-main {
+  width: 100%;
+  max-width: 420px;
+}
+
+.oz-auth-form {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--oz-space-2);
+  margin: var(--oz-space-3) 0;
+}
+
+.oz-auth-form .oz-btn {
+  justify-content: center;
+}
+
+input,
+select {
+  border: 1px solid var(--oz-border-default);
+  border-radius: var(--oz-radius-sm);
+  background: var(--oz-bg-elevated);
+  color: var(--oz-text-primary);
+  font-family: var(--oz-font-sans);
+  font-size: var(--oz-text-sm);
+  padding: 6px var(--oz-space-2);
+  max-width: 100%;
+}
+
+input::placeholder {
+  color: var(--oz-text-muted);
+}
+
+input:focus-visible,
+select:focus-visible {
+  outline: 2px solid var(--oz-border-focus);
+  outline-offset: 1px;
+}
+
+#oz-link {
+  width: 100%;
+  font-family: var(--oz-font-mono);
+}
+
 /* Main Content */
 .oz-main {
   display: flex;

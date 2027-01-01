@@ -1,60 +1,82 @@
-import type { Pool } from "pg";
-import { computeTrialBalance, type Invoice } from "@ozeno/accounting";
+import { computeTrialBalance } from "@ozeno/accounting";
 import { listInvoices, loadInvoiceNumbers } from "@ozeno/accounting/pg";
 import { computeStockAvailability } from "@ozeno/inventory";
 import { computeWeightedPipeline } from "@ozeno/crm";
 import { listOpportunities, listSalesOrders, listStageEvents, loadStages } from "@ozeno/crm/pg";
 import { listPurchaseOrders } from "@ozeno/purchase/pg";
 import { loadInventoryState } from "@ozeno/inventory/pg";
-import { verifyAuditChain, type SecurityContext } from "@ozeno/kernel";
-import { getCompany, loadAccounts, loadAuditChain, loadJournalEntries, loadParties, withCompanyRead } from "@ozeno/kernel/db";
+import { verifyAuditChain } from "@ozeno/kernel";
+import { withoutInventoryCosts, withoutPurchaseCost } from "./costs.js";
+import {
+  getCompany,
+  loadAccounts,
+  loadAuditChain,
+  loadJournalEntries,
+  loadParties,
+  type AuthorizedContext,
+  type OzenoDb,
+  type Permission,
+} from "@ozeno/kernel/db";
 
-export interface DashboardInvoice extends Invoice {
-  readonly number?: string;
-}
+/** Every permission that lets a caller see the dashboard at all. */
+export const DASHBOARD_READ_PERMISSIONS: readonly Permission[] = ["crm:read", "accounting:read", "inventory:read", "purchase:read"];
 
-export interface DashboardSnapshot {
-  readonly tenantId: string;
-  readonly companyId: string;
-  readonly currency: string;
-  readonly scale: number;
-  readonly parties: unknown;
-  readonly accounts: unknown;
-  readonly invoices: readonly DashboardInvoice[];
-  readonly journalEntries: unknown;
-  readonly trialBalance: unknown;
-  readonly pipelineStages: unknown;
-  readonly opportunities: unknown;
-  readonly weightedPipeline: unknown;
-  readonly stageEvents: unknown;
-  readonly salesOrders: unknown;
-  readonly inventory: unknown;
-  readonly inventoryAvailability: unknown;
-  readonly purchaseOrders: unknown;
-  readonly auditChain: unknown;
-  readonly auditChainValid: boolean;
-  readonly mcpToolCount: number;
-}
+const PARTY_READ_PERMISSIONS: readonly Permission[] = ["crm:read", "accounting:read", "purchase:read"];
 
-/** One consistent read-only snapshot of the company's workspace. Throws WorkspaceNotFoundError if unprovisioned. */
-export async function readDashboard(pool: Pool, ctx: SecurityContext, mcpToolCount: number): Promise<DashboardSnapshot> {
-  return withCompanyRead(pool, ctx, async (db) => {
-    const company = await getCompany(db, ctx);
-    const parties = await loadParties(db, ctx);
-    const accounts = await loadAccounts(db, ctx);
-    const invoices = await listInvoices(db, ctx);
-    const numbers = await loadInvoiceNumbers(db, ctx);
-    const journalEntries = await loadJournalEntries(db, ctx);
+/**
+ * One read-only snapshot of the company's workspace, restricted to the sections the caller may read.
+ * A section the caller may not read is absent from the result, not empty.
+ */
+export async function readDashboard(
+  db: OzenoDb,
+  ctx: AuthorizedContext,
+  mcpToolCount: number,
+): Promise<Record<string, unknown>> {
+  const can = (...required: readonly Permission[]): boolean => required.some((p) => ctx.permissions.has(p));
+  const company = await getCompany(db, ctx);
+  const out: Record<string, unknown> = {
+    tenantId: ctx.tenantId,
+    companyId: ctx.companyId,
+    currency: company.functionalCurrency,
+    scale: company.scale,
+    mcpToolCount,
+  };
+
+  if (can(...PARTY_READ_PERMISSIONS)) {
+    out["parties"] = await loadParties(db, ctx);
+  }
+
+  if (can("crm:read")) {
     const pipelineStages = await loadStages(db, ctx);
     const opportunities = await listOpportunities(db, ctx);
-    const stageEvents = await listStageEvents(db, ctx);
-    const salesOrders = await listSalesOrders(db, ctx);
-    const purchaseOrders = await listPurchaseOrders(db, ctx);
-    const inventory = await loadInventoryState(db, ctx);
-    const auditChain = await loadAuditChain(db, ctx);
+    out["pipelineStages"] = pipelineStages;
+    out["opportunities"] = opportunities;
+    out["weightedPipeline"] = opportunities.length > 0 ? computeWeightedPipeline(opportunities, pipelineStages) : null;
+    out["stageEvents"] = await listStageEvents(db, ctx);
+    out["salesOrders"] = await listSalesOrders(db, ctx);
+  }
 
+  if (can("accounting:read")) {
+    const journalEntries = await loadJournalEntries(db, ctx);
+    const auditChain = await loadAuditChain(db, ctx);
+    const invoices = await listInvoices(db, ctx);
+    const numbers = await loadInvoiceNumbers(db, ctx);
+    out["accounts"] = await loadAccounts(db, ctx);
+    out["invoices"] = invoices.map((invoice) => {
+      const number = numbers.get(invoice.id);
+      return number === undefined ? invoice : { ...invoice, number: number.toString() };
+    });
+    out["journalEntries"] = journalEntries;
+    out["trialBalance"] = computeTrialBalance(journalEntries);
+    out["auditChain"] = auditChain;
+    out["auditChainValid"] = verifyAuditChain(auditChain);
+  }
+
+  if (can("inventory:read")) {
+    const inventory = await loadInventoryState(db, ctx);
     const activeInternalLocations = inventory.locations.filter((loc) => loc.type === "internal" && loc.isActive);
-    const inventoryAvailability = inventory.products.flatMap((product) =>
+    out["inventory"] = can("accounting:read") ? inventory : withoutInventoryCosts(inventory);
+    out["inventoryAvailability"] = inventory.products.flatMap((product) =>
       activeInternalLocations.map((loc) => ({
         productId: product.id,
         sku: product.sku,
@@ -66,31 +88,12 @@ export async function readDashboard(pool: Pool, ctx: SecurityContext, mcpToolCou
         ...computeStockAvailability(inventory.moves, inventory.reservations, ctx.tenantId, ctx.companyId, product.id, loc.id),
       })),
     );
+  }
 
-    return {
-      tenantId: ctx.tenantId,
-      companyId: ctx.companyId,
-      currency: company.functionalCurrency,
-      scale: company.scale,
-      parties,
-      accounts,
-      invoices: invoices.map((invoice) => {
-        const number = numbers.get(invoice.id);
-        return number === undefined ? invoice : { ...invoice, number: number.toString() };
-      }),
-      journalEntries,
-      trialBalance: computeTrialBalance(journalEntries),
-      pipelineStages,
-      opportunities,
-      weightedPipeline: opportunities.length > 0 ? computeWeightedPipeline(opportunities, pipelineStages) : null,
-      stageEvents,
-      salesOrders,
-      inventory,
-      inventoryAvailability,
-      purchaseOrders,
-      auditChain,
-      auditChainValid: verifyAuditChain(auditChain),
-      mcpToolCount,
-    };
-  });
+  if (can("purchase:read")) {
+    const orders = await listPurchaseOrders(db, ctx);
+    out["purchaseOrders"] = can("accounting:read") ? orders : orders.map(withoutPurchaseCost);
+  }
+
+  return out;
 }

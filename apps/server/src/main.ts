@@ -1,7 +1,7 @@
 import process, { env } from "node:process";
 import { serve } from "@hono/node-server";
 import { Pool } from "pg";
-import { migrateDatabase } from "@ozeno/kernel/db";
+import { pendingMigrations } from "@ozeno/kernel/db";
 import { createOzenoApp } from "./app.js";
 
 function parsePort(raw: string | undefined): number {
@@ -22,7 +22,8 @@ function fail(message: string): never {
 
 const port = parsePort(env["PORT"]);
 const databaseUrl = env["DATABASE_URL"]?.trim();
-const ownerUrl = env["DATABASE_OWNER_URL"]?.trim();
+const publicOrigin = env["OZENO_PUBLIC_ORIGIN"]?.trim();
+const secureCookies = env["OZENO_INSECURE_COOKIES"] !== "true";
 const staticDir = env["STATIC_DIR"]?.trim();
 const rawCorsOrigin = env["CORS_ORIGIN"]?.trim();
 const allowCorsOrigin =
@@ -36,23 +37,9 @@ async function bootstrap(): Promise<void> {
   if (databaseUrl === undefined || databaseUrl.length === 0) {
     fail("DATABASE_URL is required: the ozeno_app login, e.g. postgresql://ozeno_app:<password>@localhost:5432/ozeno");
   }
-  const appUrl = new URL(databaseUrl);
-  const appPassword = appUrl.password.length > 0 ? decodeURIComponent(appUrl.password) : undefined;
-
-  if (ownerUrl !== undefined && ownerUrl.length > 0) {
-    const owner = new Pool({ connectionString: ownerUrl, max: 1 });
-    try {
-      const result = await migrateDatabase(owner, appPassword === undefined ? {} : { appPassword });
-      console.log(`Migrations: ${result.applied.length} applied, ${result.skipped.length} already present`);
-    } finally {
-      await owner.end();
-    }
-  }
-
   const pool = new Pool({ connectionString: databaseUrl, max: 10 });
-  const identity = await pool.query<{ rolsuper: boolean; rolbypassrls: boolean; migrated: boolean }>(
-    `SELECT r.rolsuper, r.rolbypassrls, to_regclass('ozeno.schema_migrations') IS NOT NULL AS migrated
-       FROM pg_roles r WHERE r.rolname = current_user`,
+  const identity = await pool.query<{ rolsuper: boolean; rolbypassrls: boolean }>(
+    "SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = current_user",
   );
   const who = identity.rows[0];
   if (who === undefined) {
@@ -63,15 +50,17 @@ async function bootstrap(): Promise<void> {
     await pool.end();
     fail("DATABASE_URL logs in as a superuser or a role with BYPASSRLS; row-level security would not apply");
   }
-  if (!who.migrated) {
+  if ((await pendingMigrations(pool)).length > 0) {
     await pool.end();
-    fail("the database has no Ozeno schema; set DATABASE_OWNER_URL once to run migrations");
+    fail("the schema is missing or behind; run the one-shot migration first (see README)");
   }
 
   const { app } = createOzenoApp({
     pool,
+    secureCookies,
     ...(staticDir && staticDir.length > 0 ? { staticDir } : {}),
     ...(allowCorsOrigin !== undefined ? { allowCorsOrigin } : {}),
+    ...(publicOrigin !== undefined && publicOrigin.length > 0 ? { publicOrigin } : {}),
   });
 
   const server = serve({ fetch: app.fetch, port }, (info) => {

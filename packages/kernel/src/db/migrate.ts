@@ -83,3 +83,17 @@ export async function migrateDatabase(ownerPool: Pool, options: MigrateOptions =
     client.release(releaseError);
   }
 }
+
+/** Migration files this build ships that the database has not applied. Works as ozeno_app. */
+export async function pendingMigrations(appPool: Pool): Promise<readonly string[]> {
+  const files = (await readdir(MIGRATIONS_DIR)).filter((name) => name.endsWith(".sql")).sort();
+  const known = await appPool.query<{ present: boolean }>(
+    "SELECT to_regprocedure('ozeno_auth.applied_migrations()') IS NOT NULL AS present",
+  );
+  if (known.rows[0]?.present !== true) {
+    return files;
+  }
+  const rows = await appPool.query<{ name: string }>("SELECT name FROM ozeno_auth.applied_migrations() AS t(name)");
+  const applied = new Set(rows.rows.map((row) => row.name));
+  return files.filter((name) => !applied.has(name));
+}

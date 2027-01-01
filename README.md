@@ -1,6 +1,6 @@
 # Ozeno
 
-> **🚧 Pre-Alpha — not for production, and not safe to expose to a network.** There is no authentication: the API trusts the `X-Tenant-Id` and `X-Company-Id` headers that a caller sends. Run it only on a trusted machine or a private network.
+> **🚧 Pre-Alpha — not for production.** Sign-in exists: local accounts with fixed company roles, enforced in the database. It has no SSO, no two-factor sign-in, no email password reset, and no rate limit beyond a per-email lockout. Serve it over HTTPS, and do not expose it publicly until that review is done.
 
 **Chaos automated. Clarity elevated.**
 **Ozeno** (`oh-ZEH-noh` / `/oʊˈzɛnoʊ/`) is an open-source business ledger and operations engine. Double-entry accounting, CRM and sales, and inventory and purchasing share one PostgreSQL database, and the database itself enforces the bookkeeping rules.
@@ -14,6 +14,7 @@
 
 - **Double-entry ledger in PostgreSQL.** Entries must balance, must fall in an open fiscal period, cannot be edited or deleted, and are numbered without gaps. Every write appends to a SHA-256 hash-chained audit log.
 - **Row-level security.** The application connects as `ozeno_app`, which is neither a superuser nor `BYPASSRLS`. Every company-scoped table is forced under RLS, and a request with no scope sees nothing.
+- **Sign-in and roles.** Local email and password accounts (scrypt), HttpOnly `SameSite=Strict` session cookies, five fixed roles (owner, accountant, sales, warehouse, viewer). Every command and read declares the permissions it needs, and the server refuses anything undeclared. Owners invite members with one-time links, so nobody sets another person's password. Responses omit fields the role cannot read.
 - **Accounting:** invoices and bills, payments and settlements, bank statement import and reconciliation, multi-currency invoices and FX gain or loss.
 - **CRM and sales:** pipeline stages, opportunities with an audit trail of stage changes, sales orders that convert to posted invoices.
 - **Inventory and purchasing:** FIFO, average-cost and standard-cost valuation with purchase price variance, transfers, stock reservations, reorder rules, purchase orders, goods receipts, and three-way matched vendor bills.
@@ -27,40 +28,50 @@
 - A runtime MCP server. The API lists the 24 compiled MCP tool definitions; nothing serves them yet.
 - Background job queues (`PgBoss`), full-text and vector search (`tsvector`, `pgvector`).
 - AI proposals: staging agent changes in a savepoint and approving them. The pure functions exist in the kernel; there is no HTTP surface.
-- Authentication, roles and permissions, and autopilot governance.
+- Two-factor sign-in, SSO, email password reset, custom roles, and autopilot governance.
 - HTTP routes for bank reconciliation and FX (the modules exist).
 
 See [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md) for the technical detail.
 
 ## Run it
 
-You need Node.js 24 with pnpm 10 (or Docker), and PostgreSQL 17.
+You need Docker, or Node.js 24 with pnpm 10 plus PostgreSQL 17.
 
 **With Docker**
 
 ```sh
-cp .env.example .env            # replace both placeholder passwords (letters and digits only)
-docker compose up -d --build
-docker compose exec ozeno ./apps/server/node_modules/.bin/tsx apps/server/src/seed.ts
+cp .env.example .env                 # replace both placeholder passwords (letters and digits only)
+docker compose up -d --build         # a one-shot `migrate` service runs first, then the API starts
+# Create the company and its first owner (prompts for the password; never pass it as an argument):
+docker compose run --rm migrate ./apps/server/node_modules/.bin/tsx apps/server/src/admin.ts \
+  create-company --tenant tenant-demo --company company-hq --name "Ozeno HQ" \
+  --currency USD --scale 2 --email owner@example.com
+docker compose exec ozeno ./apps/server/node_modules/.bin/tsx apps/server/src/seed.ts \
+  --tenant tenant-demo --company company-hq      # optional demo data
 ```
 
-The API and web app are then on `http://localhost:4000`. PostgreSQL is not published to the host.
+Open `http://localhost:4000` and sign in with the owner email and password. The API is on the same port.
 
 **From source**
 
 ```sh
 pnpm install --frozen-lockfile
-# Two logins: the owner runs migrations once; ozeno_app is what the API uses.
 export DATABASE_OWNER_URL=postgresql://ozeno:<owner-password>@localhost:5432/ozeno_dev
 export DATABASE_URL=postgresql://ozeno_app:<app-password>@localhost:5432/ozeno_dev
-pnpm --filter @ozeno/server run dev      # migrates, then serves on :4000
-pnpm --filter @ozeno/server run seed     # demo company tenant-demo / company-hq (once)
-pnpm --filter @ozeno/web run dev         # web app on :5173, proxies /api to :4000
+export OZENO_APP_PASSWORD=<app-password>
+pnpm --filter @ozeno/server run migrate                    # once, as the owner; then the API refuses to start unmigrated
+pnpm --filter @ozeno/server run admin create-company --tenant tenant-demo --company company-hq \
+  --name "Ozeno HQ" --currency USD --scale 2 --email owner@example.com
+pnpm --filter @ozeno/server run dev                        # API on :4000 (needs DATABASE_URL only)
+pnpm --filter @ozeno/server run seed --tenant tenant-demo --company company-hq
+pnpm --filter @ozeno/web run dev                           # web app on :5173, proxies /api to :4000
 ```
 
-Passwords go inside URLs, so use letters and digits only. The server refuses to start if `DATABASE_URL` logs in as a superuser or a role with `BYPASSRLS`, and if the database has not been migrated.
+Passwords go inside URLs, so use letters and digits only. The API refuses to start if `DATABASE_URL` logs in as a superuser or a role with `BYPASSRLS`, or if the schema is missing or behind.
 
-Open the dashboard with the scope headers `X-Tenant-Id: tenant-demo` and `X-Company-Id: company-hq`; the web app sends them for you.
+**Plain HTTP and Safari.** Session cookies are `Secure` by default, and browsers store `Secure` cookies only over HTTPS (localhost is accepted by Chrome and Firefox; Safari does not store them over plain HTTP). For local plain-HTTP use, set `OZENO_INSECURE_COOKIES=true`. Do not use that setting on a network.
+
+**Administration.** `admin` runs with the owner login only. It creates companies and owners, and resets a user's password (prompted from the terminal, or piped on stdin). Owners invite members, change roles and create reset links from the Members panel. Invitations and resets are one-time links that you send yourself; there is no email delivery.
 
 ## Architecture at a Glance
 
@@ -72,7 +83,7 @@ Open the dashboard with the scope headers `X-Tenant-Id: tenant-demo` and `X-Comp
 | `modules/` | `AGPLv3` | Community & Core `Zenblocks` (`P1` Wedge: Accounting, CRM & Sales, Inventory & Purchase) |
 | `enterprise/` | `OEL` | Source-available Enterprise extensions (Multi-Entity Consolidation, Autopilot Governance, SSO/SCIM, Studio Pro) |
 | `apps/web/` | `AGPLv3` | `Vite + React 19` ERP Workspace SPA |
-| `apps/server/` | `AGPLv3` | `Hono` API over PostgreSQL: commands, dashboard read, demo seed |
+| `apps/server/` | `AGPLv3` | `Hono` API over PostgreSQL: sign-in, permissions, commands, dashboard read, seed, admin and migration tools |
 | `specs/` | `AGPLv3` | Frozen technical specs (`specs/<module>.spec.md`) |
 
 ---
