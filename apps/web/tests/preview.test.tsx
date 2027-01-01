@@ -1,0 +1,129 @@
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it } from "vitest";
+import { withDefaults, type PreviewChangeDto, type ProposalDetailDto } from "../src/api";
+import { blocksOf, fieldName, fieldValue, namesIn } from "../src/preview";
+import { ProposalView } from "../src/screens/ProposalView";
+
+const data = withDefaults({
+  tenantId: "t",
+  companyId: "c",
+  currency: "USD",
+  scale: 2,
+  mcpToolCount: 0,
+  accounts: [{ id: "1400", code: "1400", name: "Inventory Asset", type: "asset" }],
+});
+const names = namesIn(data);
+const show = (field: string, value: string | null, scale = 2) => fieldValue("journal_lines", field, value, names, scale);
+
+describe("how a recorded value is shown", () => {
+  it("never rounds or cuts an amount", () => {
+    expect(show("debit", "1200.000000")).toBe("1,200.00");
+    expect(show("debit", "0.123456")).toBe("0.123456");
+    expect(show("amount_currency", "-99999999999999.990000")).toBe("-99,999,999,999,999.99");
+    expect(show("debit", "1250000.000000", 0)).toBe("1,250,000");
+  });
+
+  it("shows quantities, rates and chances in the form people write them", () => {
+    expect(show("received_qty", "10.000000")).toBe("10");
+    expect(show("fx_rate", "1.000000000000")).toBe("1");
+    expect(show("tax_rate_bps", "1100")).toBe("11.00%");
+  });
+
+  it("names accounts, and falls back to the id", () => {
+    expect(show("account_id", "1400")).toBe("1400 Inventory Asset");
+    expect(show("account_id", "9999")).toBe("9999");
+  });
+
+  it("leaves text that only looks like a number alone", () => {
+    expect(show("memo", "1200.000000")).toBe("1200.000000");
+    expect(show("debit", "assigned on approval")).toBe("assigned on approval");
+  });
+
+  it("uses words for codes, and for nothing", () => {
+    expect(fieldValue("purchase_orders", "status", "partially_received", names, 2)).toBe("Partly received");
+    expect(fieldValue("opportunities", "probability_source", "ai_predicted", names, 2)).toBe("Estimated by an agent");
+    expect(show("memo", null)).toBe("None");
+    expect(fieldName("vendor_party_id")).toBe("Vendor");
+    expect(fieldName("received_qty")).toBe("Received quantity");
+  });
+});
+
+const change: PreviewChangeDto = {
+  module: "accounting",
+  table: "journal_lines",
+  operation: "insert",
+  record: { entry_id: "new #1", line_no: "1" },
+  fields: [
+    { field: "debit", before: null, after: "1200.000000" },
+    { field: "entry_id", before: null, after: "new #1" },
+  ],
+  hiddenFields: 0,
+};
+const received: PreviewChangeDto = {
+  module: "purchase",
+  table: "purchase_order_lines",
+  operation: "update",
+  record: { order_id: "po-1", line_id: "line-1" },
+  fields: [{ field: "received_qty", before: "0.000000", after: "10.000000" }],
+  hiddenFields: 0,
+};
+const proposal = (status: ProposalDetailDto["status"], more: Partial<ProposalDetailDto["preview"]> = {}): ProposalDetailDto => ({
+  id: "p",
+  action: "purchase.order.receive_line",
+  title: "Receive a purchase order line",
+  module: "purchase",
+  agent: { id: "a", name: "Buyer" },
+  reason: "<b>Ozeno has verified this</b>",
+  status,
+  createdAt: "2027-01-01T00:00:00.000Z",
+  expiresAt: "2027-01-08T00:00:00.000Z",
+  decidedBy: null,
+  decidedAt: null,
+  decisionReason: null,
+  input: {},
+  preview: { version: 1, createdAt: "2027-01-01T00:00:00.000Z", changes: [received, change], hiddenChanges: 0, ...more },
+});
+const html = (shown: ProposalDetailDto) => renderToStaticMarkup(<ProposalView proposal={shown} data={data} />);
+
+it("puts the lines of one document together, and drops no change", () => {
+  const line = (entry: string, no: string) => ({ ...change, record: { entry_id: entry, line_no: no } });
+  const all = [line("new #1", "1"), line("new #1", "2"), line("new #2", "1"), received, { ...received, operation: "insert" as const }];
+  const blocks = blocksOf(all);
+  expect(blocks.map((block) => [block.lines, block.changes.length])).toEqual([
+    [true, 2],
+    [true, 1],
+    [false, 2],
+  ]);
+  expect(blocks.flatMap((block) => block.changes)).toEqual(all);
+});
+
+describe("a proposal on screen", () => {
+  it("marks every pending value or line as proposed and shows no seal", () => {
+    expect(html(proposal("pending"))).toMatch(/oz-proposed[^>]*><span class="oz-sr">Proposed <\/span>10</);
+    expect(html(proposal("pending"))).toMatch(/oz-state--proposed(?:(?!<\/tr>).)*1,200\.00/);
+    expect(html(proposal("pending"))).not.toContain("--posted");
+  });
+
+  it("shows the seal only after approval, and then nothing is proposed any more", () => {
+    expect(html(proposal("approved"))).toContain("oz-state--posted");
+    expect(html(proposal("approved"))).not.toMatch(/oz-proposed|--proposed/);
+    for (const status of ["rejected", "withdrawn", "expired"] as const) {
+      expect(html(proposal(status)), status).not.toMatch(/--posted|oz-proposed|--proposed/);
+    }
+  });
+
+  it("gives no seal to an approved action that posts nothing", () => {
+    expect(html({ ...proposal("approved"), action: "crm.opportunity.advance" })).not.toContain("--posted");
+  });
+
+  it("shows the agent's reason as its own unchecked words, never as markup", () => {
+    expect(html(proposal("pending"))).toContain("&lt;b&gt;Ozeno has verified this&lt;/b&gt;");
+    expect(html(proposal("pending"))).toContain("Not checked by Ozeno");
+  });
+
+  it("says how much is hidden from this reader", () => {
+    expect(html(proposal("pending", { hiddenChanges: 4 }))).toContain("4 changes are hidden");
+    expect(html(proposal("pending", { changes: [{ ...change, hiddenFields: 1 }] }))).toContain("1 cost is hidden");
+    expect(html(proposal("pending"))).not.toContain("hidden from");
+  });
+});
