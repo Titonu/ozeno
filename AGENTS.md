@@ -19,10 +19,11 @@
 ## 2. Design System (`ZenUI`) & Brand Contract
 
 - **Epistemic Color Contract (Never Violate):**
-  - **Ozeno Jade (`--oz-truth-*`)** = Verified deterministic database/ledger truth (`COMMIT`).
-  - **Zenith Indigo (`--oz-agent-*`)** = AI-staged proposals, `Shadow Mode` / `Co-Pilot` diffs (`SAVEPOINT`).
+  - **Ozeno Jade (`--oz-truth`, `--oz-truth-tint`)** = Verified deterministic database/ledger truth (`COMMIT`).
+  - **Zenith Indigo (`--oz-agent`, `--oz-agent-tint`)** = AI-staged proposals, `Shadow Mode` / `Co-Pilot` diffs (`SAVEPOINT`).
   - Never style unverified AI output with Jade, and never style committed ledger truth with Indigo.
-- **Tokens & Typography:** Bind all UI styling 1:1 to `packages/zenui/tokens/ozeno-tokens.css` (`Plus Jakarta Sans` display, `Inter` UI, `JetBrains Mono` + `.tabular-nums` for numbers/ledgers). Support `Compact (32px)`, `Default (40px)`, and `Comfortable (48px)` grid densities.
+  - Use neither colour for anything else: not for buttons, menus, charts, icons or success messages. Every state also has its own shape and word (`specs/zenui-v2.spec.md`).
+- **Tokens & Typography:** Bind all UI styling 1:1 to `packages/zenui/tokens/ozeno-tokens.css` (`Plus Jakarta Sans` for headings, `Hanken Grotesk` + `.tabular-nums` for everything else, numbers included). Fonts ship with the app; never load them from another host. Support `Compact (32px)`, `Default (40px)`, and `Comfortable (48px)` grid densities.
 - **Terminology:** Community members are **Ozenans** (`oh-ZEH-nanz`). Modules are **Zenblocks**. Vertical packs are **Blueprints**.
 
 ## 3. Dual-License & Spec Boundaries

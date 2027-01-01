@@ -180,7 +180,8 @@ export interface DashboardData {
   readonly stageEvents: readonly StageEventDto[];
   readonly salesOrders: readonly SalesOrderDto[];
   readonly inventory: {
-    readonly valuationLayers: readonly ValuationLayerDto[];
+    /** Absent unless the role can read accounting. */
+    readonly valuationLayers?: readonly ValuationLayerDto[];
   };
   readonly inventoryAvailability: readonly InventoryAvailabilityDto[];
   readonly purchaseOrders: readonly PurchaseOrderDto[];
@@ -359,7 +360,7 @@ export function withDefaults(raw: Partial<DashboardData> & Pick<DashboardData, "
     weightedPipeline: null,
     stageEvents: [],
     salesOrders: [],
-    inventory: { valuationLayers: [] },
+    inventory: {},
     inventoryAvailability: [],
     purchaseOrders: [],
     auditChain: [],

@@ -82,6 +82,15 @@ importers:
         specifier: ^19.0.0
         version: 19.3.1(react@19.3.1)
     devDependencies:
+      '@fontsource-variable/hanken-grotesk':
+        specifier: ^6.0.2
+        version: 6.0.2
+      '@fontsource-variable/plus-jakarta-sans':
+        specifier: ^6.0.2
+        version: 6.0.2
+      '@types/node':
+        specifier: ^24.0.0
+        version: 24.19.5
       '@types/react':
         specifier: ^19.0.0
         version: 19.3.4
@@ -764,6 +773,12 @@ packages:
   '@eslint/plugin-kit@0.7.3':
     resolution: {integrity: sha512-IkO+/KEUvwbVpiURZg+P7zF74z5Jxe0UgJxVni+RtoHQ6IZieXaO02kmadomap/q+l6bc/jdPGGqTjhuZnuz1Q==}
     engines: {node: ^20.19.0 || ^22.13.0 || >=24}
+
+  '@fontsource-variable/hanken-grotesk@6.0.2':
+    resolution: {integrity: sha512-+Gfh8xjP4Tn5gUDwGA10Bi/eA15Wr31ywQFbDasXr15nxsHOnLVivy6BghXwZvsNLNP+L2t4HVSi4igkV0nxdA==}
+
+  '@fontsource-variable/plus-jakarta-sans@6.0.2':
+    resolution: {integrity: sha512-psErxGd+AJbpvIx4vwTETBtnIwp9XsqpMeZrfj1WN518yVzt6IBdsCuEiDZFxr18jlFhdxjj9W3G1X0Yd5x5ow==}
 
   '@hono/node-server@2.2.0':
     resolution: {integrity: sha512-eRiJ2DMgLE5RPSUmU/MApJpXf5TqK3RnGdqXldPExzX/90FdXN4o92r4TDSXowMSEJ6HSNJB6XfBiuiGsqdP4g==}
@@ -2153,6 +2168,10 @@ snapshots:
     dependencies:
       '@eslint/core': 1.2.1
       levn: 0.4.1
+
+  '@fontsource-variable/hanken-grotesk@6.0.2': {}
+
+  '@fontsource-variable/plus-jakarta-sans@6.0.2': {}
 
   '@hono/node-server@2.2.0(hono@4.13.28)':
     dependencies:

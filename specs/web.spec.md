@@ -3,6 +3,8 @@
 > **Status:** Frozen (Human Gate #1 — 2026-12-31) • **Packages:** `packages/zenui` (`@ozeno/zenui`, `MIT`), `apps/web` (`@ozeno/web`, `AGPLv3`)
 > **Architecture Canon:** [docs/ARCHITECTURE.md](../docs/ARCHITECTURE.md) • **Depends On:** [specs/server.spec.md](./server.spec.md) (`@ozeno/server`)
 
+> **Amended by:** [zenui-v2](./zenui-v2.spec.md) (2027-01-02), which replaces the theme, icon, badge and workspace descriptions below and `I-UI-02`, and changes `I-UI-01`.
+
 ---
 
 ## 1. Purpose & Dual-License Boundaries

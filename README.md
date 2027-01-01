@@ -79,7 +79,7 @@ Passwords go inside URLs, so use letters and digits only. The API refuses to sta
 | Directory | License | Purpose |
 | :--- | :--- | :--- |
 | `packages/kernel/` | `AGPLv3` | Root kernel: PostgreSQL ledger and migrations (`packages/kernel/migrations/`), scoped transactions, audit chain, and pure domain primitives |
-| `packages/zenui/` | `MIT` | `ZenUI` Design Tokens (`--oz-truth-*`, `--oz-agent-*`, `--oz-app-*`) & Auto-Renderer |
+| `packages/zenui/` | `MIT` | `ZenUI` design tokens (`--oz-*`, light and dark) and exact money formatting |
 | `packages/cli/` | `AGPLv3` | `ozeno` CLI (`init`, `dev`, `agent simulate`) |
 | `modules/` | `AGPLv3` | Community & Core `Zenblocks` (`P1` Wedge: Accounting, CRM & Sales, Inventory & Purchase) |
 | `enterprise/` | `OEL` | Source-available Enterprise extensions (Multi-Entity Consolidation, Autopilot Governance, SSO/SCIM, Studio Pro) |

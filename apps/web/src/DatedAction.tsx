@@ -1,23 +1,26 @@
 import { useState, type FormEvent } from "react";
 import { localToday } from "./dates";
+import { Button } from "./ui/Button";
 
 interface DatedActionProps {
-  /** The button that opens the form. */
+  /** What happens, such as "Post invoice". */
   readonly label: string;
+  /** Which record, for screen readers: rows share the same label. */
+  readonly about: string;
   readonly dateLabel: string;
   readonly busy: boolean;
   readonly onConfirm: (date: string) => void;
 }
 
 /** A posting action that asks for its date first, with today filled in. */
-export function DatedAction({ label, dateLabel, busy, onConfirm }: DatedActionProps) {
+export function DatedAction({ label, about, dateLabel, busy, onConfirm }: DatedActionProps) {
   const [date, setDate] = useState<string | null>(null);
 
   if (date === null) {
     return (
-      <button type="button" className="oz-btn oz-btn-truth" disabled={busy} onClick={() => setDate(localToday())}>
+      <Button disabled={busy} aria-label={`${label}: ${about}`} onClick={() => setDate(localToday())}>
         {label}
-      </button>
+      </Button>
     );
   }
   const confirm = (event: FormEvent) => {
@@ -26,17 +29,15 @@ export function DatedAction({ label, dateLabel, busy, onConfirm }: DatedActionPr
     onConfirm(date);
   };
   return (
-    <form className="oz-actions" onSubmit={confirm}>
-      <label>
-        {dateLabel}{" "}
+    <form className="oz-actions" aria-label={`${label}: ${about}`} onSubmit={confirm}>
+      <label className="oz-inline-field">
+        {dateLabel}
         <input type="date" required autoFocus value={date} onChange={(event) => setDate(event.target.value)} />
       </label>
-      <button type="submit" className="oz-btn oz-btn-truth" disabled={busy}>
+      <Button type="submit" kind="main" disabled={busy}>
         {label}
-      </button>
-      <button type="button" className="oz-btn" onClick={() => setDate(null)}>
-        Cancel
-      </button>
+      </Button>
+      <Button onClick={() => setDate(null)}>Cancel</Button>
     </form>
   );
 }
