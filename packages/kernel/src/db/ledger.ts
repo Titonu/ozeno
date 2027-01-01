@@ -36,6 +36,8 @@ export interface EntryLineInput {
 }
 
 export interface PostEntryInput {
+  /** Caller-generated id, so a pure module function can name the entry before it is written. */
+  readonly id?: string;
   readonly entryDate: string;
   readonly sourceType: string;
   readonly sourceId: string;
@@ -50,6 +52,7 @@ export interface PostedEntry {
 }
 
 export interface ReverseEntryInput {
+  readonly id?: string;
   readonly reversalDate: string;
   readonly sourceType: string;
   readonly sourceId: string;
@@ -149,7 +152,7 @@ export async function postEntry(db: OzenoDb, ctx: Actor, input: PostEntryInput):
     }
   }
 
-  const id = randomUUID();
+  const id = input.id ?? randomUUID();
   const ledgerLines: LedgerLine[] = input.lines.map((line) => ({
     accountId: line.accountId,
     debit: line.debit,
@@ -246,7 +249,7 @@ export async function reverseEntry(
     )
     .orderBy(asc(journalLines.lineNo));
 
-  const id = randomUUID();
+  const id = input.id ?? randomUUID();
   const [entry] = await db
     .insert(journalEntries)
     .values({
@@ -381,4 +384,23 @@ export async function loadJournalEntries(db: OzenoDb, ctx: Scope, range: LoadEnt
     status: reversed.has(row.id) ? "reversed" : "posted",
     ...(row.reversalOfId === null ? {} : { reversalOfId: row.reversalOfId }),
   }));
+}
+
+/** Loads one entry with its lines, or undefined when the scope has no such entry. */
+export async function loadJournalEntry(db: OzenoDb, ctx: Scope, entryId: string): Promise<JournalEntry | undefined> {
+  const [row] = await db
+    .select()
+    .from(journalEntries)
+    .where(
+      and(
+        eq(journalEntries.tenantId, ctx.tenantId),
+        eq(journalEntries.companyId, ctx.companyId),
+        eq(journalEntries.id, entryId),
+      ),
+    );
+  if (row === undefined) {
+    return undefined;
+  }
+  const entries = await loadJournalEntries(db, ctx, { from: row.entryDate, to: row.entryDate });
+  return entries.find((entry) => entry.id === entryId);
 }

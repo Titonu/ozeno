@@ -683,7 +683,7 @@ describe("Adversarial Hardening Regressions", () => {
     ).toThrow(FxRateError);
   });
 
-  it("tightens ACCOUNTING_FX_ZENBLOCK MCP schema to reject zero and >14 integer digit rates", () => {
+  it("tightens ACCOUNTING_FX_ZENBLOCK MCP schema to reject zero and >18 integer digit or >12 decimal rates", () => {
     const basePayload = {
       invoiceId: "inv-1",
       baseCurrency: "USD",
@@ -698,8 +698,15 @@ describe("Adversarial Hardening Regressions", () => {
       ACCOUNTING_FX_ZENBLOCK.schema.safeParse({ ...basePayload, rate: "0.000000" }).success,
     ).toBe(false);
     expect(
-      ACCOUNTING_FX_ZENBLOCK.schema.safeParse({ ...basePayload, rate: "123456789012345" })
+      ACCOUNTING_FX_ZENBLOCK.schema.safeParse({ ...basePayload, rate: "1234567890123456789" })
         .success,
+    ).toBe(false);
+    expect(
+      ACCOUNTING_FX_ZENBLOCK.schema.safeParse({ ...basePayload, rate: "123456789012345678.123456789012" })
+        .success,
+    ).toBe(true);
+    expect(
+      ACCOUNTING_FX_ZENBLOCK.schema.safeParse({ ...basePayload, rate: "1.0000000000001" }).success,
     ).toBe(false);
     expect(
       ACCOUNTING_FX_ZENBLOCK.schema.safeParse({ ...basePayload, rate: "15800.250000" }).success,
