@@ -91,6 +91,40 @@ function assertValidScale(scale: number): number {
   return scale;
 }
 
+const RATE_STRING_REGEX = /^\d+(?:\.\d{1,12})?$/;
+
+/**
+ * Positive exchange rate for NUMERIC(30,12): at most 18 integer digits and 12 decimals.
+ * Returns the canonical form with trailing fractional zeros removed, so stored and loaded rates compare equal.
+ */
+/** Removes trailing fractional zeros and a bare point, in linear time (no backtracking regex). */
+export function trimDecimalZeros(text: string): string {
+  if (!text.includes(".")) {
+    return text;
+  }
+  let end = text.length;
+  while (text[end - 1] === "0") end -= 1;
+  return text.slice(0, text[end - 1] === "." ? end - 1 : end);
+}
+
+export function toRateString(input: string): DecimalString {
+  if (typeof input !== "string" || !RATE_STRING_REGEX.test(input)) {
+    throw new InvalidMoneyError(
+      `Invalid exchange rate "${input}" (positive, max 12 fractional digits, no scientific notation)`,
+    );
+  }
+  const [whole = "0", fraction = ""] = input.split(".");
+  if (!/[1-9]/.test(whole + fraction)) {
+    throw new InvalidMoneyError(`Exchange rate must be strictly positive, got "${input}"`);
+  }
+  if (whole.replace(/^0+/, "").length > 18) {
+    throw new InvalidMoneyError(`Exchange rate "${input}" exceeds NUMERIC(30, 12) (max 18 integer digits)`);
+  }
+  const canonicalWhole = whole.replace(/^0+(?=\d)/, "");
+  const canonicalFraction = trimDecimalZeros(`.${fraction}`).slice(1);
+  return (canonicalFraction === "" ? canonicalWhole : `${canonicalWhole}.${canonicalFraction}`) as DecimalString;
+}
+
 export function toDecimalString(input: string): DecimalString {
   if (typeof input !== "string" || !DECIMAL_STRING_REGEX.test(input)) {
     throw new InvalidMoneyError(

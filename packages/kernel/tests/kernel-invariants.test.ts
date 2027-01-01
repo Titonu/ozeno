@@ -28,6 +28,8 @@ import {
   resolvePartyHierarchy,
   reverseJournalEntry,
   runInSavepointSandbox,
+  toRateString,
+  trimDecimalZeros,
   subtractMoney,
   TenantIsolationError,
   toDecimalString,
@@ -849,5 +851,33 @@ describe("2.7 Unified Party & Hierarchy Primitive (I-PTY-*)", () => {
         isActive: true,
       }),
     ).toThrow(PartyError);
+  });
+});
+
+describe("toRateString: positive exchange rates with up to 12 decimals", () => {
+  it("returns the canonical form, keeping small IDR to USD rates exact", () => {
+    expect(toRateString("0.000061234567")).toBe("0.000061234567");
+    expect(toRateString("15000.120000000000")).toBe("15000.12");
+    expect(toRateString("007.500")).toBe("7.5");
+    expect(toRateString("1")).toBe("1");
+  });
+
+  it("accepts 18 integer digits and rejects 19, 13 decimals, zero, negatives and scientific notation", () => {
+    expect(toRateString("123456789012345678.123456789012")).toBe("123456789012345678.123456789012");
+    expect(() => toRateString("1234567890123456789")).toThrow(InvalidMoneyError);
+    expect(() => toRateString("1.0000000000001")).toThrow(InvalidMoneyError);
+    expect(() => toRateString("0.000000000000")).toThrow(InvalidMoneyError);
+    expect(() => toRateString("-1.5")).toThrow(InvalidMoneyError);
+    expect(() => toRateString("1e3")).toThrow(InvalidMoneyError);
+  });
+});
+
+describe("trimDecimalZeros", () => {
+  it("drops only trailing fractional zeros", () => {
+    const cases = [["100", "100"], ["100.000", "100"], ["1.2300", "1.23"], ["0.000061234567000", "0.000061234567"], [".0", ""]];
+    for (const [input, expected] of cases) {
+      expect(trimDecimalZeros(input!)).toBe(expected);
+    }
+    expect(trimDecimalZeros(`1.${"0".repeat(100_000)}1`)).toHaveLength(100_003);
   });
 });

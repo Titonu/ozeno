@@ -16,6 +16,7 @@ import {
   reverseJournalEntry,
   subtractMoney,
   toDecimalString,
+  toRateString,
   validateAndPostEntry,
   type CurrencyCode,
   type DecimalString,
@@ -215,7 +216,7 @@ export function validateExchangeRate(rate: ExchangeRate): ExchangeRate {
 
   let validatedRateStr: DecimalString;
   try {
-    validatedRateStr = toDecimalString(rate.rate);
+    validatedRateStr = toRateString(rate.rate);
   } catch (err) {
     if (err instanceof InvalidMoneyError) {
       throw new FxRateError(err.message);
@@ -984,7 +985,7 @@ export const ACCOUNTING_FX_ZENBLOCK: ZenblockDefinition = {
     invoiceId: z.string().min(1),
     baseCurrency: z.string().regex(/^[A-Z]{3}$/),
     quoteCurrency: z.string().regex(/^[A-Z]{3}$/),
-    rate: z.string().regex(/^(?!0+(?:\.0+)?$)\d{1,14}(?:\.\d{1,6})?$/),
+    rate: z.string().regex(/^(?!0+(?:\.0+)?$)\d{1,18}(?:\.\d{1,12})?$/),
     settlementDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
   }),
   permissions: ["read", "simulate", "propose", "audit"],
