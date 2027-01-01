@@ -12,7 +12,7 @@ export interface CommandDefinition<I, R> {
   readonly name: string;
   /** Every listed permission must be held. A command cannot be defined without declaring them. */
   readonly permissions: readonly Permission[];
-  readonly input: z.ZodType<I, z.ZodTypeDef, unknown>;
+  readonly input: z.ZodType<I, unknown>;
   run(db: OzenoDb, ctx: AuthorizedContext, input: I): Promise<R>;
 }
 

@@ -59,7 +59,6 @@ const ctx: SecurityContext = {
   companyId: COMPANY,
   actorType: "human",
   actorId: "user-pulse",
-  grantedPermissions: new Map(),
 };
 
 const CASH = "1000-cash";

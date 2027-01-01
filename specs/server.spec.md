@@ -1,6 +1,6 @@
 # Ozeno Unified Runtime Server (`apps/server` — `Hono` API & `MCP` Surface) — Technical Specification
 
-> **Status:** Frozen (Human Gate #1 — 2026-12-31) • **Package:** `apps/server` (`@ozeno/server`, `AGPLv3`)
+> **Status:** Superseded by [foundation](./foundation.spec.md), [identity](./identity.spec.md) and [hardening](./hardening.spec.md). The proposal routes and in-memory state it describes were removed. • **Package:** `apps/server` (`@ozeno/server`, `AGPLv3`)
 > **Architecture Canon:** [docs/ARCHITECTURE.md](../docs/ARCHITECTURE.md) • **Depends On:** `@ozeno/kernel`, `@ozeno/accounting`, `@ozeno/crm`, `@ozeno/inventory`, `@ozeno/purchase`
 
 ---

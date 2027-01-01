@@ -66,8 +66,10 @@ describe("I-AUTH-04: ozeno_app reaches password hashes and sessions only through
     const second = await asApp("SELECT encode(salt, 'hex') AS salt, params FROM ozeno_auth.login_challenge('nobody@x.test')");
     const other = await asApp("SELECT encode(salt, 'hex') AS salt FROM ozeno_auth.login_challenge('someone@x.test')");
     expect(first.rows[0]).toEqual(second.rows[0]);
-    expect(first.rows[0]?.salt).not.toEqual(other.rows[0]?.salt);
-    expect(first.rows[0]?.params).toBe("scrypt:32768:8:3");
+    const [known] = first.rows as { salt: string; params: string }[];
+    const [unlike] = other.rows as { salt: string }[];
+    expect(known?.salt).not.toEqual(unlike?.salt);
+    expect(known?.params).toBe("scrypt:32768:8:3");
   });
 });
 

@@ -83,7 +83,7 @@ export async function createPurchaseOrder(
     lineId: line.lineId ?? `${id}-L${index + 1}`,
     productId: line.productId,
     description: line.description,
-    orderedQty: toDecimalString(canonicalQuantity(line.orderedQty)) as DecimalString,
+    orderedQty: toDecimalString(canonicalQuantity(line.orderedQty)),
     receivedQty: "0" as DecimalString,
     billedQty: "0" as DecimalString,
     unitPrice: line.unitPrice,
@@ -193,7 +193,7 @@ export async function receiveLineCommand(
   const inventory = await loadInventoryState(db, ctx, { productId, moveId });
   const result = receivePurchaseOrderLine(loaded.order, inventory, {
     lineId: input.lineId,
-    quantity: toDecimalString(canonicalQuantity(input.quantity)) as DecimalString,
+    quantity: toDecimalString(canonicalQuantity(input.quantity)),
     receiveDate: input.receiveDate,
     moveId,
     vendorLocationId: input.vendorLocationId,

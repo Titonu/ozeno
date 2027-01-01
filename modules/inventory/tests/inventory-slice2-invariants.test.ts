@@ -25,7 +25,6 @@ import {
   ReorderRuleError,
   resolveLocationHierarchy,
   revalueStandardCost,
-  stageReplenishmentProposal,
   StockMoveError,
   WarehouseError,
   type InventoryState,
@@ -794,17 +793,6 @@ describe("I-INV2-04: Min/Max Reorder Rules & SAVEPOINT Replenishment Staging", (
 
     const [suggestion] = evaluateReorderRules(baseState, rules, TENANT, COMPANY);
     expect(suggestion?.suggestedQty).toBe("30");
-
-    const copilot = stageReplenishmentProposal(suggestion!, "copilot", "agent-purchasing");
-    expect(copilot.rolledBack).toBe(true);
-    expect(copilot.state.approved).toBe(false);
-    expect(copilot.proposal.after.approved).toBe(true);
-    expect(copilot.proposal.epistemicState).toBe("zenith_indigo");
-
-    const auto = stageReplenishmentProposal(suggestion!, "autopilot", "agent-purchasing");
-    expect(auto.rolledBack).toBe(false);
-    expect(auto.state.approved).toBe(true);
-    expect(auto.proposal.epistemicState).toBe("ozeno_jade");
   });
 });
 
@@ -1067,7 +1055,7 @@ describe("Adversarial Hardening Regressions", () => {
     expect(avcoTb.accounts.find((a) => a.accountId === "1400-inventory")?.netDebitMinusCredit).toBe(0n);
 
     // Fractional Standard Cost + PPV
-    let stdState: InventoryState = {
+    const stdState: InventoryState = {
       products: registerProduct([], {
         id: "p-std-frac",
         tenantId: TENANT,
@@ -1223,23 +1211,5 @@ describe("Adversarial Hardening Regressions", () => {
       ),
     };
     expect(evaluateReorderRules(inactiveLocState, rules, TENANT, COMPANY)).toHaveLength(0);
-
-    // Whitespace-only preferredVendorPartyId rejected in stageReplenishmentProposal
-    expect(() =>
-      stageReplenishmentProposal(
-        {
-          ruleId: "rr-trim",
-          productId: "p-active",
-          locationId: "loc-wh",
-          availableQty: toDecimalString("0"),
-          incomingQty: toDecimalString("0"),
-          projectedQty: toDecimalString("0"),
-          suggestedQty: toDecimalString("10"),
-          preferredVendorPartyId: "   ",
-        },
-        "copilot",
-        "agent-purchasing",
-      ),
-    ).toThrow(ReorderRuleError);
   });
 });

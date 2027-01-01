@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
-import { toDecimalString, type DecimalString, type JournalEntry, type Money, type SecurityContext } from "@ozeno/kernel";
+import { toDecimalString, type JournalEntry, type Money, type SecurityContext } from "@ozeno/kernel";
 import { appendAuditRow, postEntry, toDecimal, type EntryLineInput, type OzenoDb } from "@ozeno/kernel/db";
 import { loadLedger, loadPeriods } from "@ozeno/accounting/pg";
 import {
@@ -388,7 +388,7 @@ export async function postStockMove(db: OzenoDb, ctx: Actor, input: PostStockMov
     productId: input.productId,
     sourceLocationId: input.sourceLocationId,
     destLocationId: input.destLocationId,
-    quantity: toDecimalString(canonicalQuantity(input.quantity)) as DecimalString,
+    quantity: toDecimalString(canonicalQuantity(input.quantity)),
     moveDate: input.moveDate,
     ...(input.lotNumber === undefined ? {} : { lotNumber: input.lotNumber }),
     ...(input.reference === undefined ? {} : { reference: input.reference }),
@@ -457,7 +457,7 @@ export async function reserveCommand(
     companyId: ctx.companyId,
     productId: input.productId,
     locationId: input.locationId,
-    quantity: toDecimalString(canonicalQuantity(input.quantity)) as DecimalString,
+    quantity: toDecimalString(canonicalQuantity(input.quantity)),
     referenceId: input.referenceId,
   });
   const created = next.find((reservation) => reservation.id === id);
@@ -518,9 +518,9 @@ export async function saveReorderRule(
     companyId: ctx.companyId,
     productId: input.productId,
     locationId: input.locationId,
-    minQty: toDecimalString(canonicalQuantity(input.minQty)) as DecimalString,
-    maxQty: toDecimalString(canonicalQuantity(input.maxQty)) as DecimalString,
-    ...(input.multipleQty === undefined ? {} : { multipleQty: toDecimalString(canonicalQuantity(input.multipleQty)) as DecimalString }),
+    minQty: toDecimalString(canonicalQuantity(input.minQty)),
+    maxQty: toDecimalString(canonicalQuantity(input.maxQty)),
+    ...(input.multipleQty === undefined ? {} : { multipleQty: toDecimalString(canonicalQuantity(input.multipleQty)) }),
     ...(input.preferredVendorPartyId === undefined ? {} : { preferredVendorPartyId: input.preferredVendorPartyId }),
     isActive: input.isActive ?? true,
   };

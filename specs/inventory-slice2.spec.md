@@ -25,7 +25,7 @@
 4. **Deterministic Min/Max Reorder Rules & AI Replenishment Staging** —
    - **`ReorderRule`:** `0 <= minQty <= maxQty`, optional `multipleQty > 0`, optional `preferredVendorPartyId`, bound to `(tenantId, companyId, productId, locationId)`.
    - **`evaluateReorderRules(state, rules, incomingByKey, tenantId, companyId)`:** computes `projectedAvailable = available + incomingQty` via exact high-precision `decimal.js`. When `projectedAvailable < minQty`, computes `rawOrderQty = maxQty - projectedAvailable`, rounded **up** to the nearest `multipleQty` using exact integer/decimal `ceil` (zero floats).
-   - **`stageReplenishmentProposal(suggestion, mode, actorId)`:** wraps `@ozeno/kernel`'s `runInSavepointSandbox` (`shadow`/`copilot` → `zenith_indigo`, `autopilot` → `ozeno_jade`) for human review before creating a Purchase Order.
+   - **`stageReplenishmentProposal(suggestion, mode, actorId)`:** wraps `@ozeno/kernel`'s `runInSavepointSandbox` (`shadow`/`copilot` → `zenith_indigo`, `autopilot` → `ozeno_jade`) for human review before creating a Purchase Order. **Replaced (2027-01-02, [hardening](./hardening.spec.md) section 8):** `stageReplenishmentProposal` was removed.
 
 ### Out of Scope (Deferred Together to `P3` WMS & Quality)
 - Automated multi-step WMS fulfillment routes (`Receive → QC → Putaway`, `Pick → Pack → Ship`, `Input / Packing / Output` staging automation).
@@ -79,7 +79,7 @@
 - **`I-INV2-01` (AVCO Zero-Drift Conservation):** Across `>= 1,000` randomized inbound/outbound sequences, every `JournalEntry` balances (`SUM(Debits) === SUM(Credits)`), pool `remainingValue >= 0n`, and draining stock to `0` clears `Inventory Asset` to exact `0n`.
 - **`I-INV2-02` (Standard Cost + PPV Balance & Revaluation):** Favorable and unfavorable inbound unit-cost variances always balance to `0n` across `Inventory Asset`, `Stock Interim`, and `PPV`, with `Stock Interim` strictly matching actual `unitCost * qty`. `revalueStandardCost` updates `product.standardCost` and posts exact `Inventory Asset ↔ PPV` delta.
 - **`I-INV2-03` (Lean Warehouse Provisioning):** `createWarehouse` creates unique, cycle-free 2-node trees (`WH` root → `WH/Stock`) bound to `warehouseId` with zero GL side effects.
-- **`I-INV2-04` (Reorder Rules & `SAVEPOINT` Replenishment):** `projectedAvailable < minQty` computes exact `ceil((maxQty - projectedAvailable) / multipleQty) * multipleQty` with zero floating-point math; `>= minQty` emits no suggestion; `stageReplenishmentProposal` preserves the Epistemic Color Contract (`zenith_indigo` vs. `ozeno_jade`).
+- **`I-INV2-04` (Reorder Rules & `SAVEPOINT` Replenishment):** `projectedAvailable < minQty` computes exact `ceil((maxQty - projectedAvailable) / multipleQty) * multipleQty` with zero floating-point math; `>= minQty` emits no suggestion; `stageReplenishmentProposal` preserves the Epistemic Color Contract (`zenith_indigo` vs. `ozeno_jade`). **Replaced (2027-01-02, [hardening](./hardening.spec.md) section 8):** `stageReplenishmentProposal` was removed; the reorder quantity rule stays.
 - **`I-INV2-05` (Slice 1 Backward Compatibility):** All prior Slice 1 `FIFO` tests (`10/10`), `@ozeno/purchase` (`10/10`), and `@ozeno/server` (`14/14`) pass unmodified.
 
 ---

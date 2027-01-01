@@ -52,7 +52,6 @@ function appContext(scope: Scope, actorId = "actor-test"): SecurityContext {
     companyId: scope.companyId,
     actorType: "human",
     actorId,
-    grantedPermissions: new Map(),
   };
 }
 
@@ -914,7 +913,7 @@ describe("migrations", () => {
     } finally {
       adminClient.release();
     }
-    const probeUrl = new URL(databaseUrl!);
+    const probeUrl = new URL(databaseUrl);
     probeUrl.username = probeRole;
     probeUrl.password = probePassword;
     probeUrl.pathname = `/${probeDb}`;
@@ -933,7 +932,7 @@ describe("migrations", () => {
 });
 
 beforeAll(async () => {
-  const adminUrl = new URL(databaseUrl!);
+  const adminUrl = new URL(databaseUrl);
   dbName = `ozeno_foundation_${randomBytes(6).toString("hex")}`;
   admin = new Pool({ connectionString: adminUrl.toString(), max: 4 });
   await admin.query(`CREATE DATABASE "${dbName}"`);

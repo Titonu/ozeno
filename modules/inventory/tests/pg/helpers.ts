@@ -29,7 +29,7 @@ export function usd(minor: bigint): Money {
 
 export function newScope(): SecurityContext {
   const hex = randomBytes(6).toString("hex");
-  return { tenantId: `t-${hex}`, companyId: `c-${hex}`, actorType: "human", actorId: `actor-${hex}`, grantedPermissions: new Map() };
+  return { tenantId: `t-${hex}`, companyId: `c-${hex}`, actorType: "human", actorId: `actor-${hex}` };
 }
 
 /** A functional USD company with inventory accounts, locations and a FY2026 period. */

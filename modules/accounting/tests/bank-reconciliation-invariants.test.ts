@@ -17,7 +17,6 @@ import {
   reconcileBankLineDirect,
   reconcileBankLineToInvoices,
   ReconciliationMismatchError,
-  stageBankReconciliationProposal,
   StatementBalanceError,
   suggestBankMatches,
   unreconcileBankLine,
@@ -408,34 +407,6 @@ describe("Bank Statement Reconciliation Invariants (I-REC-*)", () => {
     expect(billDebits).toBe(101_500n);
     expect(billCredits).toBe(101_500n);
     expect(billSettled.invoices[0]?.status).toBe("paid");
-  });
-
-  it("I-REC-03: stages shadow/copilot proposals in Zenith Indigo and commits autopilot in Jade", () => {
-    const line = makeBankLine(50_000n);
-
-    for (const mode of ["shadow", "copilot"] as const) {
-      const staged = stageBankReconciliationProposal(
-        line,
-        mode,
-        "agent-recon-1",
-        "Match inv-exact ($500.00)",
-      );
-      expect(staged.rolledBack).toBe(true);
-      expect(staged.state.status).toBe("unmatched");
-      expect(staged.proposal.status).toBe("pending");
-      expect(staged.proposal.epistemicState).toBe("zenith_indigo");
-    }
-
-    const auto = stageBankReconciliationProposal(
-      line,
-      "autopilot",
-      "agent-recon-1",
-      "Match inv-exact ($500.00)",
-    );
-    expect(auto.rolledBack).toBe(false);
-    expect(auto.state.status).toBe("reconciled");
-    expect(auto.proposal.status).toBe("committed");
-    expect(auto.proposal.epistemicState).toBe("ozeno_jade");
   });
 
   it("I-REC-04: books non-invoice bank lines directly to counterpart CoA account", () => {

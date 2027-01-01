@@ -5,7 +5,6 @@ import { toMinorUnits, type OzenoDb } from "@ozeno/kernel/db";
 import { canonicalQuantity, type Scope } from "@ozeno/inventory/pg";
 import type { PurchaseOrder, PurchaseOrderLine } from "../index.js";
 import { purchaseBillLines, purchaseOrderLines, purchaseOrders } from "./tables.js";
-import { SubledgerError } from "./errors.js";
 import { RecordNotFoundError } from "@ozeno/kernel/db";
 
 export interface LoadedPurchase {

@@ -215,7 +215,6 @@ async function main(): Promise<void> {
       companyId: values["company"] ?? DEMO_COMPANY_ID,
       actorType: "system",
       actorId: "system-seed",
-      grantedPermissions: new Map(),
     });
     console.log(`Demo workspace ${values["tenant"] ?? DEMO_TENANT_ID}/${values["company"] ?? DEMO_COMPANY_ID}: ${result}`);
   } finally {

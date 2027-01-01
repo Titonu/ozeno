@@ -13,7 +13,7 @@
 1. **Branded Financial Primitives (`Money`, `Decimal`)** — zero IEEE 754 JS `number` math.
 2. **Deterministic Double-Entry Ledger Engine** — immutable, balanced journal entries (`SUM(Debits) === SUM(Credits)`).
 3. **Layer 0 `ACL` / `RLS` & `agent_principal` Sandboxing** — least-privilege tenant/company isolation for humans and AI agents.
-4. **Postgres `SAVEPOINT` Diff & `AgentProposal` Engine** — safe dry-run staging (`Shadow Mode` / `Co-Pilot`) and optimistic-locked commit (`Autopilot` / Human Approval).
+4. **Postgres `SAVEPOINT` Diff & `AgentProposal` Engine** — safe dry-run staging (`Shadow Mode` / `Co-Pilot`) and optimistic-locked commit (`Autopilot` / Human Approval). **Replaced:** see section 2.4.
 5. **Declarative `Zenblock` Registry & `MCP` Tool Compiler** — single `Zod` schema → Drizzle table metadata, `oRPC` contract, and scoped `simulate` / `propose` / `query` / `audit` `MCP` tools.
 6. **Omnichannel Record Timeline & Audit Log** — `record_messages` (`public_reply` | `internal_note`) + tamper-evident `audit_events` hash chain.
 
@@ -48,6 +48,9 @@
   - **I-LED-04 (Immutability & Reversal):** Posted entries are never mutated or deleted. Corrections create a new entry with `reversalOfId` where every line swaps `debit ↔ credit`, restoring net account balances to `0n`.
 
 ### 2.3 Layer 0 `ACL` / `RLS` & `agent_principal`
+
+> **Partly replaced (2027-01-02, [hardening](./hardening.spec.md) section 8):** `grantedPermissions`, `AgentManifest`, `deriveAgentContext`, `hasPermission`, `I-ACL-01` and `I-ACL-03` were removed. The role permissions in [identity](./identity.spec.md) are enforced instead. `I-ACL-02` still applies.
+
 - **Types:**
   - `PermissionAction`: `"read" | "create" | "update" | "delete" | "approve" | "simulate" | "propose" | "audit"`
   - `SecurityContext`: `{ tenantId: string; companyId: string; actorType: "human" | "agent"; actorId: string; grantedPermissions: ReadonlyMap<string, ReadonlySet<PermissionAction>> }`
@@ -58,6 +61,9 @@
   - **I-ACL-03 (Fail-Closed Default):** Any resource or action missing from `grantedPermissions` is denied.
 
 ### 2.4 Postgres `SAVEPOINT` Diff & `AgentProposal` Sandbox
+
+> **Replaced (2027-01-02, [hardening](./hardening.spec.md) section 8):** this in-memory code and its tests were removed. It never wrote to the database.
+
 - **Execution Modes:** `"shadow" | "copilot" | "autopilot"`
 - **Flow:**
   1. Execute mutation inside `BEGIN` + `SAVEPOINT dry_run`.
@@ -74,7 +80,7 @@
 - From one definition, the compiler emits:
   - Scoped `MCP` tool definitions: `<block>.simulate`, `<block>.propose`, `<block>.query`, `<block>.audit`.
 - **Invariants:**
-  - **I-MCP-01 (Permission Mirroring):** `invokeMcpTool(ctx, tool, input, execute)` throws `PermissionDeniedError` when `hasPermission(ctx, tool.resource, tool.requiredAction)` is `false`, without invoking `execute`.
+  - **I-MCP-01 (Permission Mirroring):** `invokeMcpTool(ctx, tool, input, execute)` throws `PermissionDeniedError` when `hasPermission(ctx, tool.resource, tool.requiredAction)` is `false`, without invoking `execute`. **Replaced (2027-01-02, [hardening](./hardening.spec.md) section 8):** `invokeMcpTool` was removed.
   - **I-MCP-02 (Schema Validation Gate):** Invalid tool payloads fail `Zod` parsing before opening a DB transaction.
 
 ### 2.6 Omnichannel Record Timeline & Audit Hash Chain

@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import type { Pool, PoolClient } from "pg";
+import type { Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { verifyAuditChain, type AuditEvent, type SecurityContext } from "@ozeno/kernel";
 import { executeCommand, loadAuditChain, ROLE_PERMISSIONS, type AuthorizedContext } from "@ozeno/kernel/db";
@@ -16,8 +16,8 @@ import { call, createUser, grant, provisionCompany, signIn, type AppHandle } fro
 
 const PASSWORD = "correct horse battery";
 const HQ = { tenant: DEMO_TENANT_ID, company: DEMO_COMPANY_ID };
-const ctx: SecurityContext = { tenantId: HQ.tenant, companyId: HQ.company, actorType: "human", actorId: "fixture", grantedPermissions: new Map() };
-const usd = (minor: bigint) => createMoney(minor, "USD" as CurrencyCode, 2);
+const ctx: SecurityContext = { tenantId: HQ.tenant, companyId: HQ.company, actorType: "human", actorId: "fixture" };
+const usd = (minor: bigint) => createMoney(minor, "USD", 2);
 
 let test: TestDatabase;
 let app: AppHandle;
@@ -161,7 +161,7 @@ describe("I-HRD-03: the stored log proves itself", () => {
       payload: "{}", tenantId: "x", companyId: "x", payloadHash: "sha256:x", prevHash: "sha256:x", hash: "sha256:x", createdAt: "2020-01-01T00:00:00.000Z", format: 1,
     };
     for (const [field, value] of Object.entries(changes)) {
-      const altered = [...events.slice(0, index), { ...last, [field]: value } as AuditEvent];
+      const altered = [...events.slice(0, index), { ...last, [field]: value }];
       expect(verifyAuditChain(altered), field).toBe(false);
     }
   });
@@ -214,7 +214,7 @@ function countingPool(pool: Pool): { readonly pool: Pool; rows(): number } {
               }
               return typeof value === "function" ? (value as (...a: unknown[]) => unknown).bind(inner) : value;
             },
-          }) as PoolClient;
+          });
         };
       }
       const value: unknown = Reflect.get(target, key);

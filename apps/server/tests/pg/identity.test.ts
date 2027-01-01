@@ -26,7 +26,7 @@ beforeAll(async () => {
   test = await createTestDatabase();
   app = createOzenoApp({ pool: test.app }).app;
   await provisionCompany(test, HQ.tenant, HQ.company, "Ozeno HQ");
-  await seedDemoWorkspace(test.app, { tenantId: HQ.tenant, companyId: HQ.company, actorType: "human", actorId: "seed", grantedPermissions: new Map() });
+  await seedDemoWorkspace(test.app, { tenantId: HQ.tenant, companyId: HQ.company, actorType: "human", actorId: "seed" });
 
   cookies = {};
   for (const role of ROLES) {
@@ -158,8 +158,8 @@ describe("I-AUTH-02: every role on every route matches the literal permission ta
 });
 
 describe("I-AUTH-02: response fields are redacted by permission", () => {
-  const demoCtx = { tenantId: HQ.tenant, companyId: HQ.company, actorType: "human" as const, actorId: "fixture", grantedPermissions: new Map() };
-  const usd = (minor: bigint) => createMoney(minor, "USD" as CurrencyCode, 2);
+  const demoCtx = { tenantId: HQ.tenant, companyId: HQ.company, actorType: "human" as const, actorId: "fixture" };
+  const usd = (minor: bigint) => createMoney(minor, "USD", 2);
 
   beforeAll(async () => {
     await withCompanyTransaction(test.app, demoCtx, async (db) => {

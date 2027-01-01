@@ -5,29 +5,20 @@ import {
   addMoney,
   allocateMoney,
   appendAuditEvent,
-  approveProposal,
   assertTenantScope,
   compileZenblockMcpTools,
-  computeVersionHash,
   createMoney,
   CurrencyMismatchError,
-  deriveAgentContext,
   filterMessagesForAudience,
   formatMoney,
-  hasPermission,
   InvalidLedgerLineError,
   InvalidMoneyError,
-  invokeMcpTool,
   isValidIsoCalendarDate,
-  OptimisticLockError,
   parseMoney,
   PartyError,
-  PermissionDeniedError,
-  ProposalStateError,
   registerParty,
   resolvePartyHierarchy,
   reverseJournalEntry,
-  runInSavepointSandbox,
   toRateString,
   trimDecimalZeros,
   subtractMoney,
@@ -36,10 +27,8 @@ import {
   UnbalancedEntryError,
   validateAndPostEntry,
   verifyAuditChain,
-  type AgentManifest,
   type AuditEvent,
   type Party,
-  type PermissionAction,
   type RecordMessage,
   type SecurityContext,
 } from "../src/index.js";
@@ -421,58 +410,12 @@ describe("I-PULSE-00: JournalEntry.entryDate Ledger Dating", () => {
 });
 
 describe("2.3 Layer 0 ACL / RLS & agent_principal (I-ACL-*)", () => {
-  const allActions: readonly PermissionAction[] = [
-    "read",
-    "create",
-    "update",
-    "delete",
-    "approve",
-    "simulate",
-    "propose",
-    "audit",
-  ];
-
-  it("I-ACL-01: agent_principal never exceeds spawning human permissions", () => {
-    fc.assert(
-      fc.property(
-        fc.subarray([...allActions]),
-        fc.subarray([...allActions]),
-        (humanActions, agentActions) => {
-          const human: SecurityContext = {
-            tenantId: "tenant-a",
-            companyId: "co-1",
-            actorType: "human",
-            actorId: "user-1",
-            grantedPermissions: new Map([["invoice", new Set(humanActions)]]),
-          };
-          const manifest: AgentManifest = {
-            agentId: "agent-1",
-            allowedPermissions: new Map([["invoice", new Set(agentActions)]]),
-          };
-
-          const effective = deriveAgentContext(human, manifest);
-          const humanSet = new Set(humanActions);
-          const agentSet = new Set(agentActions);
-
-          for (const action of allActions) {
-            expect(hasPermission(effective, "invoice", action)).toBe(
-              humanSet.has(action) && agentSet.has(action),
-            );
-          }
-          expect(hasPermission(effective, "unknown_resource", "read")).toBe(false);
-        },
-      ),
-      { numRuns: 1000 },
-    );
-  });
-
   it("I-ACL-02: denies cross-tenant and cross-company record access", () => {
     const human: SecurityContext = {
       tenantId: "tenant-a",
       companyId: "co-1",
       actorType: "human",
       actorId: "user-1",
-      grantedPermissions: new Map([["invoice", new Set(["read"])]]),
     };
 
     expect(() =>
@@ -487,103 +430,10 @@ describe("2.3 Layer 0 ACL / RLS & agent_principal (I-ACL-*)", () => {
       companyId: "co-1",
       actorType: "human",
       actorId: "user-blank",
-      grantedPermissions: new Map([["invoice", new Set(["read"])]]),
     };
     expect(() =>
       assertTenantScope(blankCtx, { tenantId: "", companyId: "co-1" }),
     ).toThrow(TenantIsolationError);
-  });
-
-  it("I-ACL-03: fails closed when resource or action is absent", () => {
-    const emptyCtx: SecurityContext = {
-      tenantId: "tenant-a",
-      companyId: "co-1",
-      actorType: "human",
-      actorId: "user-empty",
-      grantedPermissions: new Map(),
-    };
-    const readOnlyCtx: SecurityContext = {
-      tenantId: "tenant-a",
-      companyId: "co-1",
-      actorType: "human",
-      actorId: "user-ro",
-      grantedPermissions: new Map([["invoice", new Set(["read"])]]),
-    };
-
-    expect(hasPermission(emptyCtx, "invoice", "read")).toBe(false);
-    expect(hasPermission(readOnlyCtx, "invoice", "delete")).toBe(false);
-    expect(hasPermission(readOnlyCtx, "invoice", "approve")).toBe(false);
-  });
-});
-
-describe("2.4 Postgres SAVEPOINT Diff & AgentProposal Sandbox (I-SAV-*)", () => {
-  it("I-SAV-01: shadow and copilot roll back, thrown errors propagate cleanly, autopilot commits", () => {
-    const initial = { id: "inv-1", totalMinor: "10000" };
-    for (const mode of ["shadow", "copilot"] as const) {
-      const res = runInSavepointSandbox(initial, mode, "agent-1", (draft) => ({
-        ...draft,
-        totalMinor: "12000",
-      }));
-
-      expect(res.rolledBack).toBe(true);
-      expect(res.state).toEqual(initial);
-      expect(res.proposal.status).toBe("pending");
-      expect(res.proposal.epistemicState).toBe("zenith_indigo");
-      expect(res.proposal.before).toEqual(initial);
-      expect(res.proposal.after).toEqual({ id: "inv-1", totalMinor: "12000" });
-    }
-
-    const beforeErr = { ...initial };
-    expect(() =>
-      runInSavepointSandbox(initial, "shadow", "agent-1", (draft) => {
-        draft.totalMinor = "99999";
-        throw new Error("boom");
-      }),
-    ).toThrow("boom");
-    expect(initial).toEqual(beforeErr);
-
-    const auto = runInSavepointSandbox(initial, "autopilot", "agent-1", (draft) => ({
-      ...draft,
-      totalMinor: "12000",
-    }));
-    expect(auto.rolledBack).toBe(false);
-    expect(auto.state).toEqual({ id: "inv-1", totalMinor: "12000" });
-    expect(auto.proposal.status).toBe("committed");
-    expect(auto.proposal.epistemicState).toBe("ozeno_jade");
-  });
-
-  it("I-SAV-02: stale approval fails optimistic lock without mutating state", () => {
-    const initial = { id: "inv-1", totalMinor: "10000" };
-    const { proposal } = runInSavepointSandbox(initial, "copilot", "agent-1", (draft) => ({
-      ...draft,
-      totalMinor: "12000",
-    }));
-
-    const concurrentUpdate = { id: "inv-1", totalMinor: "15000" };
-    expect(computeVersionHash(concurrentUpdate)).not.toBe(proposal.expectedVersionHash);
-    expect(() => approveProposal(concurrentUpdate, proposal)).toThrow(OptimisticLockError);
-  });
-
-  it("I-SAV-03: approving a committed proposal throws ProposalStateError", () => {
-    const initial = { id: "inv-1", totalMinor: "10000" };
-    const { proposal } = runInSavepointSandbox(initial, "copilot", "agent-1", (draft) => ({
-      ...draft,
-      totalMinor: "12000",
-    }));
-
-    const first = approveProposal(initial, proposal);
-    expect(first.proposal.status).toBe("committed");
-    expect(first.proposal.epistemicState).toBe("ozeno_jade");
-    expect(() => approveProposal(first.state, first.proposal)).toThrow(ProposalStateError);
-  });
-
-  it("canonical version hashing: distinguishes bigint vs string, ignores undefined, sorts keys", () => {
-    expect(computeVersionHash({ amount: 100n })).not.toBe(
-      computeVersionHash({ amount: "100" }),
-    );
-    const withUndefined: Record<string, unknown> = { a: 1, b: undefined };
-    expect(computeVersionHash(withUndefined)).toBe(computeVersionHash({ a: 1 }));
-    expect(computeVersionHash({ a: 1, b: 2 })).toBe(computeVersionHash({ b: 2, a: 1 }));
   });
 });
 
@@ -608,37 +458,6 @@ describe("2.5 Declarative Zenblock Registry & MCP Compiler (I-MCP-*)", () => {
     expect(proposeTool.inputSchema.safeParse({ customerId: "", totalMinor: "12.5" }).success).toBe(
       false,
     );
-
-    const deniedCtx: SecurityContext = {
-      tenantId: "tenant-a",
-      companyId: "co-1",
-      actorType: "agent",
-      actorId: "agent-1",
-      grantedPermissions: new Map([["invoice", new Set(["read"])]]),
-    };
-    let executed = false;
-    expect(() =>
-      invokeMcpTool(deniedCtx, proposeTool, { customerId: "c-1", totalMinor: "100" }, () => {
-        executed = true;
-        return "ok";
-      }),
-    ).toThrow(PermissionDeniedError);
-    expect(executed).toBe(false);
-
-    const allowedCtx: SecurityContext = {
-      tenantId: "tenant-a",
-      companyId: "co-1",
-      actorType: "agent",
-      actorId: "agent-1",
-      grantedPermissions: new Map([["invoice", new Set(["propose"])]]),
-    };
-    expect(() =>
-      invokeMcpTool(allowedCtx, proposeTool, { customerId: "", totalMinor: "12.5" }, () => {
-        executed = true;
-        return "ok";
-      }),
-    ).toThrow(z.ZodError);
-    expect(executed).toBe(false);
   });
 });
 
@@ -700,6 +519,14 @@ describe("2.6 Omnichannel Record Timeline & Audit Hash Chain (I-AUD-*)", () => {
       chain[1]!,
     ];
     expect(verifyAuditChain(tampered)).toBe(false);
+  });
+
+  it("hashes payloads canonically: a bigint is not its text, undefined is left out, key order does not matter", () => {
+    const hashOf = (payload: unknown) =>
+      appendAuditEvent([], { tenantId: "t", companyId: "c", entity: "invoice", recordId: "inv-1", actorType: "person", actorId: "u", action: "create", payload, createdAt: "2027-01-02T00:00:00.000Z" })[0]!.payloadHash;
+    expect(hashOf({ amount: 100n })).not.toBe(hashOf({ amount: "100" }));
+    expect(hashOf({ a: 1, b: undefined })).toBe(hashOf({ a: 1 }));
+    expect(hashOf({ a: 1, b: 2 })).toBe(hashOf({ b: 2, a: 1 }));
   });
 
   it("I-HRD-03: events from before payloads were stored still verify, and cannot be altered or extended falsely", () => {

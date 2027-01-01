@@ -7,7 +7,7 @@ export type AppHandle = ReturnType<typeof createOzenoApp>["app"];
 
 /** Provisions a company through the owner login (the same operation the admin tool performs). */
 export async function provisionCompany(test: TestDatabase, tenantId: string, companyId: string, name: string): Promise<void> {
-  const scope = { tenantId, companyId, actorType: "human" as const, actorId: "fixture", grantedPermissions: new Map() };
+  const scope = { tenantId, companyId, actorType: "human" as const, actorId: "fixture" };
   await withCompanyTransaction(test.owner, scope, (db) => createCompany(db, scope, { name, functionalCurrency: "USD", scale: 2 }));
 }
 

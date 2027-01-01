@@ -31,7 +31,6 @@ import {
   PurchaseOrderError,
   receivePurchaseOrderLine,
   sendRfq,
-  stagePurchaseOrderProposal,
   ThreeWayMatchError,
   type PurchaseOrder,
   type PurchaseOrderLine,
@@ -575,44 +574,6 @@ describe("I-PUR-04: 3-Way Matched Vendor Bill Bridge (@ozeno/accounting) & Stock
       ),
       { numRuns: 1000 },
     );
-  });
-});
-
-describe("I-PUR-05: AI Co-Pilot / Shadow PO Staging (SAVEPOINT Contract)", () => {
-  it("rolls back shadow/copilot PO proposals to Zenith Indigo and commits autopilot to Ozeno Jade", () => {
-    const rfq = makePo([
-      {
-        lineId: "line-1",
-        productId: "prod-bolt",
-        description: "Titanium Bolt",
-        orderedQty: toDecimalString("10"),
-        receivedQty: toDecimalString("0"),
-        billedQty: toDecimalString("0"),
-        unitPrice: createMoney(1000n, USD, 2),
-        taxRateBps: 0,
-        expenseOrInterimAccountId: VALUATION_ACCOUNTS.stockInterimAccountId,
-      },
-    ]);
-
-    const copilot = stagePurchaseOrderProposal(
-      rfq,
-      "copilot",
-      "agent-procurement",
-      "Approve restock PO for Titanium Bolts",
-    );
-    expect(copilot.rolledBack).toBe(true);
-    expect(copilot.proposal.status).toBe("pending");
-    expect(copilot.proposal.epistemicState).toBe("zenith_indigo");
-
-    const autopilot = stagePurchaseOrderProposal(
-      rfq,
-      "autopilot",
-      "agent-procurement",
-      "Auto-send under threshold",
-    );
-    expect(autopilot.rolledBack).toBe(false);
-    expect(autopilot.proposal.status).toBe("committed");
-    expect(autopilot.proposal.epistemicState).toBe("ozeno_jade");
   });
 });
 

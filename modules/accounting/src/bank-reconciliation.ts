@@ -15,15 +15,12 @@ import {
   InvalidMoneyError,
   parseMoney,
   reverseJournalEntry,
-  runInSavepointSandbox,
   subtractMoney,
   validateAndPostEntry,
   type CurrencyCode,
-  type ExecutionMode,
   type JournalEntry,
   type LedgerLine,
   type Money,
-  type SandboxResult,
   type ZenblockDefinition,
 } from "@ozeno/kernel";
 import { z } from "zod";
@@ -136,12 +133,6 @@ export interface ReconciliationVariance {
   readonly amount: Money;
   readonly accountId: string;
   readonly memo?: string;
-}
-
-export interface BankLineProposalState extends Record<string, unknown> {
-  readonly lineId: string;
-  readonly status: BankLineStatus;
-  readonly targetSummary: string;
 }
 
 /* -------------------------------------------------------------------------- */
@@ -936,29 +927,6 @@ export function unreconcileBankLine(
     invoices: Object.freeze(restored),
     reversalEntry,
   });
-}
-
-export function stageBankReconciliationProposal(
-  line: BankStatementLine,
-  mode: ExecutionMode,
-  actorId: string,
-  targetSummary: string,
-): SandboxResult<BankLineProposalState> {
-  if (line.status === "reconciled") {
-    throw new AlreadyReconciledError(`Bank line "${line.id}" is already reconciled`);
-  }
-
-  const initial: BankLineProposalState = {
-    lineId: line.id,
-    status: line.status,
-    targetSummary: "",
-  };
-
-  return runInSavepointSandbox(initial, mode, actorId, (draft) => ({
-    ...draft,
-    status: "reconciled",
-    targetSummary,
-  }));
 }
 
 /* -------------------------------------------------------------------------- */

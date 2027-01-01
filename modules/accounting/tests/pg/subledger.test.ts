@@ -1102,7 +1102,7 @@ describe("booking data, FX figures and posting settings are enforced", () => {
     await rawTx(test, ctx, (c) => c.query("UPDATE ozeno.invoices SET functional_total = 999 WHERE id = $1", [draft.id]));
     await expect(
       tx(test, ctx, (db) => postInvoiceCommand(db, ctx, { invoiceId: draft.id, postingDate: "2026-03-02" })),
-    ).rejects.toMatchObject({ cause: { message: expect.stringMatching(/carries booking data/) } });
+    ).rejects.toMatchObject({ cause: { message: expect.stringMatching(/carries booking data/) as string } });
   });
 
   // EUR 400.00 of an invoice booked at 1.1 (carrying 440.00), received at 1.2 (cash 480.00).

@@ -19,7 +19,7 @@
    - **Outbound** (`internal → external`, e.g., `warehouse → customer` or `inventory_loss`): consumes FIFO layers strictly in chronological order, computes exact `COGS` using high-precision `decimal.js` (`ROUND_HALF_UP`), and posts a balanced `@ozeno/kernel` `JournalEntry` (`Debit COGS / Credit Inventory Asset`).
    - **Internal / Transit Transfer** (`internal | transit → internal | transit`): updates location quantities with zero GL/P&L impact (`entry: undefined`).
    - Enforces fail-closed `@ozeno/accounting` `FiscalPeriod` locks on valued moves.
-6. **AI `Co-Pilot` / `Shadow` Cycle-Count Staging & `MCP` Zenblock** — wraps `@ozeno/kernel`'s `runInSavepointSandbox` (`stageInventoryAdjustmentProposal`) and exports `INVENTORY_ZENBLOCK` (`inventory.{query,simulate,propose,audit}`).
+6. **AI `Co-Pilot` / `Shadow` Cycle-Count Staging & `MCP` Zenblock** — wraps `@ozeno/kernel`'s `runInSavepointSandbox` (`stageInventoryAdjustmentProposal`) and exports `INVENTORY_ZENBLOCK` (`inventory.{query,simulate,propose,audit}`). **Replaced (2027-01-02, [hardening](./hardening.spec.md) section 8):** `stageInventoryAdjustmentProposal` was removed; `INVENTORY_ZENBLOCK` stays.
 
 ### Out of Scope (`P1` Slice 1)
 - Automated multi-step putaway / wave-picking routes & carrier shipping APIs (FedEx / DHL / JNE — later slice / `IAP`).
@@ -59,7 +59,7 @@
   - **Inbound (`external → internal`):** requires positive `unitCost` + open `FiscalPeriod` on `move.moveDate`, appends FIFO `ValuationLayer`, and emits balanced `@ozeno/kernel` `JournalEntry` (`Debit Inventory Asset / Credit Stock Interim`).
   - **Outbound (`internal → external`):** requires open `FiscalPeriod` on `move.moveDate`, consumes FIFO `ValuationLayer`s chronologically (strictly conserving total quantity & valuation), and emits balanced `@ozeno/kernel` `JournalEntry` (`Debit COGS or Inventory Loss / Credit Inventory Asset`).
   - **Internal (`internal → internal`):** moves stock with zero GL entry (`entry: undefined`).
-- **`stageInventoryAdjustmentProposal(state, mode, actorId)` & `INVENTORY_ZENBLOCK` — I-INV-06:** wraps `@ozeno/kernel`'s `runInSavepointSandbox` (`shadow`/`copilot` → `zenith_indigo`, `autopilot` → `ozeno_jade`) and compiles `inventory.{query,simulate,propose,audit}` MCP tools.
+- **`stageInventoryAdjustmentProposal(state, mode, actorId)` & `INVENTORY_ZENBLOCK` — I-INV-06:** wraps `@ozeno/kernel`'s `runInSavepointSandbox` (`shadow`/`copilot` → `zenith_indigo`, `autopilot` → `ozeno_jade`) and compiles `inventory.{query,simulate,propose,audit}` MCP tools. **Replaced (2027-01-02, [hardening](./hardening.spec.md) section 8):** `stageInventoryAdjustmentProposal` was removed; `INVENTORY_ZENBLOCK` stays.
 
 ---
 

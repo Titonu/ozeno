@@ -255,7 +255,6 @@ export function App() {
     return <Login onSignedIn={() => void loadSession()} />;
   }
   const truthSpec = getEpistemicTokenSpec("ozeno_jade");
-  const agentSpec = getEpistemicTokenSpec("zenith_indigo");
 
   const accountNameById = new Map(
     (data?.accounts ?? []).map((a) => [a.id, `${a.code} · ${a.name}`]),

@@ -30,7 +30,6 @@ import {
   getCompany,
   type AuthorizedContext,
   type CommandDefinition,
-  type Role,
 } from "@ozeno/kernel/db";
 import { acceptAsNewUser, acceptAsSignedIn, changeOwnPassword, createInvitation, createPasswordReset, inspectInvitation, listInvitations, listMembers, loginUser, logoutSession, permissionsOf, redeemPasswordReset, revokeInvitation, sessionUser, setMemberRole, type SessionMembership, type SessionUser } from "./auth.js";
 import { advanceOpportunity, billAndPostOrder, invoiceAndPostOrder, receivePurchaseLine, savePurchasingSettings } from "./commands.js";
@@ -151,7 +150,6 @@ function authorizedFor(session: SessionUser, membership: SessionMembership): Aut
     companyId: membership.companyId,
     actorType: "human",
     actorId: session.userId,
-    grantedPermissions: new Map(),
     permissions: permissionsOf(membership.role),
   };
 }
@@ -222,7 +220,7 @@ export function createOzenoApp(options: OzenoAppOptions): { readonly app: Hono<{
   });
 
   /* ---- Every /api/v1 route except health and login needs a session ---- */
-  app.use("/api/v1/*", async (c, next) => {
+  app.use("/api/v1/*", async (c: Context<{ Variables: Variables }>, next) => {
     if (PUBLIC_ROUTES.has(new URL(c.req.url).pathname)) {
       return next();
     }
@@ -412,7 +410,7 @@ export function createOzenoApp(options: OzenoAppOptions): { readonly app: Hono<{
         return ctx;
       }
       const body = inviteBody.parse(await readBody(c));
-      const token = await createInvitation(pool, c.get("token"), ctx, body.email, body.role as Role);
+      const token = await createInvitation(pool, c.get("token"), ctx, body.email, body.role);
       return c.json({ link: linkTo(c, "invite", token) }, 201);
     } catch (err) {
       return failed(c, err);
@@ -439,7 +437,7 @@ export function createOzenoApp(options: OzenoAppOptions): { readonly app: Hono<{
         return ctx;
       }
       const body = memberRole.parse(await readBody(c));
-      const role = body.role === null ? null : (body.role as Role);
+      const { role } = body;
       const changed = await setMemberRole(pool, c.get("token"), ctx, c.req.param("userId"), role);
       return changed ? c.json({ ok: true }) : c.json({ error: "Member not found" }, 404);
     } catch (err) {

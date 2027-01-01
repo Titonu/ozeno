@@ -66,3 +66,15 @@ jobs:
           pnpm run lint
           pnpm run test
           pnpm run test:pg
+
+      - name: Build the web app
+        run: pnpm --filter @ozeno/web run build
+
+  image:
+    name: Docker image
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build the image
+        run: docker build --tag ozeno:ci .
