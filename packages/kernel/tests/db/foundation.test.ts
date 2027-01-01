@@ -1,5 +1,6 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { env } from "node:process";
+import { sql } from "drizzle-orm";
 import fc from "fast-check";
 import { Pool, type PoolClient } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -983,5 +984,32 @@ describe("I-FND-01 closed periods, party hierarchy and numbering stay protected"
   it("does not let the app burn journal numbers", async () => {
     const ctx = await seedCompany();
     await expect(run(ctx, "SELECT ozeno.next_number('journal')")).rejects.toThrow(/permission denied/);
+  });
+});
+
+describe("serialization failures raised inside a Drizzle query", () => {
+  const fail = sql`DO $$ BEGIN RAISE EXCEPTION 'simulated' USING ERRCODE = '40001'; END $$`;
+
+  it("re-runs the whole transaction", async () => {
+    let attempts = 0;
+    const result = await withCompanyTransaction(app, newScope(), async (db) => {
+      attempts += 1;
+      if (attempts === 1) {
+        await db.execute(fail);
+      }
+      return "committed";
+    });
+    expect([result, attempts]).toEqual(["committed", 2]);
+  });
+
+  it("gives up after the retry limit", async () => {
+    let attempts = 0;
+    await expect(
+      withCompanyTransaction(app, newScope(), async (db) => {
+        attempts += 1;
+        await db.execute(fail);
+      }),
+    ).rejects.toThrow();
+    expect(attempts).toBe(6);
   });
 });

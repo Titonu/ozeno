@@ -153,6 +153,15 @@ describe("domain errors map to HTTP without leaking SQL text", () => {
     expect(await res.json()).toEqual({ error: "A concurrent change was in progress; retry the request" });
   });
 
+  it("reads the code of a driver error that Drizzle has wrapped", async () => {
+    const wrapped = (code: string) => new Error("Failed query: select secret", { cause: Object.assign(new Error("driver"), { code }) });
+    expect((await respond(wrapped("42501"))).status).toBe(403);
+    expect((await respond(wrapped("23505"))).status).toBe(409);
+    const serialization = await respond(wrapped("40001"));
+    expect(serialization.status).toBe(409);
+    expect(await serialization.text()).not.toContain("secret");
+  });
+
   it("maps an unprovisioned company to 403 and a missing record to 404", async () => {
     expect((await respond(new WorkspaceNotFoundError())).status).toBe(403);
     expect((await respond(new RecordNotFoundError("Invoice \"x\" not found"))).status).toBe(404);

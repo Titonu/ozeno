@@ -9,7 +9,7 @@ import {
   TenantIsolationError,
   UnbalancedEntryError,
 } from "@ozeno/kernel";
-import { RecordNotFoundError, ScopeError, WorkspaceNotFoundError } from "@ozeno/kernel/db";
+import { RecordNotFoundError, ScopeError, WorkspaceNotFoundError, sqlstateOf } from "@ozeno/kernel/db";
 import { NotSignedInError } from "./auth.js";
 import { PasswordPolicyError, UnsupportedPasswordParamsError } from "./password.js";
 import {
@@ -26,15 +26,6 @@ import { InvalidPurchaseOrderStateError, OverReceiptError, PurchaseOrderError, T
 
 const CONFLICT_MESSAGE = "The request conflicts with existing data";
 const CONCURRENT_MESSAGE = "A concurrent change was in progress; retry the request";
-
-/** PostgreSQL SQLSTATE of a driver error, if the error carries one (duck-typed: no SQL text is read). */
-function sqlstateOf(err: unknown): string | undefined {
-  if (typeof err !== "object" || err === null || !("code" in err)) {
-    return undefined;
-  }
-  const code = (err as { code: unknown }).code;
-  return typeof code === "string" && code.length === 5 ? code : undefined;
-}
 
 export function mapDomainError(c: Context, err: unknown): Response {
   if (err instanceof SyntaxError) {

@@ -55,6 +55,10 @@ describe("I-AUTH-07: invitations", () => {
     expect(await login("new@x.test", OTHER)).toBe(401);
   });
 
+  it("answers 409 when the email already belongs to a member", async () => {
+    expect((await post("/api/v1/invitations", { email: "owner@a.test", role: "viewer" }, ownerA, A)).status).toBe(409);
+  });
+
   it("gives an existing account nothing without its own session, and never changes its password", async () => {
     await createUser(test, "has@x.test", PASSWORD);
     const token = await invite("has@x.test", ownerB, B);
