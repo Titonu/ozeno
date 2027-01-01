@@ -9,7 +9,7 @@ const COLOUR = /#[0-9a-f]{3,8}\b|\b(?:rgba?|hsla?|oklch|oklab|lab|lch|color|colo
 describe("I-UI-06: Jade and Indigo each mean one thing", () => {
   it.each([
     ["--oz-truth", /^\.oz-(state|notice)--posted$/],
-    ["--oz-agent", /^\.oz-(state|notice)--proposed$/],
+    ["--oz-agent", /^\.oz-((state|notice)--)?proposed$/],
   ])("%s is used only by its own state", (token, allowed) => {
     const users = rules.filter((rule) => rule.body.includes(token)).flatMap((rule) => rule.selector.split(/,\s*/));
     expect(users.length).toBeGreaterThan(0);

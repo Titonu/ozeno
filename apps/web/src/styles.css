@@ -24,7 +24,9 @@ body {
 
 h1,
 h2,
-p {
+h3,
+p,
+blockquote {
   margin: 0;
 }
 
@@ -121,6 +123,10 @@ code,
 }
 
 .oz-nav {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--oz-space-2);
   min-height: 36px;
   padding: 0 var(--oz-space-3);
   border: 0;
@@ -202,6 +208,10 @@ code,
   max-width: 400px;
   margin: 0 auto;
   padding: 16vh var(--oz-space-4) var(--oz-space-8);
+}
+
+.oz-form > .oz-field {
+  max-width: 400px;
 }
 
 .oz-form {
@@ -509,6 +519,17 @@ select {
   font-weight: 600;
 }
 
+.oz-table .oz-wrap {
+  min-width: 260px;
+  padding-block: var(--oz-space-2);
+  white-space: normal;
+}
+
+.oz-table-name {
+  margin-bottom: var(--oz-space-2);
+  font-weight: 600;
+}
+
 .oz-table .oz-cellmark {
   width: 34px;
   padding-right: 0;
@@ -531,6 +552,190 @@ select {
 [data-density="compact"] .oz-table .oz-btn {
   font-size: var(--oz-text-dense);
   line-height: 18px;
+}
+
+/* A value an agent suggests, until someone approves it */
+.oz-proposed {
+  display: inline-block;
+  padding: 1px 7px;
+  border: 1.5px dashed var(--oz-agent);
+  border-radius: var(--oz-radius-mark);
+  background: var(--oz-agent-tint);
+  color: var(--oz-ink);
+  font-weight: 500;
+}
+
+/* Every change of a proposal, one line each */
+.oz-changes {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.oz-changes th,
+.oz-changes td {
+  padding: var(--oz-space-2) var(--oz-space-4);
+  text-align: left;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+
+.oz-changes thead th {
+  color: var(--oz-muted);
+  font-weight: 400;
+}
+
+.oz-changes tbody th {
+  padding-top: var(--oz-space-3);
+  font-weight: 600;
+}
+
+.oz-changes td {
+  border-top: 1px solid var(--oz-line);
+}
+
+.oz-changes .oz-num {
+  width: 32%;
+  min-width: 96px;
+  text-align: right;
+}
+
+/* Approvals: what waits beside the one being decided, or above it when there is no room */
+.oz-approvals {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--oz-space-8);
+}
+
+.oz-approvals > * {
+  min-width: 0;
+}
+
+.oz-approvals > .oz-inbox {
+  flex: 1 1 260px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--oz-space-6);
+}
+
+.oz-approvals > .oz-decision {
+  flex: 3 1 480px;
+}
+
+.oz-content .oz-proposal {
+  gap: var(--oz-space-5);
+}
+
+.oz-inbox ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border-bottom: 1px solid var(--oz-line);
+}
+
+.oz-item {
+  display: flex;
+  gap: var(--oz-space-3);
+  width: 100%;
+  padding: var(--oz-space-3);
+  border: 0;
+  border-top: 1px solid var(--oz-line);
+  background: transparent;
+  color: var(--oz-ink);
+  font: inherit;
+  text-align: left;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.oz-item:hover,
+.oz-item[aria-current] {
+  background: var(--oz-sunken);
+}
+
+.oz-item:focus-visible {
+  outline-offset: -2px;
+}
+
+.oz-item .oz-state {
+  align-self: flex-start;
+  margin-top: 2px;
+}
+
+.oz-item strong,
+.oz-item small {
+  display: block;
+}
+
+.oz-item > span:last-child {
+  min-width: 0;
+}
+
+.oz-clip {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.oz-item strong {
+  font-weight: 600;
+}
+
+.oz-quote {
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+}
+
+.oz-bar {
+  position: sticky;
+  bottom: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--oz-space-3);
+  padding: var(--oz-space-4) 0;
+  border-top: 1px solid var(--oz-line);
+  background: var(--oz-surface);
+}
+
+.oz-bar .oz-field {
+  flex: 1 1 240px;
+}
+
+.oz-bar .oz-muted {
+  align-self: center;
+}
+
+/* Options that can be chosen together */
+.oz-checks {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+  gap: var(--oz-space-2) var(--oz-space-5);
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.oz-checks legend {
+  margin-bottom: var(--oz-space-2);
+  padding: 0;
+  font-weight: 600;
+}
+
+.oz-checks label {
+  display: flex;
+  align-items: center;
+  gap: var(--oz-space-2);
+  min-height: 28px;
+}
+
+.oz-checks input {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--oz-ink);
 }
 
 @media (max-width: 900px) {

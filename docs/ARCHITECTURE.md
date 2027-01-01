@@ -16,7 +16,7 @@
 | Runtime MCP server and generated tools | Planned (the API lists 24 compiled definitions only) |
 | Background queues (`PgBoss` / `DBOS`) | Planned |
 | `pgvector`, `tsvector` search | Planned |
-| AI proposals: agent tokens, recorded previews, approval by re-running | API built (`0007_proposals.sql`, `packages/kernel/src/db/proposals.ts`); web screens planned |
+| AI proposals: agent tokens, recorded previews, approval by re-running | Built (`0007_proposals.sql`, `packages/kernel/src/db/proposals.ts`, `apps/web/src/screens/Approvals.tsx`) |
 | Autopilot governance, SSO, two-factor, email delivery | Planned |
 | Drizzle-generated migrations | Not used: migrations are hand-written SQL; Drizzle is the query layer |
 
@@ -43,7 +43,7 @@ Business modules define their rules as pure TypeScript functions and `Zenblock` 
   - An agent submits a registered action and its input. The server runs it after a `SAVEPOINT`, checks the commit-time rules, records every row change with database triggers, and rolls it back.
   - On approval the same action runs again as the person who approved. It commits only if its changes equal the preview; otherwise nothing is saved and a new preview is shown.
   - Any new business table needs the `record_change` trigger in its migration and a rule in `apps/server/src/tables.ts`. Tests fail without them.
-  - Planned: the web screens, in **Zenith Indigo** (`--oz-agent`) until the commit and **Ozeno Jade** (`--oz-truth`) after it, and `Autopilot`.
+  - The Approvals screen shows each recorded change, in **Zenith Indigo** (`--oz-agent`) until the commit. **Ozeno Jade** (`--oz-truth`) appears after it, and only when the action posted to the ledger. `Autopilot` is planned.
 - **Planned — Omnichannel Record Timeline & Message Bus (`record_messages` + `ChannelEnvelope`):** Every `Zenblock` record inherits an inline contextual thread (`Public Reply` vs. `Internal Note`) + immutable `audit_events`. External channels (Email, WhatsApp Business, Magic-Link Portal/Widget) and internal notifications (Slack/Teams) plug into one normalized bus — eliminating bloated standalone chat clones.
 
 ---

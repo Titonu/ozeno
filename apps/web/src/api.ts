@@ -225,6 +225,62 @@ export interface InvitationInfoDto {
   readonly hasAccount: boolean;
 }
 
+export type ProposalStatus = "pending" | "approved" | "rejected" | "withdrawn" | "expired";
+
+export interface ProposalDto {
+  readonly id: string;
+  readonly action: string;
+  readonly title: string;
+  readonly module: string;
+  readonly agent: { readonly id: string; readonly name: string };
+  /** The agent's own words, or null. */
+  readonly reason: string | null;
+  readonly status: ProposalStatus;
+  readonly createdAt: string;
+  readonly expiresAt: string;
+  readonly decidedBy: string | null;
+  readonly decidedAt: string | null;
+  readonly decisionReason: string | null;
+}
+
+/** One row the action would change. Values are text, exactly as PostgreSQL recorded them. */
+export interface PreviewChangeDto {
+  readonly module: string;
+  readonly table: string;
+  readonly operation: "insert" | "update" | "delete";
+  readonly record: Readonly<Record<string, string | null>>;
+  readonly fields: readonly { readonly field: string; readonly before: string | null; readonly after: string | null }[];
+  /** Costs in this row that the reader may not see. */
+  readonly hiddenFields: number;
+}
+
+export interface ProposalDetailDto extends ProposalDto {
+  readonly input: unknown;
+  readonly preview: {
+    readonly version: number;
+    readonly createdAt: string;
+    readonly changes: readonly PreviewChangeDto[];
+    /** Rows the reader may not see. */
+    readonly hiddenChanges: number;
+  };
+}
+
+/** The list, pending first. `more` is true when the server left older ones out. */
+export interface ProposalsResponse {
+  readonly proposals: readonly ProposalDto[];
+  readonly more: boolean;
+}
+
+export interface AgentDto {
+  readonly id: string;
+  readonly name: string;
+  readonly permissions: readonly string[];
+  readonly createdBy: string;
+  readonly createdAt: string;
+  readonly expiresAt: string;
+  readonly status: "active" | "expired" | "revoked";
+}
+
 export interface McpToolDto {
   readonly name: string;
   readonly resource: string;
@@ -238,11 +294,14 @@ export interface McpToolsResponse {
 
 export class ApiError extends Error {
   readonly status: number;
+  /** The new preview, when an approval was refused because the result would differ. */
+  readonly proposal: ProposalDetailDto | undefined;
 
-  constructor(message: string, status: number) {
+  constructor(message: string, status: number, proposal?: ProposalDetailDto) {
     super(message);
     this.name = "ApiError";
     this.status = status;
+    this.proposal = proposal;
   }
 }
 
@@ -290,7 +349,7 @@ async function apiRequest<T>(path: string, init?: RequestInit): Promise<T> {
       typeof (parsed as { error?: unknown }).error === "string"
         ? (parsed as { error: string }).error
         : `Request failed (HTTP ${res.status})`;
-    throw new ApiError(errorMessage, res.status);
+    throw new ApiError(errorMessage, res.status, (parsed as { proposal?: ProposalDetailDto } | null | undefined)?.proposal);
   }
   if (parsed === undefined) {
     throw new Error(`Invalid or empty JSON response (HTTP ${res.status})`);
@@ -344,6 +403,45 @@ export function setMemberRole(userId: string, role: Role | null): Promise<unknow
 
 export function createResetLink(userId: string): Promise<{ readonly link: string }> {
   return apiRequest(`/api/v1/members/${encodeURIComponent(userId)}/reset-link`, { method: "POST", body: JSON.stringify({}) });
+}
+
+export function fetchProposals(): Promise<ProposalsResponse> {
+  return apiRequest("/api/v1/proposals");
+}
+
+export function fetchProposal(id: string): Promise<ProposalDetailDto> {
+  return apiRequest(`/api/v1/proposals/${encodeURIComponent(id)}`);
+}
+
+export type ApprovalOutcome = { readonly status: "approved" } | { readonly status: "changed"; readonly proposal: ProposalDetailDto };
+
+/** Approves the preview the person saw. If the result would differ now, nothing is saved and the new preview comes back. */
+export async function approveProposal(id: string, version: number): Promise<ApprovalOutcome> {
+  try {
+    await apiRequest(`/api/v1/proposals/${encodeURIComponent(id)}/approve`, { method: "POST", body: JSON.stringify({ version }) });
+    return { status: "approved" };
+  } catch (err) {
+    if (err instanceof ApiError && err.proposal !== undefined) {
+      return { status: "changed", proposal: err.proposal };
+    }
+    throw err;
+  }
+}
+
+export function rejectProposal(id: string, reason: string | undefined): Promise<unknown> {
+  return apiRequest(`/api/v1/proposals/${encodeURIComponent(id)}/reject`, { method: "POST", body: JSON.stringify({ reason }) });
+}
+
+export function fetchAgents(): Promise<{ readonly agents: readonly AgentDto[] }> {
+  return apiRequest("/api/v1/agents");
+}
+
+export function createAgent(name: string, permissions: readonly string[]): Promise<{ readonly id: string; readonly token: string }> {
+  return apiRequest("/api/v1/agents", { method: "POST", body: JSON.stringify({ name, permissions }) });
+}
+
+export function revokeAgent(id: string): Promise<unknown> {
+  return apiRequest(`/api/v1/agents/${encodeURIComponent(id)}/revoke`, { method: "POST", body: JSON.stringify({}) });
 }
 
 /** Fills sections the server omitted for this role with empty values, so screens render uniformly. */

@@ -5,61 +5,64 @@ import {
   fetchDashboard,
   fetchMcpTools,
   fetchMe,
+  fetchProposals,
   logout,
   setScope,
   withDefaults,
   type DashboardData,
   type MeResponse,
   type McpToolDto,
+  type ProposalsResponse,
   type Scope,
 } from "./api";
 import { ACTION_UNCERTAIN, errorText, UNREACHABLE } from "./errors";
 import { usePreference } from "./preferences";
 import { Accounting } from "./screens/Accounting";
+import { Agents } from "./screens/Agents";
 import { AgentTools } from "./screens/AgentTools";
+import { Approvals } from "./screens/Approvals";
 import { Inventory } from "./screens/Inventory";
 import { LinkPage, readLink } from "./screens/LinkPage";
 import { Login } from "./screens/Login";
 import { Members } from "./screens/Members";
 import { Purchasing } from "./screens/Purchasing";
 import { Sales } from "./screens/Sales";
-import type { ScreenProps } from "./screens/shared";
+import type { Message, ScreenProps } from "./screens/shared";
 import { Today } from "./screens/Today";
 import { inWords } from "./status";
 import { Button } from "./ui/Button";
 import { Choice } from "./ui/Choice";
 import { Notice } from "./ui/Notice";
 
-type WorkspaceId = "today" | "accounting" | "sales" | "inventory" | "purchasing" | "agent-tools" | "members";
+type WorkspaceId = "today" | "approvals" | "accounting" | "sales" | "inventory" | "purchasing" | "agents" | "agent-tools" | "members";
 
 interface WorkspaceDefinition {
   readonly id: WorkspaceId;
   readonly label: string;
-  /** The permission needed to see it; null means any signed-in user. */
-  readonly permission: string | null;
+  /** Any one of these permissions lets a person see it; null means any signed-in user. */
+  readonly permissions: readonly string[] | null;
   /** The screen, when it needs only the company's data. */
   readonly Screen?: ComponentType<ScreenProps>;
 }
 
 /** The menu, in order. */
 const WORKSPACES: readonly WorkspaceDefinition[] = [
-  { id: "today", label: "Today", permission: null, Screen: Today },
-  { id: "accounting", label: "Accounting", permission: "accounting:read", Screen: Accounting },
-  { id: "sales", label: "Sales", permission: "crm:read", Screen: Sales },
-  { id: "inventory", label: "Inventory", permission: "inventory:read", Screen: Inventory },
-  { id: "purchasing", label: "Purchasing", permission: "purchase:read", Screen: Purchasing },
-  { id: "agent-tools", label: "Agent tools", permission: null },
-  { id: "members", label: "Members", permission: "members:manage" },
+  { id: "today", label: "Today", permissions: null, Screen: Today },
+  // What it takes to run an action, so to approve one. Someone who can only read has nothing to decide.
+  { id: "approvals", label: "Approvals", permissions: ["crm:write", "crm:invoice", "purchase:receive", "purchase:write"] },
+  { id: "accounting", label: "Accounting", permissions: ["accounting:read"], Screen: Accounting },
+  { id: "sales", label: "Sales", permissions: ["crm:read"], Screen: Sales },
+  { id: "inventory", label: "Inventory", permissions: ["inventory:read"], Screen: Inventory },
+  { id: "purchasing", label: "Purchasing", permissions: ["purchase:read"], Screen: Purchasing },
+  { id: "agents", label: "Agents", permissions: ["members:manage"] },
+  { id: "agent-tools", label: "Agent tools", permissions: null },
+  { id: "members", label: "Members", permissions: ["members:manage"] },
 ];
 
 const DENSITIES: Readonly<Record<GridDensity, string>> = { compact: "Compact", default: "Default", comfortable: "Comfortable" };
 const THEMES: Readonly<Record<ThemeMode, string>> = { light: "Light", dark: "Dark" };
 
-interface Message {
-  readonly state?: "posted" | "stopped";
-  readonly title: string;
-  readonly detail?: string;
-}
+const NO_PROPOSALS: ProposalsResponse = { proposals: [], more: false };
 
 const stopped = (title: string): Message => ({ state: "stopped", title });
 
@@ -69,6 +72,7 @@ export function App() {
   const [active, setActive] = useState<WorkspaceId>("today");
   const [data, setData] = useState<DashboardData | null>(null);
   const [mcpTools, setMcpTools] = useState<readonly McpToolDto[]>([]);
+  const [proposals, setProposals] = useState(NO_PROPOSALS);
   const [busy, setBusy] = useState(false);
   const [link, setLink] = useState(() => readLink(window.location.hash));
   const [me, setMe] = useState<MeResponse | null>(null);
@@ -89,6 +93,7 @@ export function App() {
     // Never show one company's figures under another company's name, also when an answer comes late.
     latestLoad.current += 1;
     setData(null);
+    setProposals(NO_PROPOSALS);
     setAccessDenied(false);
     setLoadFailed(false);
     setScope(next);
@@ -107,12 +112,13 @@ export function App() {
     const load = latestLoad.current;
     setLoadFailed(false);
     try {
-      const [dash, mcp] = await Promise.all([fetchDashboard(), fetchMcpTools()]);
+      const [dash, mcp, proposed] = await Promise.all([fetchDashboard(), fetchMcpTools(), fetchProposals()]);
       if (load !== latestLoad.current) {
         return false;
       }
       setData(withDefaults(dash));
       setMcpTools(mcp.tools);
+      setProposals(proposed);
       setAccessDenied(false);
       return true;
     } catch (err) {
@@ -160,17 +166,44 @@ export function App() {
     }
   }, [me, scope, loadAll]);
 
+  /** Agents submit at any time, so the list is read again when a person comes back to the page. */
+  const refreshProposals = useCallback(async () => {
+    const load = latestLoad.current;
+    try {
+      const latest = await fetchProposals();
+      if (load === latestLoad.current) {
+        setProposals(latest);
+      }
+    } catch {
+      // The list on screen stays. Opening or deciding a proposal reports its own errors.
+    }
+  }, []);
+
+  useEffect(() => {
+    if (me === null || scope === undefined) {
+      return;
+    }
+    const onFocus = () => void refreshProposals();
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
+  }, [me, scope, refreshProposals]);
+
+  /** Reloads the data after something was saved, then says what was done. */
+  const showSaved = async (done: string, posts: boolean) => {
+    const fresh = await loadAll();
+    setMessage({
+      title: done,
+      ...(posts ? { state: "posted" } : {}),
+      ...(fresh ? {} : { detail: "This page could not be refreshed, so it may show old figures. Reload it before you do anything else." }),
+    });
+  };
+
   const runAction = async (done: string, action: () => Promise<unknown>, posts: boolean) => {
     setBusy(true);
     setMessage(null);
     try {
       await action();
-      const fresh = await loadAll();
-      setMessage({
-        title: done,
-        ...(posts ? { state: "posted" } : {}),
-        ...(fresh ? {} : { detail: "This page could not be refreshed, so it may show old figures. Reload it before you do anything else." }),
-      });
+      await showSaved(done, posts);
     } catch (err) {
       setMessage(stopped(errorText(err, ACTION_UNCERTAIN)));
     } finally {
@@ -187,7 +220,7 @@ export function App() {
     (m) => scope !== undefined && m.tenantId === scope.tenantId && m.companyId === scope.companyId,
   );
   const can = (permission: string) => currentMembership?.permissions.includes(permission) ?? false;
-  const visible = (workspace: WorkspaceDefinition) => workspace.permission === null || can(workspace.permission);
+  const visible = (workspace: WorkspaceDefinition) => workspace.permissions === null || workspace.permissions.some(can);
   const scopeIndex =
     me === null || scope === undefined
       ? -1
@@ -196,6 +229,7 @@ export function App() {
   const openPage = (id: WorkspaceId) => {
     setActive(id);
     setMessage(null);
+    void refreshProposals();
   };
 
   const handleSignOut = async () => {
@@ -232,6 +266,9 @@ export function App() {
   }
 
   const Screen = activeWorkspace.Screen;
+  const waiting = proposals.proposals.filter((proposal) => proposal.status === "pending").length;
+  const waitingCount = `${waiting}${proposals.more && waiting === proposals.proposals.length ? "+" : ""}`;
+  const company = `${scope?.tenantId}|${scope?.companyId}`;
   const screenProps = { can, busy, run: (done: string, action: () => Promise<unknown>, posts = false) => void runAction(done, action, posts) };
 
   return (
@@ -242,6 +279,12 @@ export function App() {
           {WORKSPACES.filter(visible).map((item) => (
             <button key={item.id} type="button" className="oz-nav" aria-current={active === item.id ? "page" : undefined} onClick={() => openPage(item.id)}>
               {item.label}
+              {item.id === "approvals" && waiting > 0 && (
+                <span className="tabular-nums">
+                  {waitingCount}
+                  <span className="oz-sr"> waiting</span>
+                </span>
+              )}
             </button>
           ))}
         </div>
@@ -276,8 +319,13 @@ export function App() {
           {message !== null && <Notice {...message} onDismiss={() => setMessage(null)} />}
           {data !== null ? (
             <>
+              {active === "today" && waiting > 0 && (
+                <Notice state="proposed" title={waiting === 1 ? "1 proposal waits for your decision" : `${waitingCount} proposals wait for your decision`} detail="Open Approvals to check what would change." />
+              )}
               {Screen !== undefined && <Screen data={data} {...screenProps} />}
-              {active === "members" && <Members key={`${scope?.tenantId}|${scope?.companyId}`} onError={showError} onDone={showDone} />}
+              {active === "approvals" && <Approvals key={company} data={data} list={proposals} onMessage={setMessage} onSaved={showSaved} onStale={refreshProposals} />}
+              {active === "agents" && <Agents key={company} onError={showError} onDone={showDone} />}
+              {active === "members" && <Members key={company} onError={showError} onDone={showDone} />}
               {active === "agent-tools" && <AgentTools tools={mcpTools} />}
             </>
           ) : scope === undefined ? (

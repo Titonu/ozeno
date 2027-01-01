@@ -5,6 +5,8 @@ export interface Column<Row> {
   readonly head: string;
   /** Right-aligned figures. */
   readonly num?: boolean;
+  /** Long text that breaks over lines instead of widening the table. */
+  readonly wrap?: boolean;
   readonly cell: (row: Row) => ReactNode;
   readonly total?: ReactNode;
 }
@@ -23,7 +25,7 @@ interface LedgerTableProps<Row> {
 
 /** Figures right, state first, totals under an ink line. Scrolls inside its own frame. */
 export function LedgerTable<Row>({ label, columns, rows, rowKey, mark, empty }: LedgerTableProps<Row>) {
-  const align = (column: Column<Row>) => (column.num === true ? "oz-num" : undefined);
+  const align = (column: Column<Row>) => (column.num === true ? "oz-num" : column.wrap === true ? "oz-wrap" : undefined);
   const hasTotals = rows.length > 0 && columns.some((column) => column.total !== undefined);
   return (
     <div className="oz-sheet" role="region" aria-label={label} tabIndex={0}>
