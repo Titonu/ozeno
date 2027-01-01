@@ -4,11 +4,13 @@ import { computeStockAvailability } from "@ozeno/inventory";
 import { computeWeightedPipeline } from "@ozeno/crm";
 import { listOpportunities, listSalesOrders, listStageEvents, loadStages } from "@ozeno/crm/pg";
 import { listPurchaseOrders } from "@ozeno/purchase/pg";
-import { loadInventoryState } from "@ozeno/inventory/pg";
+import { loadInventoryState, loadValuationAccounts } from "@ozeno/inventory/pg";
 import { verifyAuditChain } from "@ozeno/kernel";
 import { withoutInventoryCosts, withoutPurchaseCost } from "./costs.js";
+import { needsSetup } from "./setup.js";
 import {
   getCompany,
+  listFiscalPeriods,
   loadAccounts,
   loadAuditChain,
   loadJournalEntries,
@@ -40,6 +42,7 @@ export async function readDashboard(
     currency: company.functionalCurrency,
     scale: company.scale,
     mcpToolCount,
+    needsSetup: await needsSetup(db, ctx),
   };
 
   if (can(...PARTY_READ_PERMISSIONS)) {
@@ -62,11 +65,13 @@ export async function readDashboard(
     const invoices = await listInvoices(db, ctx);
     const numbers = await loadInvoiceNumbers(db, ctx);
     out["accounts"] = await loadAccounts(db, ctx);
+    out["fiscalPeriods"] = await listFiscalPeriods(db, ctx);
     out["invoices"] = invoices.map((invoice) => {
       const number = numbers.get(invoice.id);
       return number === undefined ? invoice : { ...invoice, number: number.toString() };
     });
     out["journalEntries"] = journalEntries;
+    out["stockInterimAccountId"] = (await loadValuationAccounts(db, ctx))?.stockInterimAccountId;
     out["trialBalance"] = computeTrialBalance(journalEntries);
     out["auditChain"] = auditChain.map(({ payload: _payload, tenantId: _tenant, companyId: _company, ...event }) => event);
     out["auditChainValid"] = verifyAuditChain(auditChain);
@@ -74,20 +79,24 @@ export async function readDashboard(
 
   if (can("inventory:read")) {
     const inventory = await loadInventoryState(db, ctx);
+    const holders = new Set(inventory.locations.map((loc) => loc.parentLocationId));
     const activeInternalLocations = inventory.locations.filter((loc) => loc.type === "internal" && loc.isActive);
     out["inventory"] = can("accounting:read") ? inventory : withoutInventoryCosts(inventory);
-    out["inventoryAvailability"] = inventory.products.flatMap((product) =>
-      activeInternalLocations.map((loc) => ({
-        productId: product.id,
-        sku: product.sku,
-        name: product.name,
-        costingMethod: product.costingMethod,
-        locationId: loc.id,
-        locationCode: loc.code,
-        locationName: loc.name,
-        ...computeStockAvailability(inventory.moves, inventory.reservations, ctx.tenantId, ctx.companyId, product.id, loc.id),
-      })),
-    );
+    out["inventoryAvailability"] = inventory.products
+      .flatMap((product) =>
+        activeInternalLocations.map((loc) => ({
+          productId: product.id,
+          sku: product.sku,
+          name: product.name,
+          costingMethod: product.costingMethod,
+          locationId: loc.id,
+          locationCode: loc.code,
+          locationName: loc.name,
+          ...computeStockAvailability(inventory.moves, inventory.reservations, ctx.tenantId, ctx.companyId, product.id, loc.id),
+        })),
+      )
+      // A warehouse keeps its stock in the places inside it, so an empty row of its own says nothing.
+      .filter((row) => !holders.has(row.locationId) || row.onHand !== "0" || row.reserved !== "0");
   }
 
   if (can("purchase:read")) {

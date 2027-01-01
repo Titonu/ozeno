@@ -29,6 +29,8 @@ export interface PostingSettingsView {
   readonly accounts: PostingAccounts;
   readonly fxGainAccountId: string | undefined;
   readonly fxLossAccountId: string | undefined;
+  readonly salesAccountId: string | undefined;
+  readonly openingBalanceAccountId: string | undefined;
 }
 
 /** Canonical decimal text: trailing fractional zeros removed (so "2.000000" and "2" compare equal). */
@@ -56,12 +58,20 @@ export async function loadLedger(db: OzenoDb, ctx: Scope): Promise<Ledger> {
 }
 
 export async function loadPostingSettings(db: OzenoDb, ctx: Scope): Promise<PostingSettingsView> {
+  const settings = await findPostingSettings(db, ctx);
+  if (settings === undefined) {
+    throw new SubledgerError("Posting settings have not been saved for this company");
+  }
+  return settings;
+}
+
+export async function findPostingSettings(db: OzenoDb, ctx: Scope): Promise<PostingSettingsView | undefined> {
   const [row] = await db
     .select()
     .from(postingSettings)
     .where(and(eq(postingSettings.tenantId, ctx.tenantId), eq(postingSettings.companyId, ctx.companyId)));
   if (row === undefined) {
-    throw new SubledgerError("Posting settings have not been saved for this company");
+    return undefined;
   }
   return {
     accounts: {
@@ -72,6 +82,8 @@ export async function loadPostingSettings(db: OzenoDb, ctx: Scope): Promise<Post
     },
     fxGainAccountId: row.fxGainAccountId ?? undefined,
     fxLossAccountId: row.fxLossAccountId ?? undefined,
+    salesAccountId: row.salesAccountId ?? undefined,
+    openingBalanceAccountId: row.openingBalanceAccountId ?? undefined,
   };
 }
 

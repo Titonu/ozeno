@@ -16,11 +16,13 @@
 - **Row-level security.** The application connects as `ozeno_app`, which is neither a superuser nor `BYPASSRLS`. Every company-scoped table is forced under RLS, and a request with no scope sees nothing.
 - **Sign-in and roles.** Local email and password accounts (scrypt), HttpOnly `SameSite=Strict` session cookies, five fixed roles (owner, accountant, sales, warehouse, viewer). Every command and read declares the permissions it needs, and the server refuses anything undeclared. Owners invite members with one-time links, so nobody sets another person's password. Responses omit fields the role cannot read.
 - **Accounting:** invoices and bills, payments and settlements, bank statement import and reconciliation, multi-currency invoices and FX gain or loss.
+- **Company setup:** the owner of a new company picks the first month of the fiscal year and names the warehouse. That opens 12 periods and adds a short chart of accounts, the usual deal stages and the stock locations, in one transaction.
+- **Everyday records:** contacts, products, accounts and fiscal periods, added and changed in the web app. Records are made inactive, never deleted.
 - **CRM and sales:** pipeline stages, opportunities with an audit trail of stage changes, sales orders that convert to posted invoices.
 - **Inventory and purchasing:** FIFO, average-cost and standard-cost valuation with purchase price variance, transfers, stock reservations, reorder rules, purchase orders, goods receipts, and three-way matched vendor bills.
 - **AI proposals.** An owner gives an external agent a token with chosen permissions. The agent can read and propose, never write or approve. The server runs the proposed action and rolls it back to record its exact changes, a person approves them, and the server runs it again and commits only if the changes are the same.
-- **HTTP API:** a dashboard snapshot, four actions (advance an opportunity, invoice and post an order, receive a purchase line, match and post a bill), and a health check that reports PostgreSQL status.
-- **Web app:** a dashboard over the workspace, with the four actions, an Approvals screen that shows every change a proposal would make, and an Agents screen where owners create and revoke agents.
+- **HTTP API:** a dashboard snapshot, one route that runs every action (`POST /api/v1/actions/:name`: company setup, contacts, products, accounts, periods, moving a deal, invoicing an order, receiving and billing a purchase), the same actions for agents to propose, and a health check that reports PostgreSQL status.
+- **Web app:** screens for sales, inventory, purchasing, contacts, accounting and settings, with the same actions, an Approvals screen that shows every change a proposal would make, and an Agents screen where owners create and revoke agents.
 - **Demo data:** `seed` loads a small company through the same commands the API uses.
 
 ## What is planned, not built

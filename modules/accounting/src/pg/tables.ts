@@ -17,6 +17,8 @@ export const postingSettings = ozeno.table(
     taxReceivableAccountId: text("tax_receivable_account_id").notNull(),
     fxGainAccountId: text("fx_gain_account_id"),
     fxLossAccountId: text("fx_loss_account_id"),
+    salesAccountId: text("sales_account_id"),
+    openingBalanceAccountId: text("opening_balance_account_id"),
   },
 );
 

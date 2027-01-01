@@ -29,3 +29,34 @@ export function sqlstateOf(error: unknown): string | undefined {
   }
   return undefined;
 }
+
+/** True when a row with this id is already there: the same create was sent twice. */
+export function isDuplicateId(error: unknown): boolean {
+  let current = error;
+  for (let depth = 0; depth < MAX_CAUSE_DEPTH && typeof current === "object" && current !== null; depth++) {
+    if ("constraint" in current && typeof current.constraint === "string") {
+      return sqlstateOf(current) === "23505" && current.constraint.endsWith("_pkey");
+    }
+    current = "cause" in current ? current.cause : undefined;
+  }
+  return false;
+}
+
+/** One input field is the reason for a refusal, such as a code that is already taken. Mapped to HTTP 409. */
+export class FieldConflictError extends Error {
+  readonly field: string;
+
+  constructor(field: string, message: string) {
+    super(message);
+    this.name = "FieldConflictError";
+    this.field = field;
+  }
+}
+
+/** A contact, account or product that was made inactive and cannot be used on anything new. Mapped to HTTP 409. */
+export class InactiveRecordError extends Error {
+  constructor(what: string, name: string) {
+    super(`The ${what} "${name}" is inactive. Make it active again, or choose another`);
+    this.name = "InactiveRecordError";
+  }
+}

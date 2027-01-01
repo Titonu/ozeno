@@ -30,12 +30,11 @@ import {
   executeCommand,
   getCompany,
   type AuthorizedContext,
-  type CommandDefinition,
 } from "@ozeno/kernel/db";
 import { acceptAsNewUser, acceptAsSignedIn, changeOwnPassword, createInvitation, createPasswordReset, inspectInvitation, listInvitations, listMembers, loginUser, logoutSession, permissionsOf, redeemPasswordReset, revokeInvitation, sessionUser, setMemberRole, type SessionMembership, type SessionUser } from "./auth.js";
-import { proposalEngine } from "./actions.js";
+import { proposalEngine, runAction } from "./actions.js";
 import { AGENT_PERMISSIONS, agentByToken, createAgent, listAgents, revokeAgent, type AgentIdentity } from "./agents.js";
-import { advanceOpportunity, billAndPostOrder, invoiceAndPostOrder, receivePurchaseLine, savePurchasingSettings } from "./commands.js";
+import { savePurchasingSettings } from "./commands.js";
 import { DASHBOARD_READ_PERMISSIONS, readDashboard } from "./dashboard.js";
 import { InvalidTextError, mapDomainError } from "./errors.js";
 import { logFailure, type Log } from "./log.js";
@@ -660,27 +659,14 @@ export function createOzenoApp(options: OzenoAppOptions): { readonly app: Hono<{
     }),
   );
 
-  /* ---- Actions: each runs one command, checked against its declared permissions ---- */
-  async function action<I, R>(c: AppContext, command: CommandDefinition<I, R>, params: Record<string, string>) {
-    try {
-      const ctx = companyContext(c);
-      if (ctx instanceof Response) {
-        return ctx;
-      }
-      const body = await readBody(c);
-      const result = await executeCommand(pool, ctx, command, { ...body, ...params });
-      return c.json(toJsonSafe(result));
-    } catch (err) {
-      return failed(c, err);
-    }
-  }
+  /* ---- Actions: people run a command directly, checked against its declared permissions ---- */
+  app.post("/api/v1/actions/:name", (c) =>
+    inCompany(c, async (ctx) => c.json(toJsonSafe(await runAction(pool, ctx, c.req.param("name"), await readBody(c))))),
+  );
 
-  app.post("/api/v1/crm/opportunities/:id/advance", (c) => action(c, advanceOpportunity, { opportunityId: c.req.param("id") }));
-  app.post("/api/v1/crm/orders/:id/invoice", (c) => action(c, invoiceAndPostOrder, { orderId: c.req.param("id") }));
-  app.post("/api/v1/purchase/orders/:id/receive", (c) => action(c, receivePurchaseLine, { orderId: c.req.param("id") }));
-  app.post("/api/v1/purchase/orders/:id/bill", (c) => action(c, billAndPostOrder, { orderId: c.req.param("id") }));
-
-  app.post("/api/v1/settings/purchasing", (c) => action(c, savePurchasingSettings, {}));
+  app.post("/api/v1/settings/purchasing", (c) =>
+    inCompany(c, async (ctx) => c.json(toJsonSafe(await executeCommand(pool, ctx, savePurchasingSettings, await readBody(c))))),
+  );
 
   app.all("/api", (c) => c.json({ error: "API route not found" }, 404));
   app.all("/api/*", (c) => c.json({ error: "API route not found" }, 404));

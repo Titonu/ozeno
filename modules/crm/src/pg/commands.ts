@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import { type CurrencyCode, type Money, type SecurityContext } from "@ozeno/kernel";
-import { appendAuditRow, toDecimal, type OzenoDb } from "@ozeno/kernel/db";
+import { appendAuditRow, requireActiveAccounts, requireActiveParty, toDecimal, type OzenoDb } from "@ozeno/kernel/db";
 import { createDraftInvoice } from "@ozeno/accounting/pg";
 import type { Invoice } from "@ozeno/accounting";
 import {
@@ -108,6 +108,7 @@ export async function createOpportunity(
     probabilitySource: input.probabilitySource,
     ...(input.expectedCloseDate === undefined ? {} : { expectedCloseDate: input.expectedCloseDate }),
   };
+  await requireActiveParty(db, ctx, opportunity.partyId);
   await db.insert(opportunities).values({
     tenantId: ctx.tenantId,
     companyId: ctx.companyId,
@@ -199,6 +200,8 @@ export async function createSalesOrder(
     lines: input.lines,
     status: "draft",
   };
+  await requireActiveParty(db, ctx, input.partyId);
+  await requireActiveAccounts(db, ctx, input.lines.map((line) => line.revenueAccountId));
   await db.insert(salesOrders).values({
     tenantId: ctx.tenantId,
     companyId: ctx.companyId,

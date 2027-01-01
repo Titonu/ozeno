@@ -25,7 +25,7 @@ let cookie: string;
 const logLines: string[] = [];
 
 function advance(company: Company, targetStageId: string): Promise<Response> {
-  return call(app, "/api/v1/crm/opportunities/opp-demo-1/advance", { method: "POST", body: { targetStageId }, cookie, ...company });
+  return call(app, "/api/v1/actions/crm.opportunity.advance", { method: "POST", body: { opportunityId: "opp-demo-1", targetStageId }, cookie, ...company });
 }
 
 const read = (company: Company) => call(app, "/api/v1/dashboard", { cookie, ...company });

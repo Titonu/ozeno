@@ -43,7 +43,7 @@ import {
   valuationLayers,
   warehouses,
 } from "./tables.js";
-import { RecordNotFoundError } from "@ozeno/kernel/db";
+import { FieldConflictError, RecordNotFoundError } from "@ozeno/kernel/db";
 
 type TenantColumn = AnyPgColumn;
 
@@ -190,6 +190,38 @@ export async function saveInventorySettings(
   return saved;
 }
 
+async function requireFree(db: OzenoDb, ctx: Scope, field: "sku" | "barcode", value: string, productId: string): Promise<void> {
+  const [taken] = await db
+    .select({ id: products.id })
+    .from(products)
+    .where(and(scoped(products, ctx), eq(products[field], value)));
+  if (taken !== undefined && taken.id !== productId) {
+    throw new FieldConflictError(field, `Another product already has the ${field === "sku" ? "SKU" : "barcode"} "${value}"`);
+  }
+}
+
+/** Only these change after creation: past stock was counted in the unit and costed by the method. */
+export async function updateProduct(
+  db: OzenoDb,
+  ctx: Actor,
+  id: string,
+  changes: { readonly name?: string | undefined; readonly barcode?: string | null | undefined; readonly isActive?: boolean | undefined },
+): Promise<Product> {
+  if (typeof changes.barcode === "string") {
+    await requireFree(db, ctx, "barcode", changes.barcode, id);
+  }
+  const updated = await db
+    .update(products)
+    .set(changes)
+    .where(and(scoped(products, ctx), eq(products.id, id)))
+    .returning({ id: products.id });
+  if (updated.length !== 1) {
+    throw new RecordNotFoundError("Product not found");
+  }
+  await appendAuditRow(db, ctx, { entity: "product", recordId: id, action: "update", payload: changes });
+  return loadProduct(db, ctx, id);
+}
+
 export async function createProduct(
   db: OzenoDb,
   ctx: Actor,
@@ -223,6 +255,10 @@ export async function createProduct(
     isActive: input.isActive ?? true,
   };
   registerProduct([], product);
+  await requireFree(db, ctx, "sku", product.sku, product.id);
+  if (product.barcode !== undefined) {
+    await requireFree(db, ctx, "barcode", product.barcode, product.id);
+  }
   await db.insert(products).values({
     tenantId: ctx.tenantId,
     companyId: ctx.companyId,

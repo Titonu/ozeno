@@ -1,4 +1,4 @@
-import { and, asc, eq, or, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, or, sql } from "drizzle-orm";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import { createMoney, trimDecimalZeros, type CurrencyCode, type SecurityContext } from "@ozeno/kernel";
 import { toMinorUnits, type OzenoDb } from "@ozeno/kernel/db";
@@ -25,7 +25,7 @@ import {
   valuationLayers,
   warehouses,
 } from "./tables.js";
-import { RecordNotFoundError } from "@ozeno/kernel/db";
+import { InactiveRecordError, RecordNotFoundError } from "@ozeno/kernel/db";
 
 type TenantColumn = AnyPgColumn;
 
@@ -208,8 +208,23 @@ export async function loadInventoryState(
   };
 }
 
-/** The first active location of `type` in code order, or undefined. */
+/**
+ * Where stock goes when nobody says. Inside the company that is the stock room of its first warehouse, not
+ * the warehouse's root. Otherwise, and without a warehouse record, the first active location by code.
+ */
 export async function findDefaultLocation(db: OzenoDb, ctx: Scope, type: StockLocation["type"]): Promise<string | undefined> {
+  if (type === "internal") {
+    const [room] = await db
+      .select({ id: locations.id })
+      .from(warehouses)
+      .innerJoin(locations, and(scoped(locations, ctx), eq(locations.id, warehouses.stockLocationId), eq(locations.isActive, true)))
+      .where(and(scoped(warehouses, ctx), eq(warehouses.isActive, true)))
+      .orderBy(sql`${warehouses.code} COLLATE "C"`)
+      .limit(1);
+    if (room !== undefined) {
+      return room.id;
+    }
+  }
   const [row] = await db
     .select({ id: locations.id })
     .from(locations)
@@ -229,6 +244,18 @@ export async function loadProduct(db: OzenoDb, ctx: Scope, id: string): Promise<
     throw new RecordNotFoundError(`Product "${id}" not found`);
   }
   return loadedProduct(row, ledger, ctx);
+}
+
+/** For new documents. A stock move checks its own product. */
+export async function requireActiveProducts(db: OzenoDb, ctx: Scope, ids: readonly string[]): Promise<void> {
+  const [inactive] = await db
+    .select({ sku: products.sku, name: products.name })
+    .from(products)
+    .where(and(scoped(products, ctx), inArray(products.id, [...ids]), eq(products.isActive, false)))
+    .limit(1);
+  if (inactive !== undefined) {
+    throw new InactiveRecordError("product", `${inactive.sku} ${inactive.name}`);
+  }
 }
 
 export async function loadReorderRules(db: OzenoDb, ctx: Scope): Promise<readonly ReorderRule[]> {

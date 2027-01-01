@@ -70,6 +70,7 @@ async function provisionDemo(db: OzenoDb, ctx: SecurityContext): Promise<void> {
     apAccountId: "2100-ap",
     taxPayableAccountId: "2200-tax-out",
     taxReceivableAccountId: "1200-tax-in",
+    salesAccountId: "4000-rev",
   });
   await saveInventorySettings(db, ctx, {
     inventoryAssetAccountId: "1400-inventory",

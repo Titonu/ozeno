@@ -1,9 +1,12 @@
+import { useState } from "react";
 import { formatBps, formatMinorUnits } from "@ozeno/zenui";
-import { advanceOpportunity, convertSalesOrderToInvoice } from "../api";
+import { runAction, type OpportunityDto, type PipelineStageDto, type SalesOrderDto } from "../api";
 import { DatedAction } from "../DatedAction";
 import { moneyColumn } from "../money";
 import { inWords, statusOf } from "../status";
 import { Button } from "../ui/Button";
+import { Field } from "../ui/Field";
+import { FormPage } from "../ui/FormPage";
 import { LedgerTable } from "../ui/LedgerTable";
 import type { ScreenProps } from "./shared";
 
@@ -14,11 +17,19 @@ const CHANCE_SOURCES: ReadonlyMap<string, string> = new Map([
   ["ai_predicted", "Estimated by an agent"],
 ]);
 
-export function Sales({ data, can, busy, run }: ScreenProps) {
+export function Sales({ data, can, busy, run, onSaved }: ScreenProps) {
+  const [moving, setMoving] = useState<OpportunityDto | null>(null);
   const stages = new Map(data.pipelineStages.map((stage) => [stage.id, stage.name]));
-  const stageName = (id: string) => stages.get(id) ?? inWords(id);
+  const names = new Map(data.parties.map((party) => [party.id, party.name]));
+  const customer = (id: string) => names.get(id) ?? id;
+  const numbers = new Map(data.invoices.map((invoice) => [invoice.id, invoice.number]));
+  // A won deal is final.
+  const isWon = (deal: OpportunityDto) => data.pipelineStages.some((stage) => stage.id === deal.stageId && stage.category === "won");
   const expected = moneyColumn("Expected", data.opportunities.map((deal) => deal.expectedRevenue));
   const pipeline = data.weightedPipeline;
+  if (moving !== null) {
+    return <MoveDeal deal={moving} stages={data.pipelineStages} onSaved={onSaved} onClose={() => setMoving(null)} />;
+  }
   return (
     <>
       <h1 className="oz-title">Sales</h1>
@@ -38,25 +49,21 @@ export function Sales({ data, can, busy, run }: ScreenProps) {
           empty="No deals yet."
           columns={[
             { head: "Deal", cell: (deal) => deal.title },
-            { head: "Customer", cell: (deal) => deal.partyId },
-            { head: "Stage", cell: (deal) => stageName(deal.stageId) },
+            { head: "Customer", cell: (deal) => customer(deal.partyId) },
+            { head: "Stage", cell: (deal) => stages.get(deal.stageId) ?? deal.stageId },
+            {
+              head: "Action",
+              cell: (deal) =>
+                can("crm:write") &&
+                !isWon(deal) && (
+                  <Button aria-label={`Move ${deal.title}`} onClick={() => setMoving(deal)}>
+                    Move
+                  </Button>
+                ),
+            },
             { head: expected.head, num: true, cell: (deal) => expected.show(deal.expectedRevenue) },
             { head: "Chance", num: true, cell: (deal) => formatBps(deal.probabilityBps) },
             { head: "Chance set by", cell: (deal) => CHANCE_SOURCES.get(deal.probabilitySource) ?? inWords(deal.probabilitySource) },
-            {
-              head: "Action",
-              cell: (deal) => {
-                if (deal.stageId === "won" || !can("crm:write")) {
-                  return null;
-                }
-                const next = deal.stageId === "proposal" ? "negotiation" : "won";
-                return (
-                  <Button disabled={busy} aria-label={`Move ${deal.title} to ${stageName(next)}`} onClick={() => run(`${deal.title} moved to ${stageName(next)}`, () => advanceOpportunity(deal.id, next))}>
-                    Move to {stageName(next)}
-                  </Button>
-                );
-              },
-            },
           ]}
         />
       </section>
@@ -70,20 +77,65 @@ export function Sales({ data, can, busy, run }: ScreenProps) {
           empty="No sales orders yet."
           columns={[
             { head: "Order", cell: (order) => order.id },
-            { head: "Customer", cell: (order) => order.partyId },
+            { head: "Customer", cell: (order) => customer(order.partyId) },
             { head: "Date", cell: (order) => order.orderDate },
             { head: "Status", cell: (order) => statusOf("salesOrder", order.status).word },
-            { head: "Invoice", cell: (order) => order.invoiceId ?? "None" },
+            // Only those who can read accounting get invoice numbers.
+            ...(can("accounting:read") ? [{ head: "Invoice", cell: (order: SalesOrderDto) => (order.invoiceId === undefined ? "None" : (numbers.get(order.invoiceId) ?? "Not assigned")) }] : []),
             {
               head: "Action",
               cell: (order) =>
                 order.status === "confirmed" && can("crm:invoice") ? (
-                  <DatedAction label="Post invoice" about={order.id} dateLabel="Invoice date" busy={busy} onConfirm={(date) => run(`Invoice for ${order.id} posted`, () => convertSalesOrderToInvoice(order.id, date), true)} />
+                  <DatedAction label="Post invoice" about={order.id} dateLabel="Invoice date" busy={busy} onConfirm={(date) => run(`Invoice for ${customer(order.partyId)} posted`, () => runAction("crm.order.invoice_and_post", { orderId: order.id, issueDate: date }), true)} />
                 ) : null,
             },
           ]}
         />
       </section>
     </>
+  );
+}
+
+/** Any other stage can be chosen. A lost deal also needs the reason. */
+function MoveDeal({ deal, stages, onSaved, onClose }: { readonly deal: OpportunityDto; readonly stages: readonly PipelineStageDto[]; readonly onClose: () => void } & Pick<ScreenProps, "onSaved">) {
+  const [target, setTarget] = useState("");
+  const [reason, setReason] = useState("");
+  const stage = stages.find((candidate) => candidate.id === target);
+  const lost = stage?.category === "lost";
+  return (
+    <FormPage
+      title={`Move ${deal.title}`}
+      intro={`It is in ${stages.find((candidate) => candidate.id === deal.stageId)?.name ?? deal.stageId} now.`}
+      action="Move deal"
+      save={() => runAction("crm.opportunity.advance", { opportunityId: deal.id, targetStageId: target, ...(lost ? { lostReason: reason } : {}) })}
+      onSaved={() => onSaved(`${deal.title} moved to ${stage?.name ?? target}`)}
+      onClose={onClose}
+    >
+      {(error) => (
+        <>
+          <Field label="Stage" {...(stage?.category === "won" ? { help: "A won deal cannot be moved again." } : {})} {...error("targetStageId")}>
+            {(control) => (
+              <select {...control} required autoFocus value={target} onChange={(e) => setTarget(e.target.value)}>
+                <option value="" disabled>
+                  Choose a stage
+                </option>
+                {stages
+                  .filter((candidate) => candidate.id !== deal.stageId)
+                  .map((candidate) => (
+                    <option key={candidate.id} value={candidate.id}>
+                      {candidate.name}
+                    </option>
+                  ))}
+              </select>
+            )}
+          </Field>
+          {lost && (
+            <Field label="Why was it lost?" {...error("lostReason")}>
+              {(control) => <input {...control} required maxLength={500} value={reason} onChange={(e) => setReason(e.target.value)} />}
+            </Field>
+          )}
+        </>
+      )}
+    </FormPage>
   );
 }

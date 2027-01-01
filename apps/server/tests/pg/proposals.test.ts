@@ -156,7 +156,7 @@ describe("I-PROP-01: submitting changes no business data", () => {
   it("adds only the proposal and one agent event, for every action", async () => {
     await purchaseOrder("po-dry");
     await purchaseOrder("po-dry-bill");
-    expect((await as("owner", "/api/v1/purchase/orders/po-dry-bill/receive", { lineId: "po-dry-bill-L1", quantity: "2", receiveDate: "2026-04-08" })).status).toBe(200);
+    expect((await as("owner", "/api/v1/actions/purchase.order.receive_line", { orderId: "po-dry-bill", lineId: "po-dry-bill-L1", quantity: "2", receiveDate: "2026-04-08" })).status).toBe(200);
     await salesOrder("so-dry");
     const before = await businessState();
     const events = await chain();
@@ -217,7 +217,7 @@ describe("I-PROP-02: what is committed is what was approved", () => {
   it("commits nothing when the result would differ, shows the new preview, and then commits that one", async () => {
     await purchaseOrder("po-drift");
     const proposal = await proposed("purchase.order.receive_line", receiptOf("po-drift", "2"));
-    expect((await as("owner", "/api/v1/purchase/orders/po-drift/receive", { lineId: "po-drift-L1", quantity: "1", receiveDate: "2026-04-08" })).status).toBe(200);
+    expect((await as("owner", "/api/v1/actions/purchase.order.receive_line", { orderId: "po-drift", lineId: "po-drift-L1", quantity: "1", receiveDate: "2026-04-08" })).status).toBe(200);
     const before = [await businessState(), (await chain()).length];
     const res = await approve(proposal);
     expect(res.status).toBe(409);
@@ -262,7 +262,7 @@ describe("I-PROP-02: what is committed is what was approved", () => {
   it("keeps the proposal pending when the command now fails", async () => {
     await purchaseOrder("po-late");
     const proposal = await proposed("purchase.order.receive_line", receiptOf("po-late", "10"));
-    expect((await as("owner", "/api/v1/purchase/orders/po-late/receive", { lineId: "po-late-L1", quantity: "1", receiveDate: "2026-04-08" })).status).toBe(200);
+    expect((await as("owner", "/api/v1/actions/purchase.order.receive_line", { orderId: "po-late", lineId: "po-late-L1", quantity: "1", receiveDate: "2026-04-08" })).status).toBe(200);
     const before = await businessState();
     expect((await approve(proposal)).status).toBe(422);
     expect(await businessState()).toBe(before);
@@ -275,7 +275,7 @@ describe("I-PROP-02: what is committed is what was approved", () => {
 /** An engine with actions the product does not have, to reach rules the four real ones keep by design. */
 function engineWith(name: string, run: (db: Parameters<Parameters<typeof tx>[2]>[0], ctx: AuthorizedContext) => Promise<unknown>) {
   const command = defineCommand({ name, permissions: ["accounting:write"], input: z.object({}).strict(), run: (db, who) => run(db, who) });
-  return createProposalEngine({ actions: [defineAction(command, { title: name, module: "test" })], tables: TABLE_RULES });
+  return createProposalEngine({ actions: [defineAction(command, { title: name, module: "test", subject: async () => "Test" })], tables: TABLE_RULES });
 }
 const agentCtx = (): AuthorizedContext => ({ ...ctx, actorType: "agent", actorId: agent.id, agentId: agent.id, permissions: new Set<Permission>(AGENT_PERMISSIONS) });
 const ownerCtx = (): AuthorizedContext => ({ ...ctx, actorId: userIds["owner"] ?? "", permissions: ROLE_PERMISSIONS.owner });
@@ -384,7 +384,7 @@ describe("I-PROP-05: a token reaches exactly the agent routes", () => {
     expect(routes.size).toBeGreaterThan(25);
     const before = await businessState();
     const bodies: Record<string, unknown> = {
-      "/api/v1/purchase/orders/:id/receive": { lineId: "po-token-L1", quantity: "1", receiveDate: "2026-04-08" },
+      "/api/v1/actions/:name": { orderId: "po-token", lineId: "po-token-L1", quantity: "1", receiveDate: "2026-04-08" },
       "/api/v1/proposals/:id/approve": { version: 1 },
       "/api/v1/agents": { name: "Child", permissions: ["crm:read"] },
     };
@@ -431,9 +431,20 @@ describe("I-PROP-05: a token reaches exactly the agent routes", () => {
   it("lists each action with a JSON Schema, only for what the caller may run", async () => {
     const names = async (res: Response) => ((await res.json()) as { actions: { name: string; inputSchema: { required: string[] } }[] }).actions;
     const all = await names(await request("/api/v1/actions", { token: agent.token }));
-    expect(all.map((action) => action.name)).toEqual(["crm.opportunity.advance", "crm.order.invoice_and_post", "purchase.order.receive_line", "purchase.order.bill_and_post"]);
-    expect(all[2]?.inputSchema.required).toEqual(["orderId", "lineId", "quantity", "receiveDate"]);
-    expect((await names(await as("warehouse", "/api/v1/actions"))).map((action) => action.name)).toEqual(["purchase.order.receive_line"]);
+    expect(all.map((action) => action.name)).toEqual([
+      "crm.contact.create",
+      "crm.opportunity.advance",
+      "crm.order.invoice_and_post",
+      "purchase.contact.create",
+      "purchase.order.receive_line",
+      "purchase.order.bill_and_post",
+      "inventory.product.create",
+      "inventory.product.update",
+      "accounting.account.create",
+      "accounting.account.update",
+    ]);
+    expect(all.find((action) => action.name === "purchase.order.receive_line")?.inputSchema.required).toEqual(["orderId", "lineId", "quantity", "receiveDate"]);
+    expect((await names(await as("warehouse", "/api/v1/actions"))).map((action) => action.name)).toEqual(["purchase.order.receive_line", "inventory.product.create", "inventory.product.update"]);
     expect(await names(await as("viewer", "/api/v1/actions"))).toEqual([]);
   });
 });
@@ -447,11 +458,11 @@ describe("I-PROP-06: an agent never has more than its creator", () => {
     await purchaseOrder("po-demote");
     const input = receiptOf("po-demote");
     const actions = async () => ((await (await request("/api/v1/actions", { token: mine.token })).json()) as { actions: unknown[] }).actions.length;
-    expect(await actions()).toBe(4);
+    expect(await actions()).toBe(10);
     const role = (value: string | null) => as("owner", `/api/v1/members/${id}/role`, { role: value });
     expect((await role("sales")).status).toBe(200);
     expect((await propose({ action: "purchase.order.receive_line", input }, mine.token)).status).toBe(403);
-    expect(await actions()).toBe(2);
+    expect(await actions()).toBe(3);
     expect(await (await request("/api/v1/dashboard", { token: mine.token })).json()).not.toHaveProperty("journalEntries");
     expect((await role("viewer")).status).toBe(200);
     expect(await actions()).toBe(0);

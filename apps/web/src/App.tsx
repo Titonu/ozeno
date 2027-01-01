@@ -21,12 +21,15 @@ import { Accounting } from "./screens/Accounting";
 import { Agents } from "./screens/Agents";
 import { AgentTools } from "./screens/AgentTools";
 import { Approvals } from "./screens/Approvals";
+import { Contacts } from "./screens/Contacts";
 import { Inventory } from "./screens/Inventory";
 import { LinkPage, readLink } from "./screens/LinkPage";
 import { Login } from "./screens/Login";
 import { Members } from "./screens/Members";
 import { Purchasing } from "./screens/Purchasing";
 import { Sales } from "./screens/Sales";
+import { Settings } from "./screens/Settings";
+import { Setup } from "./screens/Setup";
 import type { Message, ScreenProps } from "./screens/shared";
 import { Today } from "./screens/Today";
 import { inWords } from "./status";
@@ -34,7 +37,7 @@ import { Button } from "./ui/Button";
 import { Choice } from "./ui/Choice";
 import { Notice } from "./ui/Notice";
 
-type WorkspaceId = "today" | "approvals" | "accounting" | "sales" | "inventory" | "purchasing" | "agents" | "agent-tools" | "members";
+type WorkspaceId = "today" | "approvals" | "accounting" | "sales" | "inventory" | "purchasing" | "contacts" | "settings" | "agents" | "agent-tools" | "members";
 
 interface WorkspaceDefinition {
   readonly id: WorkspaceId;
@@ -49,11 +52,13 @@ interface WorkspaceDefinition {
 const WORKSPACES: readonly WorkspaceDefinition[] = [
   { id: "today", label: "Today", permissions: null, Screen: Today },
   // What it takes to run an action, so to approve one. Someone who can only read has nothing to decide.
-  { id: "approvals", label: "Approvals", permissions: ["crm:write", "crm:invoice", "purchase:receive", "purchase:write"] },
+  { id: "approvals", label: "Approvals", permissions: ["crm:write", "crm:invoice", "purchase:receive", "purchase:write", "inventory:write", "accounting:write"] },
   { id: "accounting", label: "Accounting", permissions: ["accounting:read"], Screen: Accounting },
   { id: "sales", label: "Sales", permissions: ["crm:read"], Screen: Sales },
   { id: "inventory", label: "Inventory", permissions: ["inventory:read"], Screen: Inventory },
   { id: "purchasing", label: "Purchasing", permissions: ["purchase:read"], Screen: Purchasing },
+  { id: "contacts", label: "Contacts", permissions: ["crm:read", "purchase:read", "accounting:read"], Screen: Contacts },
+  { id: "settings", label: "Settings", permissions: ["accounting:write"], Screen: Settings },
   { id: "agents", label: "Agents", permissions: ["members:manage"] },
   { id: "agent-tools", label: "Agent tools", permissions: null },
   { id: "members", label: "Members", permissions: ["members:manage"] },
@@ -74,6 +79,8 @@ export function App() {
   const [mcpTools, setMcpTools] = useState<readonly McpToolDto[]>([]);
   const [proposals, setProposals] = useState(NO_PROPOSALS);
   const [busy, setBusy] = useState(false);
+  /** Changes on every click in the menu, so choosing a page again leaves an open form. */
+  const [visit, setVisit] = useState(0);
   const [link, setLink] = useState(() => readLink(window.location.hash));
   const [me, setMe] = useState<MeResponse | null>(null);
   const [authChecked, setAuthChecked] = useState(false);
@@ -228,6 +235,7 @@ export function App() {
 
   const openPage = (id: WorkspaceId) => {
     setActive(id);
+    setVisit((count) => count + 1);
     setMessage(null);
     void refreshProposals();
   };
@@ -269,7 +277,7 @@ export function App() {
   const waiting = proposals.proposals.filter((proposal) => proposal.status === "pending").length;
   const waitingCount = `${waiting}${proposals.more && waiting === proposals.proposals.length ? "+" : ""}`;
   const company = `${scope?.tenantId}|${scope?.companyId}`;
-  const screenProps = { can, busy, run: (done: string, action: () => Promise<unknown>, posts = false) => void runAction(done, action, posts) };
+  const screenProps = { can, busy, run: (done: string, action: () => Promise<unknown>, posts = false) => void runAction(done, action, posts), onSaved: (done: string) => showSaved(done, false) };
 
   return (
     <div className="oz-app">
@@ -322,7 +330,11 @@ export function App() {
               {active === "today" && waiting > 0 && (
                 <Notice state="proposed" title={waiting === 1 ? "1 proposal waits for your decision" : `${waitingCount} proposals wait for your decision`} detail="Open Approvals to check what would change." />
               )}
-              {Screen !== undefined && <Screen data={data} {...screenProps} />}
+              {active === "today" && data.needsSetup ? (
+                <Setup key={company} can={can} onSaved={screenProps.onSaved} />
+              ) : (
+                Screen !== undefined && <Screen key={`${company}|${visit}`} data={data} {...screenProps} />
+              )}
               {active === "approvals" && <Approvals key={company} data={data} list={proposals} onMessage={setMessage} onSaved={showSaved} onStale={refreshProposals} />}
               {active === "agents" && <Agents key={company} onError={showError} onDone={showDone} />}
               {active === "members" && <Members key={company} onError={showError} onDone={showDone} />}

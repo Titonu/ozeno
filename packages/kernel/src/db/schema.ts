@@ -166,6 +166,7 @@ export const proposals = ozeno.table(
     action: text("action").notNull(),
     input: text("input").notNull(),
     reason: text("reason"),
+    subject: text("subject"),
     idempotencyKey: text("idempotency_key"),
     status: text("status").notNull().default("pending"),
     decidedBy: text("decided_by"),

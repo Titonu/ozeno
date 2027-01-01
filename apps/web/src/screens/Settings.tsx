@@ -1,0 +1,278 @@
+import { useEffect, useState } from "react";
+import { formatBps } from "@ozeno/zenui";
+import { fetchPurchasingLimits, newId, runAction, savePurchasingLimits, type AccountDto, type FiscalPeriodDto, type PurchasingLimitsDto } from "../api";
+import { dayAfter, periodName } from "../dates";
+import { errorText, UNREACHABLE } from "../errors";
+import { bpsToPercent, percentToBps } from "../percent";
+import { inWords } from "../status";
+import { Button } from "../ui/Button";
+import { Field } from "../ui/Field";
+import { FormPage } from "../ui/FormPage";
+import { LedgerTable } from "../ui/LedgerTable";
+import { Notice } from "../ui/Notice";
+import { ActiveField, activeWord, changedFields, type ScreenProps } from "./shared";
+
+type Page =
+  | { readonly kind: "account"; readonly account: AccountDto | null }
+  | { readonly kind: "open-year"; readonly startDate: string }
+  | { readonly kind: "close"; readonly period: FiscalPeriodDto }
+  | { readonly kind: "limits"; readonly limits: PurchasingLimitsDto };
+
+const ACCOUNT_TYPES = ["asset", "liability", "equity", "revenue", "expense"] as const;
+
+/** Accounts and periods, and for the owner the limits supplier bills are checked against. */
+export function Settings({ data, can, onSaved }: ScreenProps) {
+  const [page, setPage] = useState<Page | null>(null);
+  const close = () => setPage(null);
+
+  if (data.needsSetup) {
+    return (
+      <>
+        <h1 className="oz-title">Settings</h1>
+        <Notice state="attention" title="This company is not set up yet" detail={can("company:configure") ? "Open Today to set it up." : "Its owner has to finish setup first."} />
+      </>
+    );
+  }
+  switch (page?.kind) {
+    case "account":
+      return <AccountForm account={page.account} onSaved={onSaved} onClose={close} />;
+    case "open-year":
+      return (
+        <FormPage
+          title="Open the next year"
+          intro={`This opens 12 monthly periods, from ${page.startDate}.`}
+          action="Open 12 periods"
+          save={() => runAction("accounting.period.open_year", { startDate: page.startDate })}
+          onSaved={() => onSaved("12 periods opened")}
+          onClose={close}
+        >
+          {() => null}
+        </FormPage>
+      );
+    case "close": {
+      const name = periodName(page.period);
+      return (
+        <FormPage
+          title={`Close ${name}?`}
+          intro="Nothing can be posted in a closed period, and it can never be opened again."
+          action={`Close ${name}`}
+          danger
+          save={() => runAction("accounting.period.close", { periodId: page.period.id })}
+          onSaved={() => onSaved(`${name} closed`)}
+          onClose={close}
+        >
+          {() => null}
+        </FormPage>
+      );
+    }
+    case "limits":
+      return <LimitsForm limits={page.limits} onSaved={onSaved} onClose={close} />;
+  }
+
+  const last = data.fiscalPeriods.at(-1);
+  const oldestOpen = data.fiscalPeriods.find((period) => period.status === "open");
+  return (
+    <>
+      <h1 className="oz-title">Settings</h1>
+      <section>
+        <div className="oz-section-head">
+          <h2 className="oz-section">Accounts</h2>
+          {can("accounting:write") && (
+            <Button kind="main" onClick={() => setPage({ kind: "account", account: null })}>
+              New account
+            </Button>
+          )}
+        </div>
+        <LedgerTable
+          label="Accounts"
+          rows={data.accounts}
+          rowKey={(account) => account.id}
+          empty="No accounts yet."
+          columns={[
+            { head: "Code", cell: (account) => account.code },
+            { head: "Name", cell: (account) => account.name },
+            { head: "Type", cell: (account) => inWords(account.type) },
+            { head: "Status", cell: (account) => activeWord(account.isActive) },
+            {
+              head: "Action",
+              cell: (account) =>
+                can("accounting:write") && (
+                  <Button aria-label={`Edit ${account.code} ${account.name}`} onClick={() => setPage({ kind: "account", account })}>
+                    Edit
+                  </Button>
+                ),
+            },
+          ]}
+        />
+      </section>
+      <section>
+        <div className="oz-section-head">
+          <h2 className="oz-section">Periods</h2>
+          {can("accounting:close_period") && last !== undefined && (
+            <Button kind="main" onClick={() => setPage({ kind: "open-year", startDate: dayAfter(last.endDate) })}>
+              Open next year
+            </Button>
+          )}
+        </div>
+        <LedgerTable
+          label="Periods"
+          rows={data.fiscalPeriods}
+          rowKey={(period) => period.id}
+          empty="No periods yet."
+          columns={[
+            { head: "Period", cell: (period) => periodName(period) },
+            { head: "Status", cell: (period) => inWords(period.status) },
+            {
+              head: "Action",
+              // Periods close in order, so only the oldest open one has the button.
+              cell: (period) =>
+                period === oldestOpen &&
+                can("accounting:close_period") && (
+                  <Button kind="danger" aria-label={`Close ${periodName(period)}`} onClick={() => setPage({ kind: "close", period })}>
+                    Close
+                  </Button>
+                ),
+            },
+          ]}
+        />
+      </section>
+      {can("company:configure") && <Limits onChange={(limits) => setPage({ kind: "limits", limits })} />}
+    </>
+  );
+}
+
+function AccountForm({ account, onSaved, onClose }: { readonly account: AccountDto | null; readonly onClose: () => void } & Pick<ScreenProps, "onSaved">) {
+  const [id] = useState(newId);
+  const [code, setCode] = useState(account?.code ?? "");
+  const [name, setName] = useState(account?.name ?? "");
+  const [type, setType] = useState("");
+  const [isActive, setIsActive] = useState(account?.isActive ?? true);
+
+  const save = async () => {
+    if (account === null) {
+      await runAction("accounting.account.create", { id, code, name, type });
+      return;
+    }
+    const changes = changedFields({ code: account.code, name: account.name, isActive: account.isActive }, { code: code.trim(), name: name.trim(), isActive });
+    if (changes !== null) {
+      await runAction("accounting.account.update", { accountId: account.id, ...changes });
+    }
+  };
+
+  return (
+    <FormPage
+      title={account === null ? "New account" : `Edit ${account.code} ${account.name}`}
+      action={account === null ? "Add account" : "Save changes"}
+      save={save}
+      onSaved={() => onSaved(`${code.trim()} ${name.trim()} ${account === null ? "added" : "saved"}`)}
+      onClose={onClose}
+    >
+      {(error) => (
+        <>
+          <Field label="Code" {...error("code")}>
+            {(control) => <input {...control} required autoFocus maxLength={20} value={code} onChange={(e) => setCode(e.target.value)} />}
+          </Field>
+          <Field label="Name" {...error("name")}>
+            {(control) => <input {...control} required maxLength={200} value={name} onChange={(e) => setName(e.target.value)} />}
+          </Field>
+          {account === null ? (
+            <Field label="Type" help="The type cannot be changed later." {...error("type")}>
+              {(control) => (
+                <select {...control} required value={type} onChange={(e) => setType(e.target.value)}>
+                  <option value="" disabled>
+                    Choose a type
+                  </option>
+                  {ACCOUNT_TYPES.map((value) => (
+                    <option key={value} value={value}>
+                      {inWords(value)}
+                    </option>
+                  ))}
+                </select>
+              )}
+            </Field>
+          ) : (
+            <ActiveField help="An inactive account cannot be used on new documents." value={isActive} onChange={setIsActive} {...error("isActive")} />
+          )}
+        </>
+      )}
+    </FormPage>
+  );
+}
+
+function Limits({ onChange }: { readonly onChange: (limits: PurchasingLimitsDto) => void }) {
+  const [limits, setLimits] = useState<PurchasingLimitsDto | null>(null);
+  const [failed, setFailed] = useState<string | null>(null);
+
+  useEffect(() => {
+    let current = true;
+    fetchPurchasingLimits().then(
+      (loaded) => current && setLimits(loaded),
+      (err: unknown) => current && setFailed(errorText(err, UNREACHABLE)),
+    );
+    return () => {
+      current = false;
+    };
+  }, []);
+
+  return (
+    <section>
+      <div className="oz-section-head">
+        <h2 className="oz-section">Purchasing limits</h2>
+        {limits !== null && (
+          <Button kind="main" onClick={() => onChange(limits)}>
+            Change limits
+          </Button>
+        )}
+      </div>
+      {failed !== null && <Notice state="stopped" title={failed} />}
+      {limits !== null && (
+        <p>
+          A supplier bill may be up to {formatBps(limits.maxPriceVarianceBps)} above or below the ordered price.{" "}
+          {limits.allowUnreceivedBilling ? "Goods can be billed before they are received." : "Goods can be billed only after they are received."}
+        </p>
+      )}
+    </section>
+  );
+}
+
+function LimitsForm({ limits, onSaved, onClose }: { readonly limits: PurchasingLimitsDto; readonly onClose: () => void } & Pick<ScreenProps, "onSaved">) {
+  const [percent, setPercent] = useState(bpsToPercent(limits.maxPriceVarianceBps));
+  const [unreceived, setUnreceived] = useState(limits.allowUnreceivedBilling);
+  const bps = percentToBps(percent);
+  return (
+    <FormPage
+      title="Purchasing limits"
+      intro="Every supplier bill is checked against its purchase order with these limits."
+      action="Save limits"
+      save={() => savePurchasingLimits({ maxPriceVarianceBps: bps ?? 0, allowUnreceivedBilling: unreceived })}
+      onSaved={() => onSaved("Purchasing limits saved")}
+      onClose={onClose}
+    >
+      {(error) => (
+        <>
+          <Field label="Price difference allowed, in percent" help="0 means the price must match exactly." {...error("maxPriceVarianceBps")}>
+            {(control) => (
+              <input
+                {...control}
+                required
+                inputMode="decimal"
+                value={percent}
+                // The browser refuses to send the form while this is set, so a typo never becomes a zero.
+                ref={(input) => input?.setCustomValidity(bps === null ? "Type a percentage from 0 to 100, with at most 2 decimals" : "")}
+                onChange={(e) => setPercent(e.target.value)}
+              />
+            )}
+          </Field>
+          <Field label="Goods not received yet" {...error("allowUnreceivedBilling")}>
+            {(control) => (
+              <select {...control} value={String(unreceived)} onChange={(e) => setUnreceived(e.target.value === "true")}>
+                <option value="false">Cannot be billed</option>
+                <option value="true">Can be billed</option>
+              </select>
+            )}
+          </Field>
+        </>
+      )}
+    </FormPage>
+  );
+}

@@ -1,6 +1,7 @@
 # Proposals — Agents Propose, People Approve — Technical Specification
 
 > **Status:** Frozen (Human Gate #1 — 2027-01-02) • **Packages:** `packages/kernel`, `apps/server`, `apps/web` (`AGPLv3`)
+> **Amended by [setup](./setup.spec.md):** people run every action through `POST /api/v1/actions/:name`, more actions can be proposed than the four named here, and each proposal records what it is about (`subject`).
 > **Depends On:** [foundation](./foundation.spec.md), [identity](./identity.spec.md), [hardening](./hardening.spec.md)
 
 ## 1. Problem

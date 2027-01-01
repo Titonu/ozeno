@@ -29,7 +29,7 @@ describe("I-AUTH-01 (no database): routes refuse anonymous callers before any wo
   });
 
   it("refuses a state change from a foreign origin or a non-JSON body before the session check", async () => {
-    const foreign = await app.request("/api/v1/crm/opportunities/opp-1/advance", {
+    const foreign = await app.request("/api/v1/actions/crm.opportunity.advance", {
       method: "POST",
       headers: { "content-type": "application/json", origin: "http://evil.example" },
       body: "{}",

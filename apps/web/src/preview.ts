@@ -3,16 +3,26 @@ import type { DashboardData, PreviewChangeDto } from "./api";
 import { inWords, statusOf, type DocumentKind } from "./status";
 
 /** The names the reader may see for recorded ids, by the kind of record. */
-export type Names = Readonly<Record<"account" | "party" | "product" | "location" | "stage" | "opportunity", ReadonlyMap<string, string>>>;
+export type Names = Readonly<Record<"account" | "party" | "product" | "location" | "stage" | "opportunity" | "purchaseLine", ReadonlyMap<string, string>>>;
+
+/** A line's id is unique only within its order, so an id used twice with different words stays an id. */
+function purchaseLineNames(data: DashboardData): ReadonlyMap<string, string> {
+  const found = new Map<string, Set<string>>();
+  for (const line of data.purchaseOrders.flatMap((order) => order.lines)) {
+    found.set(line.lineId, (found.get(line.lineId) ?? new Set()).add(line.description));
+  }
+  return new Map([...found].flatMap(([id, [only, ...others]]) => (only === undefined || others.length > 0 ? [] : [[id, only] as const])));
+}
 
 export function namesIn(data: DashboardData): Names {
   return {
     account: new Map(data.accounts.map((account) => [account.id, `${account.code} ${account.name}`])),
     party: new Map(data.parties.map((party) => [party.id, party.name])),
-    product: new Map(data.inventoryAvailability.map((item) => [item.productId, item.name])),
-    location: new Map(data.inventoryAvailability.map((item) => [item.locationId, item.locationName])),
+    product: new Map(data.inventory.products.map((product) => [product.id, product.name])),
+    location: new Map(data.inventory.locations.map((location) => [location.id, location.name])),
     stage: new Map(data.pipelineStages.map((stage) => [stage.id, stage.name])),
     opportunity: new Map(data.opportunities.map((opportunity) => [opportunity.id, opportunity.title])),
+    purchaseLine: purchaseLineNames(data),
   };
 }
 
@@ -28,6 +38,7 @@ const NAMED: Readonly<Record<string, keyof Names>> = {
   from_stage_id: "stage",
   to_stage_id: "stage",
   opportunity_id: "opportunity",
+  purchase_line_id: "purchaseLine",
 };
 
 const AMOUNTS: ReadonlySet<string> = new Set([
@@ -44,7 +55,7 @@ const AMOUNTS: ReadonlySet<string> = new Set([
 
 const NUMBERS: ReadonlySet<string> = new Set(["quantity", "ordered_qty", "received_qty", "billed_qty", "remaining_qty", "fx_rate", "booking_rate"]);
 
-const CODES: ReadonlySet<string> = new Set(["status", "direction", "probability_source", "source_type", "from_category", "to_category"]);
+const CODES: ReadonlySet<string> = new Set(["status", "direction", "probability_source", "source_type", "from_category", "to_category", "kind", "type"]);
 
 const DOCUMENTS: Readonly<Record<string, DocumentKind>> = { invoices: "invoice", sales_orders: "salesOrder", purchase_orders: "purchaseOrder" };
 
@@ -74,6 +85,10 @@ const FIELD_NAMES: Readonly<Record<string, string>> = {
   probability_source: "Chance set by",
   move_id: "Stock movement",
   scale: "Decimal places",
+  is_active: "Active",
+  sku: "Code",
+  uom: "Unit",
+  costing_method: "Costing",
 };
 
 /** What a person checks first. Fields not listed follow in the recorded order. */
@@ -140,11 +155,30 @@ export function fieldValue(table: string, field: string, value: string | null, n
     const document = field === "status" ? DOCUMENTS[table] : undefined;
     return value === "ai_predicted" ? "Estimated by an agent" : document === undefined ? inWords(value) : statusOf(document, value).word;
   }
+  if (field === "is_active") {
+    return value === "true" ? "Yes" : "No";
+  }
+  if (field === "costing_method") {
+    return COSTING.get(value) ?? inWords(value);
+  }
   const kind = NAMED[field];
   return (kind === undefined ? undefined : names[kind].get(value)) ?? value;
 }
 
+/** How the cost of what is sold is worked out. */
+export const COSTING: ReadonlyMap<string, string> = new Map([
+  ["fifo", "First in, first out"],
+  ["avco", "Average cost"],
+  ["standard", "Standard cost"],
+]);
+
+/** Tables whose records have a name of their own. */
+const NAMED_TABLES: Readonly<Record<string, keyof Names>> = { opportunities: "opportunity", parties: "party", accounts: "account", products: "product" };
+
 const TABLES: Readonly<Record<string, string>> = {
+  parties: "contact",
+  accounts: "account",
+  products: "product",
   journal_entries: "journal entry",
   journal_lines: "journal line",
   invoices: "invoice or bill",
@@ -185,7 +219,10 @@ export function blocksOf(changes: readonly PreviewChangeDto[]): readonly Block[]
 /** Which record a change is about: "New journal entry, new #1", "Purchase order, po-1" or, for a table, "New journal lines, new #1". */
 export function recordName(change: PreviewChangeDto, names: Names, plural = false): string {
   const thing = TABLES[change.table] ?? inWords(change.table).toLowerCase();
-  const ids = Object.entries(change.record).flatMap(([field, value]) => (value === null || (field === "line_no" && change.operation === "insert") ? [] : [(change.table === "opportunities" && field === "id" ? names.opportunity.get(value) : undefined) ?? value]));
+  const named = NAMED_TABLES[change.table];
+  // A record that does not exist yet has its name among the new values.
+  const own = (id: string) => (named === undefined ? undefined : (names[named].get(id) ?? change.fields.find(({ field }) => field === "name" || field === "title")?.after ?? undefined));
+  const ids = Object.entries(change.record).flatMap(([field, value]) => (value === null || (field === "line_no" && change.operation === "insert") ? [] : [(field === "id" ? own(value) : field === "line_id" && change.module === "purchase" ? names.purchaseLine.get(value) : undefined) ?? value]));
   const verb = { insert: "New ", update: "", delete: "Removed " }[change.operation];
   return inWords([`${verb}${thing}${plural ? "s" : ""}`, ...ids].join(", "));
 }

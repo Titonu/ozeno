@@ -52,6 +52,7 @@ export function Approvals({ data, list, ...callbacks }: { readonly data: Dashboa
             <ProposalState proposal={proposal} compact />
             <span>
               <strong>{proposal.title}</strong>
+              {proposal.subject !== null && <span className="oz-item-subject">{proposal.subject}</span>}
               {proposal.reason !== null && <small className="oz-clip">“{proposal.reason}”</small>}
               <small className="oz-muted">
                 {proposal.status === "pending" ? "" : `${inWords(proposal.status)}. `}

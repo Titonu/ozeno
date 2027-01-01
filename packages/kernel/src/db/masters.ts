@@ -1,9 +1,9 @@
-import { and, asc, eq } from "drizzle-orm";
+import { and, asc, eq, inArray } from "drizzle-orm";
 import type { Party, PartyKind, SecurityContext } from "../index.js";
 import { accounts, companies, fiscalPeriods, parties } from "./schema.js";
 import { appendAuditRow, type Actor } from "./audit.js";
 import type { OzenoDb } from "./tx.js";
-import { RecordNotFoundError, WorkspaceNotFoundError } from "./errors.js";
+import { FieldConflictError, InactiveRecordError, RecordNotFoundError, WorkspaceNotFoundError } from "./errors.js";
 
 type Scope = Pick<SecurityContext, "tenantId" | "companyId">;
 
@@ -64,7 +64,18 @@ export async function getCompany(db: OzenoDb, ctx: Scope): Promise<{ readonly fu
   return row;
 }
 
+async function requireFreeCode(db: OzenoDb, ctx: Scope, code: string, accountId: string): Promise<void> {
+  const [taken] = await db
+    .select({ id: accounts.id })
+    .from(accounts)
+    .where(and(eq(accounts.tenantId, ctx.tenantId), eq(accounts.companyId, ctx.companyId), eq(accounts.code, code)));
+  if (taken !== undefined && taken.id !== accountId) {
+    throw new FieldConflictError("code", `Another account already has the code "${code}"`);
+  }
+}
+
 export async function createAccount(db: OzenoDb, ctx: Actor, input: AccountInput): Promise<void> {
+  await requireFreeCode(db, ctx, input.code, input.id);
   await db.insert(accounts).values({
     tenantId: ctx.tenantId,
     companyId: ctx.companyId,
@@ -75,6 +86,40 @@ export async function createAccount(db: OzenoDb, ctx: Actor, input: AccountInput
     isActive: input.isActive ?? true,
   });
   await appendAuditRow(db, ctx, { entity: "account", recordId: input.id, action: "create", payload: input });
+}
+
+export interface AccountChanges {
+  readonly code?: string | undefined;
+  readonly name?: string | undefined;
+  readonly isActive?: boolean | undefined;
+}
+
+/** An account's type never changes: its past entries were reported under it. */
+export async function updateAccount(db: OzenoDb, ctx: Actor, id: string, changes: AccountChanges): Promise<void> {
+  if (changes.code !== undefined) {
+    await requireFreeCode(db, ctx, changes.code, id);
+  }
+  const updated = await db
+    .update(accounts)
+    .set(changes)
+    .where(and(eq(accounts.tenantId, ctx.tenantId), eq(accounts.companyId, ctx.companyId), eq(accounts.id, id)))
+    .returning({ id: accounts.id });
+  if (updated.length !== 1) {
+    throw new RecordNotFoundError("Account not found");
+  }
+  await appendAuditRow(db, ctx, { entity: "account", recordId: id, action: "update", payload: changes });
+}
+
+/** For new documents only: payments and reversals of earlier ones still work. */
+export async function requireActiveAccounts(db: OzenoDb, ctx: Scope, ids: readonly string[]): Promise<void> {
+  const [inactive] = await db
+    .select({ code: accounts.code, name: accounts.name })
+    .from(accounts)
+    .where(and(eq(accounts.tenantId, ctx.tenantId), eq(accounts.companyId, ctx.companyId), inArray(accounts.id, [...ids]), eq(accounts.isActive, false)))
+    .limit(1);
+  if (inactive !== undefined) {
+    throw new InactiveRecordError("account", `${inactive.code} ${inactive.name}`);
+  }
 }
 
 export async function listAccounts(db: OzenoDb, ctx: Scope): Promise<readonly { readonly id: string; readonly code: string; readonly type: string }[]> {
@@ -98,8 +143,45 @@ export async function createParty(db: OzenoDb, ctx: Actor, input: PartyInput): P
     isActive: input.isActive ?? true,
   });
   // The log can never be edited, so it names the fields that were set and not the contact's details.
-  const fields = Object.entries(input).flatMap(([field, value]) => (value === undefined ? [] : [field]));
-  await appendAuditRow(db, ctx, { entity: "party", recordId: input.id, action: "create", payload: { kind: input.kind, fields: fields.sort() } });
+  await appendAuditRow(db, ctx, { entity: "party", recordId: input.id, action: "create", payload: { kind: input.kind, fields: setFields(input) } });
+}
+
+function setFields(values: object): readonly string[] {
+  return Object.entries(values)
+    .flatMap(([field, value]) => (value === undefined ? [] : [field]))
+    .sort();
+}
+
+export interface PartyChanges {
+  readonly name?: string | undefined;
+  /** `null` removes the value. */
+  readonly email?: string | null | undefined;
+  readonly phone?: string | null | undefined;
+  readonly isActive?: boolean | undefined;
+}
+
+export async function updateParty(db: OzenoDb, ctx: Actor, id: string, changes: PartyChanges): Promise<void> {
+  const updated = await db
+    .update(parties)
+    .set(changes)
+    .where(and(eq(parties.tenantId, ctx.tenantId), eq(parties.companyId, ctx.companyId), eq(parties.id, id)))
+    .returning({ id: parties.id });
+  if (updated.length !== 1) {
+    throw new RecordNotFoundError("Contact not found");
+  }
+  await appendAuditRow(db, ctx, { entity: "party", recordId: id, action: "update", payload: { fields: setFields(changes) } });
+}
+
+/** For new documents only: payments and reversals of earlier ones still work. */
+export async function requireActiveParty(db: OzenoDb, ctx: Scope, id: string): Promise<void> {
+  const [row] = await db
+    .select({ name: parties.name, isActive: parties.isActive })
+    .from(parties)
+    .where(and(eq(parties.tenantId, ctx.tenantId), eq(parties.companyId, ctx.companyId), eq(parties.id, id)));
+  // An unknown id is refused by the document's foreign key.
+  if (row?.isActive === false) {
+    throw new InactiveRecordError("contact", row.name);
+  }
 }
 
 export async function createFiscalPeriod(db: OzenoDb, ctx: Actor, input: FiscalPeriodInput): Promise<void> {
