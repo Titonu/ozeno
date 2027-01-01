@@ -1,6 +1,8 @@
 # Ozeno PostgreSQL 17 Persistence & 2-Container Self-Hosting — Technical Specification
 
-> **Status:** Frozen (Human Gate #1 — 2026-12-31) • **Package:** `apps/server` (`@ozeno/server`, `AGPLv3`)
+> **Status:** Superseded by [specs/foundation.spec.md](./foundation.spec.md) (Foundation PR D cutover). The JSON snapshot store and `@ozeno/kernel/pg` it describes were removed.
+>
+> Previously: Frozen (Human Gate #1 — 2026-12-31) • **Package:** `apps/server` (`@ozeno/server`, `AGPLv3`)
 > **Architecture Canon:** [docs/ARCHITECTURE.md](../docs/ARCHITECTURE.md) • **Depends On:** `@ozeno/kernel` (`@ozeno/kernel/pg`), `@ozeno/accounting`, `@ozeno/crm`, `@ozeno/inventory`, `@ozeno/purchase`, `@ozeno/web`
 
 ---

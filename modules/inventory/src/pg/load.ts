@@ -25,6 +25,7 @@ import {
   valuationLayers,
   warehouses,
 } from "./tables.js";
+import { RecordNotFoundError } from "@ozeno/kernel/db";
 
 type TenantColumn = AnyPgColumn;
 
@@ -198,7 +199,7 @@ export async function loadProduct(db: OzenoDb, ctx: Scope, id: string): Promise<
     .from(products)
     .where(and(scoped(products, ctx), eq(products.id, id)));
   if (row === undefined) {
-    throw new SubledgerError(`Product "${id}" not found`);
+    throw new RecordNotFoundError(`Product "${id}" not found`);
   }
   return loadedProduct(row, ledger, ctx);
 }

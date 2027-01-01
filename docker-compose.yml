@@ -9,7 +9,7 @@ services:
       - no-new-privileges:true
     environment:
       POSTGRES_USER: ozeno
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-ozeno_change_me}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
       POSTGRES_DB: ozeno
     volumes:
       - ozeno_pg17_data:/var/lib/postgresql/data
@@ -35,7 +35,10 @@ services:
       NODE_ENV: production
       PORT: "4000"
       STATIC_DIR: /app/apps/web/dist
-      DATABASE_URL: postgresql://ozeno:${POSTGRES_PASSWORD:-ozeno_change_me}@postgres:5432/ozeno
+      # Owner (superuser) login: runs migrations at startup, then unused by the API.
+      DATABASE_OWNER_URL: postgresql://ozeno:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/ozeno
+      # Application login: row-level security applies; the API refuses a superuser or BYPASSRLS role.
+      DATABASE_URL: postgresql://ozeno_app:${OZENO_APP_PASSWORD:?set OZENO_APP_PASSWORD in .env}@postgres:5432/ozeno
     ports:
       - "${OZENO_PORT:-4000}:4000"
 

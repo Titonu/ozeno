@@ -16,6 +16,7 @@ import type {
 } from "../index.js";
 import { bankStatementLines, exchangeRates, invoiceLines, invoices, postingSettings, settlements } from "./tables.js";
 import { SubledgerError } from "./errors.js";
+import { RecordNotFoundError, WorkspaceNotFoundError } from "@ozeno/kernel/db";
 
 export type Scope = Pick<SecurityContext, "tenantId" | "companyId">;
 
@@ -38,7 +39,7 @@ export function canonicalDecimal(text: string): string {
 export async function loadJournalEntryRequired(db: OzenoDb, ctx: Scope, entryId: string): Promise<JournalEntry> {
   const entry = await loadJournalEntry(db, ctx, entryId);
   if (entry === undefined) {
-    throw new SubledgerError(`Journal entry "${entryId}" not found`);
+    throw new RecordNotFoundError(`Journal entry "${entryId}" not found`);
   }
   return entry;
 }
@@ -49,7 +50,7 @@ export async function loadLedger(db: OzenoDb, ctx: Scope): Promise<Ledger> {
     .from(companies)
     .where(and(eq(companies.tenantId, ctx.tenantId), eq(companies.companyId, ctx.companyId)));
   if (row === undefined) {
-    throw new SubledgerError("Company is not provisioned for this scope");
+    throw new WorkspaceNotFoundError();
   }
   return { functionalCurrency: row.functionalCurrency as CurrencyCode, scale: row.scale };
 }
@@ -100,7 +101,7 @@ export async function loadExchangeRate(db: OzenoDb, ctx: Scope, id: string): Pro
       ),
     );
   if (row === undefined) {
-    throw new SubledgerError(`Exchange rate "${id}" not found`);
+    throw new RecordNotFoundError(`Exchange rate "${id}" not found`);
   }
   return {
     id: row.id,
@@ -236,7 +237,7 @@ export async function loadInvoice(db: OzenoDb, ctx: Scope, id: string): Promise<
 export async function loadRequiredInvoice(db: OzenoDb, ctx: Scope, id: string): Promise<Invoice> {
   const invoice = await loadInvoice(db, ctx, id);
   if (invoice === undefined) {
-    throw new SubledgerError(`Invoice "${id}" not found`);
+    throw new RecordNotFoundError(`Invoice "${id}" not found`);
   }
   return invoice;
 }
@@ -404,8 +405,27 @@ export async function loadBankLine(db: OzenoDb, ctx: Scope, id: string): Promise
       ),
     );
   if (row === undefined) {
-    throw new SubledgerError(`Bank line "${id}" not found`);
+    throw new RecordNotFoundError(`Bank line "${id}" not found`);
   }
   const linked = await reconciledInvoiceIdsByEntry(db, ctx, row.reconciledEntryId === null ? [] : [row.reconciledEntryId]);
   return bankLineRow(row, linked.get(row.reconciledEntryId ?? "") ?? [], ctx);
+}
+
+/** Every invoice in the scope, in id order, with lines and settlements. */
+export async function listInvoices(db: OzenoDb, ctx: Scope): Promise<readonly Invoice[]> {
+  const rows = await db
+    .select({ id: invoices.id })
+    .from(invoices)
+    .where(and(eq(invoices.tenantId, ctx.tenantId), eq(invoices.companyId, ctx.companyId)))
+    .orderBy(asc(invoices.id));
+  return loadInvoices(db, ctx, rows.map((row) => row.id));
+}
+
+/** Assigned invoice numbers by invoice id (drafts have none). */
+export async function loadInvoiceNumbers(db: OzenoDb, ctx: Scope): Promise<ReadonlyMap<string, bigint>> {
+  const rows = await db
+    .select({ id: invoices.id, number: invoices.number })
+    .from(invoices)
+    .where(and(eq(invoices.tenantId, ctx.tenantId), eq(invoices.companyId, ctx.companyId)));
+  return new Map(rows.flatMap((row) => (row.number === null ? [] : [[row.id, row.number] as const])));
 }

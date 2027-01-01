@@ -6,14 +6,13 @@
   "license": "AGPL-3.0-only",
   "exports": {
     ".": "./src/index.ts",
-    "./pg": "./src/pg.ts",
     "./db": "./src/db/index.ts",
     "./db/testing": "./src/db/testing.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
     "test": "vitest run tests/kernel-invariants.test.ts",
-    "test:pg": "vitest run tests/pg-integration.test.ts tests/db/foundation.test.ts"
+    "test:pg": "vitest run --no-file-parallelism tests/db"
   },
   "dependencies": {
     "decimal.js": "^10.5.0",

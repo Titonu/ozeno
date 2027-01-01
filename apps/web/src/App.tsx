@@ -8,13 +8,12 @@ import {
 } from "@ozeno/zenui";
 import {
   advanceOpportunity,
-  approveAgentProposal,
+  ApiError,
   billPo,
   convertSalesOrderToInvoice,
   fetchDashboard,
   fetchMcpTools,
   receivePoLine,
-  stageDemoProposal,
   type DashboardData,
   type McpToolDto,
 } from "./api";
@@ -36,7 +35,7 @@ interface WorkspaceDefinition {
 
 /* Declarative workspace registry — ready for schema-driven AutoRenderer & Ozeno Studio */
 const WORKSPACE_REGISTRY: readonly WorkspaceDefinition[] = [
-  { id: "overview", label: "AI Proposals & Home", iconFile: "ozeno-agents.svg", section: "core" },
+  { id: "overview", label: "Home", iconFile: "ozeno-agents.svg", section: "core" },
   { id: "accounting", label: "Accounting", iconFile: "ozeno-accounting.svg", section: "core" },
   { id: "crm", label: "CRM & Sales", iconFile: "ozeno-crm-sales.svg", section: "core" },
   { id: "inventory", label: "Inventory", iconFile: "ozeno-inventory.svg", section: "core" },
@@ -78,6 +77,7 @@ export function App() {
   const [data, setData] = useState<DashboardData | null>(null);
   const [mcpTools, setMcpTools] = useState<readonly McpToolDto[]>([]);
   const [busy, setBusy] = useState(false);
+  const [accessDenied, setAccessDenied] = useState(false);
   const [toast, setToast] = useState<{ kind: "success" | "error"; text: string } | null>(null);
 
   useEffect(() => {
@@ -93,7 +93,12 @@ export function App() {
       const [dash, mcp] = await Promise.all([fetchDashboard(), fetchMcpTools()]);
       setData(dash);
       setMcpTools(mcp.tools);
+      setAccessDenied(false);
     } catch (err) {
+      if (err instanceof ApiError && err.status === 403) {
+        setAccessDenied(true);
+        return;
+      }
       setToast({
         kind: "error",
         text: err instanceof Error ? err.message : "Failed to connect to Ozeno API server",
@@ -122,8 +127,6 @@ export function App() {
     }
   };
 
-  const pendingProposals =
-    data?.proposals.filter((p) => p.proposal.status === "pending") ?? [];
   const activeWorkspace = WORKSPACE_REGISTRY.find((w) => w.id === active)!;
   const truthSpec = getEpistemicTokenSpec("ozeno_jade");
   const agentSpec = getEpistemicTokenSpec("zenith_indigo");
@@ -163,9 +166,6 @@ export function App() {
                   alt=""
                 />
                 <span>{item.label}</span>
-                {item.id === "overview" && pendingProposals.length > 0 && (
-                  <span className="oz-nav-badge">{pendingProposals.length}</span>
-                )}
               </button>
             ))}
           </nav>
@@ -269,7 +269,14 @@ export function App() {
             </div>
           )}
 
-          {!data ? (
+          {!data && accessDenied ? (
+            <div className="oz-card">
+              <div className="oz-card-title">This company has no Ozeno workspace yet.</div>
+              <div className="oz-kpi-label">
+                Load the demo data with: <code>pnpm --filter @ozeno/server run seed</code>
+              </div>
+            </div>
+          ) : !data ? (
             <div className="oz-card">
               <div className="oz-card-title">Connecting to @ozeno/server (localhost:4000)...</div>
               <div className="oz-kpi-label">
@@ -290,15 +297,6 @@ export function App() {
                       <span className="oz-pill oz-pill-truth">
                         <span className="oz-dot" />
                         {truthSpec.label}
-                      </span>
-                    </div>
-
-                    <div className="oz-card">
-                      <span className="oz-kpi-label">Pending AI Proposals (SAVEPOINT)</span>
-                      <span className="oz-kpi-value tabular-nums">{pendingProposals.length}</span>
-                      <span className="oz-pill oz-pill-agent">
-                        <span className="oz-dot" />
-                        {agentSpec.label}
                       </span>
                     </div>
 
@@ -327,82 +325,6 @@ export function App() {
                         {stockInterimNet === "0" ? "Fully cleared" : "Awaiting 3-way matched bill"}
                       </span>
                     </div>
-                  </div>
-
-                  <div className="oz-card">
-                    <div className="oz-card-header">
-                      <h2 className="oz-card-title">
-                        AI SAVEPOINT Proposals (Zenith Indigo → Approve → Ozeno Jade)
-                      </h2>
-                      <button
-                        type="button"
-                        className="oz-btn oz-btn-agent"
-                        disabled={busy}
-                        onClick={() =>
-                          void runAction(
-                            "Staged Co-Pilot proposal via SAVEPOINT rollback (Zenith Indigo).",
-                            stageDemoProposal,
-                          )
-                        }
-                      >
-                        + Stage Co-Pilot Proposal
-                      </button>
-                    </div>
-
-                    {data.proposals.map((item) => {
-                      const isPending = item.proposal.status === "pending";
-                      return (
-                        <div
-                          key={item.id}
-                          className={`oz-card ${isPending ? "oz-card-agent" : "oz-card-truth"}`}
-                        >
-                          <div className="oz-card-header">
-                            <div>
-                              <strong>{item.title}</strong>
-                              <div className="oz-kpi-label">
-                                domain: {item.domain} · actor: {item.proposal.actorId} · hash:{" "}
-                                <span className="tabular-nums">
-                                  {item.proposal.expectedVersionHash.slice(0, 22)}...
-                                </span>
-                              </div>
-                            </div>
-                            <div className="oz-actions">
-                              <span
-                                className={`oz-pill ${
-                                  isPending ? "oz-pill-agent" : "oz-pill-truth"
-                                }`}
-                              >
-                                <span className="oz-dot" />
-                                {isPending ? "pending · Zenith Indigo" : "committed · Ozeno Jade"}
-                              </span>
-                              {isPending && (
-                                <button
-                                  type="button"
-                                  className="oz-btn oz-btn-truth"
-                                  disabled={busy}
-                                  onClick={() =>
-                                    void runAction(
-                                      `Approved proposal ${item.id} — committed in Ozeno Jade.`,
-                                      () => approveAgentProposal(item.id),
-                                    )
-                                  }
-                                >
-                                  Approve &amp; Commit
-                                </button>
-                              )}
-                            </div>
-                          </div>
-                          <div className="oz-diff-grid">
-                            <pre className="oz-code">
-                              {`BEFORE (DB Truth)\n${JSON.stringify(item.proposal.before, null, 2)}`}
-                            </pre>
-                            <pre className="oz-code">
-                              {`AFTER (Proposed Diff)\n${JSON.stringify(item.proposal.after, null, 2)}`}
-                            </pre>
-                          </div>
-                        </div>
-                      );
-                    })}
                   </div>
 
                   <div className="oz-card">
@@ -487,7 +409,7 @@ export function App() {
                       <table className="oz-table">
                         <thead>
                           <tr>
-                            <th>ID</th>
+                            <th>No.</th>
                             <th>Direction</th>
                             <th>Party</th>
                             <th>Issue Date</th>
@@ -497,7 +419,7 @@ export function App() {
                         <tbody>
                           {data.invoices.map((inv) => (
                             <tr key={inv.id}>
-                              <td className="tabular-nums">{inv.id}</td>
+                              <td className="tabular-nums">{inv.number ?? "draft"}</td>
                               <td>{inv.direction}</td>
                               <td className="tabular-nums">{inv.partyId}</td>
                               <td className="tabular-nums">{inv.issueDate}</td>
@@ -622,10 +544,7 @@ export function App() {
                                       void runAction(
                                         `Converted ${so.id} into posted GL invoice.`,
                                         () =>
-                                          convertSalesOrderToInvoice(
-                                            so.id,
-                                            `inv-from-${so.id}`,
-                                          ),
+                                          convertSalesOrderToInvoice(so.id),
                                       )
                                     }
                                   >
@@ -831,7 +750,6 @@ export function App() {
                                               () =>
                                                 billPo(
                                                   po.id,
-                                                  `bill-bad-${po.id}-${line.lineId}`,
                                                   line.lineId,
                                                   remainingToBill,
                                                   overpricedMinor,
@@ -851,7 +769,6 @@ export function App() {
                                               () =>
                                                 billPo(
                                                   po.id,
-                                                  `bill-ok-${po.id}-${line.lineId}`,
                                                   line.lineId,
                                                   remainingToBill,
                                                   line.unitPrice.minorUnits,

@@ -1,29 +1,78 @@
 # Ozeno
 
-> **🚧 Quiet Public Pre-Alpha** — Ozeno is under active foundation engineering (`P0: Deterministic Root Kernel`). APIs, schemas, and module interfaces are not yet stable for production use.
+> **🚧 Pre-Alpha — not for production, and not safe to expose to a network.** There is no authentication: the API trusts the `X-Tenant-Id` and `X-Company-Id` headers that a caller sends. Run it only on a trusted machine or a private network.
 
 **Chaos automated. Clarity elevated.**
-**Ozeno** (`oh-ZEH-noh` / `/oʊˈzɛnoʊ/`) is the **AI-First Open Business OS** — a calm, community-driven ERP where autonomous AI absorbs operational chaos inside an unbroken Open Loop (`o[zen]o`), so humans lead in `Zero-State` clarity.
+**Ozeno** (`oh-ZEH-noh` / `/oʊˈzɛnoʊ/`) is an open-source business ledger and operations engine. Double-entry accounting, CRM and sales, and inventory and purchasing share one PostgreSQL database, and the database itself enforces the bookkeeping rules.
 
-- **Web & Ecosystem Root:** `https://ozeno.id`
 - **Community:** **Ozenans** (*Citizens of the Open Loop & Artisans of Zen*)
-- **Core Stack:** 100% End-to-End Strict TypeScript • PostgreSQL 17+ (`RLS`, `pgvector`, `NUMERIC(20,6)`) • `Hono` + `oRPC` + `Drizzle ORM` + `Zod` • `Vite` + `React 19` + `TanStack` + `ZenUI` • Native `MCP` (`BYOK` / open models)
+- **Stack:** TypeScript end to end • PostgreSQL 17 (row-level security, SQL triggers, `NUMERIC(20,6)`) • `Hono` API • `Vite` + `React 19` web app • `Zod` validation • `Drizzle ORM` for queries, plain SQL for migrations
 
 ---
 
-## Architecture at a Glance
+## What is built
 
-See [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md) for the complete technical canon.
+- **Double-entry ledger in PostgreSQL.** Entries must balance, must fall in an open fiscal period, cannot be edited or deleted, and are numbered without gaps. Every write appends to a SHA-256 hash-chained audit log.
+- **Row-level security.** The application connects as `ozeno_app`, which is neither a superuser nor `BYPASSRLS`. Every company-scoped table is forced under RLS, and a request with no scope sees nothing.
+- **Accounting:** invoices and bills, payments and settlements, bank statement import and reconciliation, multi-currency invoices and FX gain or loss.
+- **CRM and sales:** pipeline stages, opportunities with an audit trail of stage changes, sales orders that convert to posted invoices.
+- **Inventory and purchasing:** FIFO, average-cost and standard-cost valuation with purchase price variance, transfers, stock reservations, reorder rules, purchase orders, goods receipts, and three-way matched vendor bills.
+- **HTTP API:** a dashboard snapshot, four actions (advance an opportunity, invoice and post an order, receive a purchase line, match and post a bill), and a health check that reports PostgreSQL status.
+- **Web app:** a dashboard over the workspace, with the four actions.
+- **Demo data:** `seed` loads a small company through the same commands the API uses.
+
+## What is planned, not built
+
+- Typed RPC and OpenAPI (`oRPC`). The API is plain JSON over `Hono`.
+- A runtime MCP server. The API lists the 24 compiled MCP tool definitions; nothing serves them yet.
+- Background job queues (`PgBoss`), full-text and vector search (`tsvector`, `pgvector`).
+- AI proposals: staging agent changes in a savepoint and approving them. The pure functions exist in the kernel; there is no HTTP surface.
+- Authentication, roles and permissions, and autopilot governance.
+- HTTP routes for bank reconciliation and FX (the modules exist).
+
+See [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md) for the technical detail.
+
+## Run it
+
+You need Node.js 24 with pnpm 10 (or Docker), and PostgreSQL 17.
+
+**With Docker**
+
+```sh
+cp .env.example .env            # replace both placeholder passwords (letters and digits only)
+docker compose up -d --build
+docker compose exec ozeno ./apps/server/node_modules/.bin/tsx apps/server/src/seed.ts
+```
+
+The API and web app are then on `http://localhost:4000`. PostgreSQL is not published to the host.
+
+**From source**
+
+```sh
+pnpm install --frozen-lockfile
+# Two logins: the owner runs migrations once; ozeno_app is what the API uses.
+export DATABASE_OWNER_URL=postgresql://ozeno:<owner-password>@localhost:5432/ozeno_dev
+export DATABASE_URL=postgresql://ozeno_app:<app-password>@localhost:5432/ozeno_dev
+pnpm --filter @ozeno/server run dev      # migrates, then serves on :4000
+pnpm --filter @ozeno/server run seed     # demo company tenant-demo / company-hq (once)
+pnpm --filter @ozeno/web run dev         # web app on :5173, proxies /api to :4000
+```
+
+Passwords go inside URLs, so use letters and digits only. The server refuses to start if `DATABASE_URL` logs in as a superuser or a role with `BYPASSRLS`, and if the database has not been migrated.
+
+Open the dashboard with the scope headers `X-Tenant-Id: tenant-demo` and `X-Company-Id: company-hq`; the web app sends them for you.
+
+## Architecture at a Glance
 
 | Directory | License | Purpose |
 | :--- | :--- | :--- |
-| `packages/kernel/` | `AGPLv3` | `~15k LOC` Deterministic Root Kernel (Metadata ORM, Double-Entry Ledger, Postgres `SAVEPOINT` Diffs, Native `MCP` Server, Record Timeline) |
+| `packages/kernel/` | `AGPLv3` | Root kernel: PostgreSQL ledger and migrations (`packages/kernel/migrations/`), scoped transactions, audit chain, and pure domain primitives |
 | `packages/zenui/` | `MIT` | `ZenUI` Design Tokens (`--oz-truth-*`, `--oz-agent-*`, `--oz-app-*`) & Auto-Renderer |
 | `packages/cli/` | `AGPLv3` | `ozeno` CLI (`init`, `dev`, `agent simulate`) |
 | `modules/` | `AGPLv3` | Community & Core `Zenblocks` (`P1` Wedge: Accounting, CRM & Sales, Inventory & Purchase) |
 | `enterprise/` | `OEL` | Source-available Enterprise extensions (Multi-Entity Consolidation, Autopilot Governance, SSO/SCIM, Studio Pro) |
 | `apps/web/` | `AGPLv3` | `Vite + React 19` ERP Workspace SPA |
-| `apps/server/` | `AGPLv3` | Unified `Hono + Drizzle + MCP + PgBoss` Runtime |
+| `apps/server/` | `AGPLv3` | `Hono` API over PostgreSQL: commands, dashboard read, demo seed |
 | `specs/` | `AGPLv3` | Frozen technical specs (`specs/<module>.spec.md`) |
 
 ---

@@ -5,14 +5,15 @@
   "type": "module",
   "license": "AGPL-3.0-only",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/app.ts"
   },
   "scripts": {
     "dev": "tsx src/main.ts",
     "start": "tsx src/main.ts",
+    "seed": "tsx src/seed.ts",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run tests/server-api.test.ts tests/store-codec.test.ts",
-    "test:pg": "vitest run tests/server-pg.test.ts"
+    "test": "vitest run",
+    "test:pg": "vitest run --config vitest.pg.config.ts"
   },
   "dependencies": {
     "@hono/node-server": "^1.14.0",
@@ -28,6 +29,7 @@
   "devDependencies": {
     "@types/node": "^24.0.0",
     "@types/pg": "^8.11.11",
+    "drizzle-orm": "0.45.4",
     "fast-check": "^3.23.2",
     "tsx": "^4.19.2",
     "typescript": "^5.8.0",

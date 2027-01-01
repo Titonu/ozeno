@@ -1,0 +1,155 @@
+import { mkdtemp, mkdir, rm, symlink, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { Hono } from "hono";
+import { Pool } from "pg";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { createOzenoApp } from "../src/app.js";
+import { mapDomainError } from "../src/errors.js";
+import { RecordNotFoundError, WorkspaceNotFoundError } from "@ozeno/kernel/db";
+
+/** A pool that never connects: these tests must not need a database. */
+const unreachablePool = new Pool({ connectionString: "postgresql://nobody:nothing@127.0.0.1:1/none", connectionTimeoutMillis: 500 });
+
+const scope = { "x-tenant-id": "tenant-demo", "x-company-id": "company-hq" };
+
+afterAll(async () => {
+  await unreachablePool.end();
+});
+
+describe("I-API-01 (no database): scope headers fail closed before any work", () => {
+  const { app } = createOzenoApp({ pool: unreachablePool });
+
+  it("answers 400 for missing and blank scope headers and for characters outside printable ASCII", async () => {
+    expect((await app.request("/api/v1/dashboard")).status).toBe(400);
+    expect((await app.request("/api/v1/dashboard", { headers: { "x-tenant-id": "  ", "x-company-id": "company-hq" } })).status).toBe(400);
+    expect((await app.request("/api/v1/dashboard", { headers: { "x-tenant-id": "bad id", "x-company-id": "company-hq" } })).status).toBe(400);
+  });
+
+  it("answers 400 to a malformed JSON action body before touching the database", async () => {
+    const res = await app.request("/api/v1/crm/opportunities/opp-1/advance", {
+      method: "POST",
+      headers: { "content-type": "application/json", ...scope },
+      body: "{not json",
+    });
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ error: "Invalid JSON request body" });
+  });
+});
+
+describe("I-API-06 (no database): compiled MCP tool discovery", () => {
+  const { app } = createOzenoApp({ pool: unreachablePool });
+
+  it("compiles 24 scoped MCP tools across the six P1 Zenblocks", async () => {
+    const res = await app.request("/api/v1/mcp/tools");
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { count: number; tools: readonly { name: string }[] };
+    expect(body.count).toBe(24);
+    expect(body.tools).toHaveLength(24);
+  });
+});
+
+describe("health reports PostgreSQL, and a down database is a 503", () => {
+  it("answers 503 with postgres unavailable when the pool cannot connect", async () => {
+    const { app } = createOzenoApp({ pool: unreachablePool });
+    const res = await app.request("/api/v1/health");
+    expect(res.status).toBe(503);
+    const body = (await res.json()) as { status: string; postgres: string; persistence: string };
+    expect(body).toMatchObject({ status: "degraded", postgres: "unavailable", persistence: "postgres" });
+  }, 20_000);
+});
+
+describe("static SPA serving is safe and keeps /api JSON", () => {
+  let staticDir: string;
+  let outsideDir: string;
+
+  beforeAll(async () => {
+    staticDir = await mkdtemp(path.join(os.tmpdir(), "ozeno-static-test-"));
+    outsideDir = await mkdtemp(path.join(os.tmpdir(), "ozeno-outside-secret-"));
+    await writeFile(path.join(outsideDir, "secret.txt"), "TOP_SECRET_VALUE");
+    await mkdir(path.join(staticDir, "assets"), { recursive: true });
+    await writeFile(path.join(staticDir, "index.html"), "<!doctype html><html><body>Ozeno SPA</body></html>");
+    await writeFile(path.join(staticDir, "assets", "app.js"), "console.log('ozeno');");
+    await symlink(path.join(outsideDir, "secret.txt"), path.join(staticDir, "leak.txt"));
+  });
+
+  afterAll(async () => {
+    await rm(staticDir, { recursive: true, force: true });
+    await rm(outsideDir, { recursive: true, force: true });
+  });
+
+  it("serves assets and SPA routes, blocks traversal and symlink escape, and returns JSON 404 for unknown /api", async () => {
+    const { app } = createOzenoApp({ pool: unreachablePool, staticDir });
+
+    const home = await app.request("/");
+    expect(home.status).toBe(200);
+    expect(home.headers.get("content-type")).toContain("text/html");
+    expect(await home.text()).toContain("Ozeno SPA");
+
+    const asset = await app.request("/assets/app.js");
+    expect(asset.status).toBe(200);
+    expect(asset.headers.get("content-type")).toContain("text/javascript");
+    expect(asset.headers.get("cache-control")).toContain("immutable");
+
+    const spaRoute = await app.request("/accounting");
+    expect(spaRoute.status).toBe(200);
+    expect(await spaRoute.text()).toContain("Ozeno SPA");
+
+    for (const traversal of ["/../package.json", "/%2e%2e/package.json", "/assets/..%2f..%2fpackage.json"]) {
+      const res = await app.request(traversal);
+      expect([400, 403, 404]).toContain(res.status);
+      expect(await res.text()).not.toContain("dependencies");
+    }
+
+    expect((await app.request("/missing.js")).status).toBe(404);
+
+    const leak = await app.request("/leak.txt");
+    expect(leak.status).toBe(403);
+    expect(await leak.text()).not.toContain("TOP_SECRET_VALUE");
+
+    const rootApi = await app.request("/api");
+    expect(rootApi.status).toBe(404);
+    expect(rootApi.headers.get("content-type")).toContain("application/json");
+
+    const unknownApi = await app.request("/api/v1/nonexistent");
+    expect(unknownApi.status).toBe(404);
+    expect(unknownApi.headers.get("content-type")).toContain("application/json");
+
+    expect(home.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(asset.headers.get("x-content-type-options")).toBe("nosniff");
+  });
+});
+
+describe("domain errors map to HTTP without leaking SQL text", () => {
+  function respond(err: unknown): Promise<Response> {
+    const probe = new Hono();
+    probe.get("/", (c) => mapDomainError(c, err));
+    return Promise.resolve(probe.request("/"));
+  }
+
+  it("answers a class-23 driver error with a generic 409 that omits the SQL and constraint text", async () => {
+    const driverError = Object.assign(new Error('duplicate key value violates unique constraint "invoices_pkey" DETAIL: Key (id)=(secret-id)'), { code: "23505" });
+    const res = await respond(driverError);
+    expect(res.status).toBe(409);
+    const text = await res.text();
+    expect(text).not.toContain("invoices_pkey");
+    expect(text).not.toContain("secret-id");
+  });
+
+  it("answers a serialization failure with 409 and a retry message", async () => {
+    const res = await respond(Object.assign(new Error("could not serialize access"), { code: "40001" }));
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual({ error: "A concurrent change was in progress; retry the request" });
+  });
+
+  it("maps an unprovisioned company to 403 and a missing record to 404", async () => {
+    expect((await respond(new WorkspaceNotFoundError())).status).toBe(403);
+    expect((await respond(new RecordNotFoundError("Invoice \"x\" not found"))).status).toBe(404);
+  });
+
+  it("answers an unexpected error with a generic 500 that hides its message", async () => {
+    const res = await respond(new Error("connection string postgresql://user:hunter2@db"));
+    expect(res.status).toBe(500);
+    expect(await res.text()).not.toContain("hunter2");
+  });
+});

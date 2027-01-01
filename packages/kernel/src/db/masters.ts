@@ -1,7 +1,8 @@
 import { and, asc, eq } from "drizzle-orm";
-import type { SecurityContext } from "../index.js";
+import type { Party, PartyKind, SecurityContext } from "../index.js";
 import { accounts, companies, fiscalPeriods, parties } from "./schema.js";
 import type { OzenoDb } from "./tx.js";
+import { RecordNotFoundError, WorkspaceNotFoundError } from "./errors.js";
 
 type Scope = Pick<SecurityContext, "tenantId" | "companyId">;
 
@@ -59,7 +60,7 @@ export async function getCompany(db: OzenoDb, ctx: Scope): Promise<{ readonly fu
     .from(companies)
     .where(and(eq(companies.tenantId, ctx.tenantId), eq(companies.companyId, ctx.companyId)));
   if (row === undefined) {
-    throw new Error("Company is not provisioned for this scope");
+    throw new WorkspaceNotFoundError();
   }
   return row;
 }
@@ -131,7 +132,7 @@ export async function closeFiscalPeriod(db: OzenoDb, ctx: Scope, periodId: strin
     )
     .returning({ id: fiscalPeriods.id });
   if (closed.length !== 1) {
-    throw new Error(`Fiscal period "${periodId}" not found`);
+    throw new RecordNotFoundError(`Fiscal period "${periodId}" not found`);
   }
 }
 
@@ -146,4 +147,34 @@ export async function listFiscalPeriods(db: OzenoDb, ctx: Scope): Promise<readon
     .from(fiscalPeriods)
     .where(and(eq(fiscalPeriods.tenantId, ctx.tenantId), eq(fiscalPeriods.companyId, ctx.companyId)))
     .orderBy(asc(fiscalPeriods.startDate));
+}
+
+export async function loadParties(db: OzenoDb, ctx: Scope): Promise<readonly Party[]> {
+  const rows = await db
+    .select()
+    .from(parties)
+    .where(and(eq(parties.tenantId, ctx.tenantId), eq(parties.companyId, ctx.companyId)))
+    .orderBy(asc(parties.id));
+  return rows.map((row) => ({
+    id: row.id,
+    tenantId: ctx.tenantId,
+    companyId: ctx.companyId,
+    kind: row.kind as PartyKind,
+    name: row.name,
+    ...(row.email === null ? {} : { email: row.email }),
+    ...(row.phone === null ? {} : { phone: row.phone }),
+    ...(row.parentPartyId === null ? {} : { parentPartyId: row.parentPartyId }),
+    isActive: row.isActive,
+  }));
+}
+
+export async function loadAccounts(
+  db: OzenoDb,
+  ctx: Scope,
+): Promise<readonly { readonly id: string; readonly code: string; readonly name: string; readonly type: string; readonly isActive: boolean }[]> {
+  return db
+    .select({ id: accounts.id, code: accounts.code, name: accounts.name, type: accounts.type, isActive: accounts.isActive })
+    .from(accounts)
+    .where(and(eq(accounts.tenantId, ctx.tenantId), eq(accounts.companyId, ctx.companyId)))
+    .orderBy(asc(accounts.code));
 }
