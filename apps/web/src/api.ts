@@ -136,7 +136,8 @@ export interface PurchaseOrderLineDto {
   readonly orderedQty: string;
   readonly receivedQty: string;
   readonly billedQty: string;
-  readonly unitPrice: MoneyDto;
+  /** Absent unless the role can read accounting. */
+  readonly unitPrice?: MoneyDto;
   readonly taxRateBps: number;
 }
 
@@ -161,9 +162,11 @@ export interface AuditEventDto {
   readonly createdAt: string;
 }
 
+/** Sections the server omits when the caller may not read them; `loadDashboard` fills them in. */
 export interface DashboardData {
   readonly tenantId: string;
   readonly companyId: string;
+  readonly role: string;
   readonly currency: string;
   readonly scale: number;
   readonly parties: readonly PartyDto[];
@@ -184,6 +187,41 @@ export interface DashboardData {
   readonly auditChain: readonly AuditEventDto[];
   readonly auditChainValid: boolean;
   readonly mcpToolCount: number;
+}
+
+export type Role = "owner" | "accountant" | "sales" | "warehouse" | "viewer";
+
+export interface MembershipDto {
+  readonly tenantId: string;
+  readonly companyId: string;
+  readonly companyName: string;
+  readonly role: Role;
+  readonly permissions: readonly string[];
+}
+
+export interface MeResponse {
+  readonly user: { readonly id: string; readonly email: string };
+  readonly memberships: readonly MembershipDto[];
+}
+
+export interface MemberDto {
+  readonly userId: string;
+  readonly email: string;
+  readonly role: Role;
+}
+
+export interface InvitationDto {
+  readonly id: string;
+  readonly email: string;
+  readonly role: Role;
+  readonly expiresAt: string;
+}
+
+export interface InvitationInfoDto {
+  readonly email: string;
+  readonly role: Role;
+  readonly companyName: string;
+  readonly hasAccount: boolean;
 }
 
 export interface McpToolDto {
@@ -207,18 +245,27 @@ export class ApiError extends Error {
   }
 }
 
-const API_HEADERS: Record<string, string> = {
-  "content-type": "application/json",
-  "x-tenant-id": "tenant-demo",
-  "x-company-id": "company-hq",
-  "x-actor-id": "founder-1",
-};
+export interface Scope {
+  readonly tenantId: string;
+  readonly companyId: string;
+}
+
+let activeScope: Scope | undefined;
+
+/** The company every company-scoped request names. Set from the membership the user picked. */
+export function setScope(scope: Scope | undefined): void {
+  activeScope = scope;
+}
 
 async function apiRequest<T>(path: string, init?: RequestInit): Promise<T> {
+  const scopeHeaders: Record<string, string> =
+    activeScope === undefined ? {} : { "x-tenant-id": activeScope.tenantId, "x-company-id": activeScope.companyId };
   const res = await fetch(path, {
     ...init,
+    credentials: "include",
     headers: {
-      ...API_HEADERS,
+      "content-type": "application/json",
+      ...scopeHeaders,
       ...(init?.headers ?? {}),
     },
   });
@@ -252,6 +299,73 @@ async function apiRequest<T>(path: string, init?: RequestInit): Promise<T> {
 
 export function fetchDashboard(): Promise<DashboardData> {
   return apiRequest<DashboardData>("/api/v1/dashboard");
+}
+
+export function login(email: string, password: string): Promise<unknown> {
+  return apiRequest("/api/v1/auth/login", { method: "POST", body: JSON.stringify({ email, password }) });
+}
+
+export function logout(): Promise<unknown> {
+  return apiRequest("/api/v1/auth/logout", { method: "POST", body: JSON.stringify({}) });
+}
+
+export function fetchMe(): Promise<MeResponse> {
+  return apiRequest<MeResponse>("/api/v1/auth/me");
+}
+
+export function fetchMembers(): Promise<{ readonly members: readonly MemberDto[]; readonly invitations: readonly InvitationDto[] }> {
+  return apiRequest("/api/v1/members");
+}
+
+export function createInvitation(email: string, role: Role): Promise<{ readonly link: string }> {
+  return apiRequest("/api/v1/invitations", { method: "POST", body: JSON.stringify({ email, role }) });
+}
+
+export function revokeInvitation(id: string): Promise<unknown> {
+  return apiRequest(`/api/v1/invitations/${encodeURIComponent(id)}/revoke`, { method: "POST", body: JSON.stringify({}) });
+}
+
+export function inspectInvitation(token: string): Promise<InvitationInfoDto> {
+  return apiRequest("/api/v1/auth/invitations/inspect", { method: "POST", body: JSON.stringify({ token }) });
+}
+
+export function acceptInvitation(token: string, password?: string): Promise<unknown> {
+  return apiRequest("/api/v1/auth/invitations/accept", { method: "POST", body: JSON.stringify({ token, password }) });
+}
+
+export function redeemReset(token: string, password: string): Promise<unknown> {
+  return apiRequest("/api/v1/auth/reset", { method: "POST", body: JSON.stringify({ token, password }) });
+}
+
+export function setMemberRole(userId: string, role: Role | null): Promise<unknown> {
+  return apiRequest(`/api/v1/members/${encodeURIComponent(userId)}/role`, { method: "POST", body: JSON.stringify({ role }) });
+}
+
+export function createResetLink(userId: string): Promise<{ readonly link: string }> {
+  return apiRequest(`/api/v1/members/${encodeURIComponent(userId)}/reset-link`, { method: "POST", body: JSON.stringify({}) });
+}
+
+/** Fills sections the server omitted for this role with empty values, so screens render uniformly. */
+export function withDefaults(raw: Partial<DashboardData> & Pick<DashboardData, "tenantId" | "companyId" | "currency" | "scale" | "mcpToolCount">): DashboardData {
+  return {
+    role: "",
+    parties: [],
+    accounts: [],
+    invoices: [],
+    journalEntries: [],
+    trialBalance: { totalDebits: "0", totalCredits: "0", isBalanced: true, accounts: [] },
+    pipelineStages: [],
+    opportunities: [],
+    weightedPipeline: null,
+    stageEvents: [],
+    salesOrders: [],
+    inventory: { valuationLayers: [] },
+    inventoryAvailability: [],
+    purchaseOrders: [],
+    auditChain: [],
+    auditChainValid: true,
+    ...raw,
+  };
 }
 
 export function fetchMcpTools(): Promise<McpToolsResponse> {

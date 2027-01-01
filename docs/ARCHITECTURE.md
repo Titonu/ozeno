@@ -8,6 +8,7 @@
 | :--- | :--- |
 | PostgreSQL ledger, triggers, RLS, numbering, audit hash chain | Built (`packages/kernel/migrations/0001`–`0004`) |
 | Accounting, CRM, inventory, purchasing module logic | Built: pure TypeScript functions plus PostgreSQL command layers (`modules/*/src/pg`) |
+| Sign-in: local accounts (scrypt), sessions, lockout, roles and enforced permissions, invitation and reset links | Built (`0005_identity.sql`, `apps/server/src/auth.ts`, `permissions.ts`) |
 | HTTP API (`Hono`): dashboard, four actions, health, MCP discovery | Built (`apps/server/src/app.ts`) |
 | Web app (`Vite` + `React 19`) | Built: dashboard and the four actions |
 | Demo seed | Built (`apps/server/src/seed.ts`) |
@@ -16,10 +17,10 @@
 | Background queues (`PgBoss` / `DBOS`) | Planned |
 | `pgvector`, `tsvector` search | Planned |
 | AI proposals (savepoint staging and approval) | Planned for HTTP; pure kernel functions exist |
-| Authentication, roles, permissions, autopilot | Planned; the API does not authenticate |
+| Autopilot governance, SSO, two-factor, email delivery | Planned |
 | Drizzle-generated migrations | Not used: migrations are hand-written SQL; Drizzle is the query layer |
 
-**Security:** the API trusts `X-Tenant-Id` and `X-Company-Id`. Do not expose it publicly.
+**Security:** sign-in and role permissions are built. Not built: SSO, two-factor sign-in, email password reset, custom roles, agent API tokens, and rate limiting beyond a per-email lockout. Serve it over HTTPS and review it before any public exposure.
 
 ---
 
@@ -81,8 +82,10 @@ ozeno/
 
 ## 5. Deployment and roles
 
-- **Owner login** (`DATABASE_OWNER_URL`): runs migrations. Used at startup when set, and by the test harness.
-- **Application login** (`DATABASE_URL`, role `ozeno_app`): not a superuser and not `BYPASSRLS`. The server refuses to start otherwise. It can read and write through the command layer only; the ledger tables reject updates and deletes even for the owner, by trigger.
+- **Owner login** (`DATABASE_OWNER_URL`): used only by the one-shot `migrate` step and the `admin` tool. The API container does not receive it.
+- **Application login** (`DATABASE_URL`, role `ozeno_app`): not a superuser and not `BYPASSRLS`. The server refuses to start otherwise. It can read and write through the command layer only. Password digests and sessions are reached only through `SECURITY DEFINER` functions in the `ozeno_auth` schema. The ledger tables reject updates and deletes even for the owner, by trigger.
+- **Sessions:** random 256-bit token, only its SHA-256 stored; idle expiry 12 hours, absolute 7 days; logout and password change revoke.
+- **Permissions:** every command and read declares the permissions it needs and is refused without them before any database work. Composite actions need every step's permission. The dashboard shows only the sections the role may read.
 - **Composite actions** run every write of one user action in one serializable transaction. A failure rolls back all of it.
 - **Reads** (the dashboard) run in a read-only repeatable-read snapshot.
 

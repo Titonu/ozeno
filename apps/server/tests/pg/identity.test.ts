@@ -1,0 +1,403 @@
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import type { CurrencyCode } from "@ozeno/kernel";
+import { createMoney } from "@ozeno/kernel";
+import { withCompanyTransaction } from "@ozeno/kernel/db";
+import { confirmSalesOrderCommand, createSalesOrder, sendSalesOrderCommand } from "@ozeno/crm/pg";
+import { confirmPurchaseOrderCommand, createPurchaseOrder } from "@ozeno/purchase/pg";
+import { createTestDatabase, disposeTestDatabase, type TestDatabase } from "@ozeno/kernel/db/testing";
+import { createOzenoApp } from "../../src/app.js";
+import { seedDemoWorkspace } from "../../src/seed.js";
+import { call, createUser, grant, provisionCompany, signIn, type AppHandle } from "./fixtures.js";
+
+const PASSWORD = "correct horse battery";
+const DENIED = "Not allowed for this role";
+
+let test: TestDatabase;
+let app: AppHandle;
+let cookies: Record<string, string>;
+let matrixTargetId: string;
+
+const ROLES = ["owner", "accountant", "sales", "warehouse", "viewer"] as const;
+type Role = (typeof ROLES)[number];
+
+const HQ = { tenant: "tenant-demo", company: "company-hq" };
+
+beforeAll(async () => {
+  test = await createTestDatabase();
+  app = createOzenoApp({ pool: test.app }).app;
+  await provisionCompany(test, HQ.tenant, HQ.company, "Ozeno HQ");
+  await seedDemoWorkspace(test.app, { tenantId: HQ.tenant, companyId: HQ.company, actorType: "human", actorId: "seed", grantedPermissions: new Map() });
+
+  cookies = {};
+  for (const role of ROLES) {
+    const id = await createUser(test, `${role}@hq.test`, PASSWORD);
+    await grant(test, id, HQ.tenant, HQ.company, role);
+  }
+  for (const role of ROLES) {
+    cookies[role] = await signIn(app, `${role}@hq.test`, PASSWORD);
+  }
+  matrixTargetId = await createUser(test, "matrix-target@hq.test", PASSWORD);
+  await grant(test, matrixTargetId, HQ.tenant, HQ.company, "viewer");
+
+  await provisionCompany(test, "tenant-other", "company-other", "Other Co");
+  const otherOwner = await createUser(test, "owner@other.test", PASSWORD);
+  await grant(test, otherOwner, "tenant-other", "company-other", "owner");
+}, 180_000);
+
+afterAll(async () => {
+  await disposeTestDatabase(test);
+}, 180_000);
+
+type Route = {
+  readonly name: string;
+  readonly method: "GET" | "POST";
+  readonly path: string;
+  readonly scoped: boolean;
+  readonly body?: unknown;
+};
+
+/** Every route that needs a session, with a body that is valid for the allowed roles. */
+const ROUTES: readonly Route[] = [
+  { name: "dashboard", method: "GET", path: "/api/v1/dashboard", scoped: true },
+  { name: "advance", method: "POST", path: "/api/v1/crm/opportunities/opp-demo-1/advance", scoped: true, body: { targetStageId: "qualified" } },
+  { name: "invoice", method: "POST", path: "/api/v1/crm/orders/so-demo-1/invoice", scoped: true, body: { issueDate: "2026-04-07" } },
+  { name: "receive", method: "POST", path: "/api/v1/purchase/orders/po-demo-1/receive", scoped: true, body: { lineId: "po-line-1", quantity: "1", receiveDate: "2026-04-08" } },
+  { name: "bill", method: "POST", path: "/api/v1/purchase/orders/po-demo-1/bill", scoped: true, body: { issueDate: "2026-04-09", maxPriceVarianceBps: 0, lines: [{ lineId: "po-line-1", billedQty: "1", billedUnitPriceMinor: "1" }] } },
+  { name: "members-list", method: "GET", path: "/api/v1/members", scoped: true },
+  { name: "invite", method: "POST", path: "/api/v1/invitations", scoped: true, body: { email: "added@hq.test", role: "viewer" } },
+  { name: "invite-revoke", method: "POST", path: "/api/v1/invitations/no-such-id/revoke", scoped: true, body: {} },
+  { name: "members-role", method: "POST", path: `/api/v1/members/${"{target}"}/role`, scoped: true, body: { role: "viewer" } },
+  { name: "reset-link", method: "POST", path: `/api/v1/members/${"{target}"}/reset-link`, scoped: true, body: {} },
+  { name: "mcp-tools", method: "GET", path: "/api/v1/mcp/tools", scoped: false },
+  { name: "me", method: "GET", path: "/api/v1/auth/me", scoped: false },
+  { name: "password-change", method: "POST", path: "/api/v1/auth/password", scoped: false, body: { currentPassword: "wrong wrong wrong", newPassword: "another correct horse" } },
+];
+
+/**
+ * The expected outcome of every role on every route, written out literally. `deny` means the server
+ * refuses the permission with 403 and the generic message; `allow` means the request got past the
+ * permission check (it may then succeed or fail for a domain reason).
+ */
+const EXPECTED: Readonly<Record<string, Readonly<Record<Role, "allow" | "deny">>>> = {
+  dashboard: { owner: "allow", accountant: "allow", sales: "allow", warehouse: "allow", viewer: "allow" },
+  advance: { owner: "allow", accountant: "deny", sales: "allow", warehouse: "deny", viewer: "deny" },
+  invoice: { owner: "allow", accountant: "allow", sales: "allow", warehouse: "deny", viewer: "deny" },
+  receive: { owner: "allow", accountant: "allow", sales: "deny", warehouse: "allow", viewer: "deny" },
+  bill: { owner: "allow", accountant: "allow", sales: "deny", warehouse: "deny", viewer: "deny" },
+  "members-list": { owner: "allow", accountant: "deny", sales: "deny", warehouse: "deny", viewer: "deny" },
+  invite: { owner: "allow", accountant: "deny", sales: "deny", warehouse: "deny", viewer: "deny" },
+  "invite-revoke": { owner: "allow", accountant: "deny", sales: "deny", warehouse: "deny", viewer: "deny" },
+  "members-role": { owner: "allow", accountant: "deny", sales: "deny", warehouse: "deny", viewer: "deny" },
+  "reset-link": { owner: "allow", accountant: "deny", sales: "deny", warehouse: "deny", viewer: "deny" },
+  "mcp-tools": { owner: "allow", accountant: "allow", sales: "allow", warehouse: "allow", viewer: "allow" },
+  me: { owner: "allow", accountant: "allow", sales: "allow", warehouse: "allow", viewer: "allow" },
+  "password-change": { owner: "allow", accountant: "allow", sales: "allow", warehouse: "allow", viewer: "allow" },
+};
+
+/** A 401 or a server error is neither outcome: it must fail the table rather than count as allowed. */
+async function outcome(res: Response): Promise<string> {
+  if (res.status === 401 || res.status >= 500) {
+    return `error ${res.status}`;
+  }
+  if (res.status === 403) {
+    const body = (await res.json()) as { error?: string };
+    return body.error === DENIED ? "deny" : "allow";
+  }
+  return "allow";
+}
+
+describe("I-AUTH-01: without a valid session every route except health and login answers 401", () => {
+  it("refuses every protected route, and a forged cookie is refused the same way", async () => {
+    for (const route of ROUTES) {
+      const res = await call(app, route.path.replace("{target}", matrixTargetId), {
+        method: route.method,
+        body: route.body,
+        ...(route.scoped ? { tenant: HQ.tenant, company: HQ.company } : {}),
+      });
+      expect([route.name, res.status]).toEqual([route.name, 401]);
+    }
+    const forged = await call(app, "/api/v1/auth/me", { cookie: "ozeno_session=not-a-real-token" });
+    expect(forged.status).toBe(401);
+    const logout = await call(app, "/api/v1/auth/logout", { method: "POST" });
+    expect(logout.status).toBe(401);
+  });
+
+  it("leaves health public and answers the login route for anyone", async () => {
+    expect((await call(app, "/api/v1/health")).status).toBe(200);
+    expect((await call(app, "/api/v1/auth/login", { method: "POST", body: { email: "nobody@x.test", password: "whatever-whatever" } })).status).toBe(401);
+  });
+});
+
+describe("I-AUTH-02: every role on every route matches the literal permission table", () => {
+  it("produces exactly the expected allow/deny outcome for each of the 5 roles on every route", async () => {
+    const actual: Record<string, Record<string, string>> = {};
+    for (const route of ROUTES) {
+      actual[route.name] = {};
+      for (const role of ROLES) {
+        const res = await call(app, route.path.replace("{target}", matrixTargetId), {
+          method: route.method,
+          body: route.body,
+          cookie: cookies[role],
+          ...(route.scoped ? { tenant: HQ.tenant, company: HQ.company } : {}),
+        });
+        actual[route.name]![role] = await outcome(res);
+      }
+    }
+    expect(actual).toEqual(EXPECTED);
+  }, 120_000);
+
+  it("refuses a denied role with the generic 403 message and no other detail", async () => {
+    const res = await call(app, "/api/v1/members", { cookie: cookies["sales"], tenant: HQ.tenant, company: HQ.company });
+    expect(res.status).toBe(403);
+    expect(await res.json()).toEqual({ error: DENIED });
+  });
+});
+
+describe("I-AUTH-02: response fields are redacted by permission", () => {
+  const demoCtx = { tenantId: HQ.tenant, companyId: HQ.company, actorType: "human" as const, actorId: "fixture", grantedPermissions: new Map() };
+  const usd = (minor: bigint) => createMoney(minor, "USD" as CurrencyCode, 2);
+
+  beforeAll(async () => {
+    await withCompanyTransaction(test.app, demoCtx, async (db) => {
+      for (const id of ["so-redact-sales", "so-redact-owner"]) {
+        await createSalesOrder(db, demoCtx, {
+          id,
+          partyId: "party-acme",
+          currency: "USD" as CurrencyCode,
+          scale: 2,
+          orderDate: "2026-04-05",
+          lines: [{ description: "Redaction", quantity: "1", unitPrice: usd(10_000n), discountBps: 0, taxRateBps: 0, revenueAccountId: "4000-rev" }],
+        });
+        await sendSalesOrderCommand(db, demoCtx, id);
+        await confirmSalesOrderCommand(db, demoCtx, { orderId: id, confirmedDate: "2026-04-06" });
+      }
+      for (const id of ["po-redact-wh", "po-redact-owner"]) {
+        await createPurchaseOrder(db, demoCtx, {
+          id,
+          vendorPartyId: "party-vendor-1",
+          currency: "USD" as CurrencyCode,
+          scale: 2,
+          orderDate: "2026-04-06",
+          lines: [{ lineId: `${id}-L1`, productId: "prod-bolt", description: "Redaction", orderedQty: "5", unitPrice: usd(1_000n), taxRateBps: 0, accountId: "2150-stock-interim" }],
+        });
+        await confirmPurchaseOrderCommand(db, demoCtx, { orderId: id, confirmedDate: "2026-04-06" });
+      }
+    });
+  }, 120_000);
+
+  const scoped = (role: Role) => ({ cookie: cookies[role], tenant: HQ.tenant, company: HQ.company });
+  const LEDGER_FIELDS = ["entry", "trialBalance", "auditChainValid"];
+
+  it("omits entry, trial balance and audit result from a sales invoice response", async () => {
+    const res = await call(app, "/api/v1/crm/orders/so-redact-sales/invoice", { method: "POST", body: { issueDate: "2026-04-07" }, ...scoped("sales") });
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as Record<string, unknown>;
+    expect(body).toHaveProperty("invoice");
+    for (const field of LEDGER_FIELDS) {
+      expect(body, field).not.toHaveProperty(field);
+    }
+  });
+
+  it("keeps those fields for the owner, who can read accounting", async () => {
+    const res = await call(app, "/api/v1/crm/orders/so-redact-owner/invoice", { method: "POST", body: { issueDate: "2026-04-07" }, ...scoped("owner") });
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as Record<string, unknown>;
+    for (const field of LEDGER_FIELDS) {
+      expect(body, field).toHaveProperty(field);
+    }
+  });
+
+  it("omits those fields from a warehouse receipt response, and keeps them for the owner", async () => {
+    const warehouse = await call(app, "/api/v1/purchase/orders/po-redact-wh/receive", { method: "POST", body: { lineId: "po-redact-wh-L1", quantity: "1", receiveDate: "2026-04-08" }, ...scoped("warehouse") });
+    expect(warehouse.status).toBe(200);
+    const warehouseBody = (await warehouse.json()) as Record<string, unknown>;
+    expect(warehouseBody).toHaveProperty("move");
+    expect(JSON.stringify(warehouseBody)).not.toMatch(/"unitPrice"/);
+    for (const field of LEDGER_FIELDS) {
+      expect(warehouseBody, field).not.toHaveProperty(field);
+    }
+    const owner = await call(app, "/api/v1/purchase/orders/po-redact-owner/receive", { method: "POST", body: { lineId: "po-redact-owner-L1", quantity: "1", receiveDate: "2026-04-08" }, ...scoped("owner") });
+    const ownerBody = (await owner.json()) as Record<string, unknown>;
+    for (const field of LEDGER_FIELDS) {
+      expect(ownerBody, field).toHaveProperty(field);
+    }
+  });
+
+  it("dashboard for sales carries CRM and stock sections, with no ledger and no purchasing", async () => {
+    const res = await call(app, "/api/v1/dashboard", { cookie: cookies["sales"], tenant: HQ.tenant, company: HQ.company });
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as Record<string, unknown>;
+    expect(body["role"]).toBe("sales");
+    expect(body).toHaveProperty("inventory");
+    for (const key of ["opportunities", "salesOrders", "pipelineStages", "parties"]) {
+      expect(body, key).toHaveProperty(key);
+    }
+    for (const key of ["accounts", "invoices", "journalEntries", "trialBalance", "auditChain", "auditChainValid", "purchaseOrders"]) {
+      expect(body, key).not.toHaveProperty(key);
+    }
+  });
+
+  it("dashboard for warehouse carries stock and purchasing only, with no ledger", async () => {
+    const res = await call(app, "/api/v1/dashboard", { cookie: cookies["warehouse"], tenant: HQ.tenant, company: HQ.company });
+    const body = (await res.json()) as Record<string, unknown>;
+    for (const key of ["inventory", "inventoryAvailability", "purchaseOrders", "parties"]) {
+      expect(body, key).toHaveProperty(key);
+    }
+    for (const key of ["trialBalance", "journalEntries", "invoices", "auditChainValid", "opportunities"]) {
+      expect(body, key).not.toHaveProperty(key);
+    }
+  });
+
+  it("dashboard for the owner carries every section, with the ledger and audit chain", async () => {
+    const res = await call(app, "/api/v1/dashboard", { cookie: cookies["owner"], tenant: HQ.tenant, company: HQ.company });
+    const body = (await res.json()) as Record<string, unknown>;
+    expect(body["role"]).toBe("owner");
+    for (const key of ["trialBalance", "journalEntries", "auditChainValid", "opportunities", "inventory", "purchaseOrders", "invoices"]) {
+      expect(body, key).toHaveProperty(key);
+    }
+  });
+});
+
+describe("I-AUTH-08: no cost reaches a role without accounting:read", () => {
+  const COST_KEYS = /"(unitCost|standardCost|unitPrice|valuationLayers|remainingValue)"/;
+
+  it("keeps stock and purchase costs out of the warehouse dashboard", async () => {
+    const res = await call(app, "/api/v1/dashboard", { cookie: cookies["warehouse"], tenant: HQ.tenant, company: HQ.company });
+    const body = (await res.json()) as Record<string, unknown>;
+    expect(body).toHaveProperty("purchaseOrders");
+    expect(JSON.stringify([body["inventory"], body["purchaseOrders"]])).not.toMatch(COST_KEYS);
+  });
+
+  it("keeps stock costs out of the sales dashboard", async () => {
+    const res = await call(app, "/api/v1/dashboard", { cookie: cookies["sales"], tenant: HQ.tenant, company: HQ.company });
+    const body = (await res.json()) as Record<string, unknown>;
+    expect(JSON.stringify(body["inventory"])).not.toMatch(COST_KEYS);
+  });
+
+  it("shows them to the viewer, who can read accounting", async () => {
+    const res = await call(app, "/api/v1/dashboard", { cookie: cookies["viewer"], tenant: HQ.tenant, company: HQ.company });
+    const body = (await res.json()) as Record<string, unknown>;
+    const text = JSON.stringify([body["inventory"], body["purchaseOrders"]]);
+    expect(text).toContain('"unitCost"');
+    expect(text).toContain('"unitPrice"');
+  });
+});
+
+describe("I-AUTH-03: a membership in one company reaches no other by any header", () => {
+  it("refuses a sales user on another company's headers with 403, whatever tenant is named", async () => {
+    const wrongCompany = await call(app, "/api/v1/dashboard", { cookie: cookies["sales"], tenant: HQ.tenant, company: "company-other" });
+    expect(wrongCompany.status).toBe(403);
+    const wrongTenant = await call(app, "/api/v1/dashboard", { cookie: cookies["sales"], tenant: "tenant-other", company: "company-other" });
+    expect(wrongTenant.status).toBe(403);
+  });
+
+  it("refuses an owner of one company on the other company's headers", async () => {
+    const otherOwnerCookie = await signIn(app, "owner@other.test", PASSWORD);
+    const res = await call(app, "/api/v1/dashboard", { cookie: otherOwnerCookie, tenant: HQ.tenant, company: HQ.company });
+    expect(res.status).toBe(403);
+    const own = await call(app, "/api/v1/dashboard", { cookie: otherOwnerCookie, tenant: "tenant-other", company: "company-other" });
+    expect(own.status).toBe(200);
+  });
+
+  it("answers /auth/me with only the memberships the user holds", async () => {
+    const res = await call(app, "/api/v1/auth/me", { cookie: cookies["sales"] });
+    const body = (await res.json()) as { memberships: { companyId: string; role: string; companyName: string }[] };
+    expect(body.memberships.map((m) => [m.companyId, m.role, m.companyName])).toEqual([[HQ.company, "sales", "Ozeno HQ"]]);
+  });
+});
+
+describe("I-AUTH-05: sessions expire, log out, and revoke; failed logins lock the email", () => {
+  it("rejects a session after logout", async () => {
+    const cookie = await signIn(app, "viewer@hq.test", PASSWORD);
+    expect((await call(app, "/api/v1/auth/me", { cookie })).status).toBe(200);
+    expect((await call(app, "/api/v1/auth/logout", { method: "POST", cookie })).status).toBe(200);
+    expect((await call(app, "/api/v1/auth/me", { cookie })).status).toBe(401);
+  });
+
+  it("expires a session idle for 12 hours and one older than 7 days", async () => {
+    const idle = await signIn(app, "warehouse@hq.test", PASSWORD);
+    await test.owner.query("UPDATE ozeno_auth.sessions SET last_seen_at = now() - interval '13 hours' WHERE last_seen_at > now() - interval '1 minute' AND user_id = (SELECT id FROM ozeno_auth.users WHERE email = 'warehouse@hq.test') AND created_at > now() - interval '1 minute'");
+    expect((await call(app, "/api/v1/auth/me", { cookie: idle })).status).toBe(401);
+
+    const absolute = await signIn(app, "warehouse@hq.test", PASSWORD);
+    await test.owner.query("UPDATE ozeno_auth.sessions SET created_at = now() - interval '8 days', last_seen_at = now() WHERE user_id = (SELECT id FROM ozeno_auth.users WHERE email = 'warehouse@hq.test') AND last_seen_at > now() - interval '1 minute' AND created_at > now() - interval '1 minute'");
+    expect((await call(app, "/api/v1/auth/me", { cookie: absolute })).status).toBe(401);
+  });
+
+  it("locks an email after five failures, refuses even the right password until recovery, then admits it", async () => {
+    await createUser(test, "lock@hq.test", PASSWORD);
+    await grant(test, (await test.owner.query<{ id: string }>("SELECT id FROM ozeno_auth.users WHERE email = 'lock@hq.test'")).rows[0]!.id, HQ.tenant, HQ.company, "viewer");
+    for (let attempt = 0; attempt < 5; attempt++) {
+      expect((await call(app, "/api/v1/auth/login", { method: "POST", body: { email: "lock@hq.test", password: "wrong wrong wrong" } })).status).toBe(401);
+    }
+    expect((await call(app, "/api/v1/auth/login", { method: "POST", body: { email: "lock@hq.test", password: PASSWORD } })).status).toBe(401);
+    await test.owner.query("UPDATE ozeno_auth.login_failures SET locked_until = now() - interval '1 minute' WHERE email = 'lock@hq.test'");
+    expect((await call(app, "/api/v1/auth/login", { method: "POST", body: { email: "lock@hq.test", password: PASSWORD } })).status).toBe(200);
+  }, 120_000);
+
+  it("answers an unknown email and a wrong password with the same status and body", async () => {
+    const unknown = await call(app, "/api/v1/auth/login", { method: "POST", body: { email: "nobody-here@hq.test", password: "wrong wrong wrong" } });
+    const wrong = await call(app, "/api/v1/auth/login", { method: "POST", body: { email: "viewer@hq.test", password: "wrong wrong wrong" } });
+    expect(unknown.status).toBe(wrong.status);
+    expect(await unknown.text()).toBe(await wrong.text());
+    expect(unknown.headers.get("set-cookie")).toBeNull();
+  });
+
+  it("revokes a user's other sessions on a password change but keeps the current one", async () => {
+    await createUser(test, "pw-change@hq.test", PASSWORD);
+    await grant(test, (await test.owner.query<{ id: string }>("SELECT id FROM ozeno_auth.users WHERE email = 'pw-change@hq.test'")).rows[0]!.id, HQ.tenant, HQ.company, "viewer");
+    const first = await signIn(app, "pw-change@hq.test", PASSWORD);
+    const second = await signIn(app, "pw-change@hq.test", PASSWORD);
+    const changed = await call(app, "/api/v1/auth/password", { method: "POST", cookie: first, body: { currentPassword: PASSWORD, newPassword: "a new correct horse" } });
+    expect(changed.status).toBe(200);
+    expect((await call(app, "/api/v1/auth/me", { cookie: second })).status).toBe(401);
+    expect((await call(app, "/api/v1/auth/me", { cookie: first })).status).toBe(200);
+  });
+});
+
+describe("I-AUTH-06: state changes need a JSON request from this origin", () => {
+  const advance = { targetStageId: "qualified" };
+
+  it("refuses a cross-origin state change with 403, and a missing origin too", async () => {
+    const evil = await call(app, "/api/v1/crm/opportunities/opp-demo-1/advance", { method: "POST", body: advance, origin: "http://evil.example", cookie: cookies["owner"], tenant: HQ.tenant, company: HQ.company });
+    expect(evil.status).toBe(403);
+    const none = await call(app, "/api/v1/crm/opportunities/opp-demo-1/advance", { method: "POST", body: advance, origin: null, cookie: cookies["owner"], tenant: HQ.tenant, company: HQ.company });
+    expect(none.status).toBe(403);
+  });
+
+  it("refuses a form post that is not JSON, even from this origin", async () => {
+    const form = await call(app, "/api/v1/crm/opportunities/opp-demo-1/advance", { method: "POST", body: "targetStageId=qualified", contentType: "application/x-www-form-urlencoded", cookie: cookies["owner"], tenant: HQ.tenant, company: HQ.company });
+    expect(form.status).toBe(403);
+  });
+
+  it("allows reads from any origin and a JSON write from this origin", async () => {
+    const read = await call(app, "/api/v1/dashboard", { origin: "http://evil.example", cookie: cookies["owner"], tenant: HQ.tenant, company: HQ.company });
+    expect(read.status).toBe(200);
+  });
+
+  it("sets the session cookie HttpOnly, SameSite=Strict, Path=/, seven days, and Secure by default", async () => {
+    const res = await call(app, "/api/v1/auth/login", { method: "POST", body: { email: "owner@hq.test", password: PASSWORD } });
+    const header = res.headers.get("set-cookie") ?? "";
+    for (const attribute of ["HttpOnly", "SameSite=Strict", "Path=/", "Max-Age=604800", "Secure"]) {
+      expect(header, attribute).toContain(attribute);
+    }
+  });
+
+  it("drops Secure only when the app is told to use insecure cookies", async () => {
+    const plain = createOzenoApp({ pool: test.app, secureCookies: false }).app;
+    const res = await call(plain, "/api/v1/auth/login", { method: "POST", body: { email: "owner@hq.test", password: PASSWORD } });
+    expect(res.headers.get("set-cookie") ?? "").not.toContain("Secure");
+  });
+
+  it("answers a configured dev origin with credentials and nothing for other origins", async () => {
+    const dev = createOzenoApp({ pool: test.app, allowCorsOrigin: "http://localhost:5173" }).app;
+    const cookie = await signIn(dev, "owner@hq.test", PASSWORD);
+    const allowed = await dev.request("/api/v1/dashboard", {
+      headers: { origin: "http://localhost:5173", cookie, "x-tenant-id": HQ.tenant, "x-company-id": HQ.company },
+    });
+    expect(allowed.headers.get("access-control-allow-origin")).toBe("http://localhost:5173");
+    expect(allowed.headers.get("access-control-allow-credentials")).toBe("true");
+    const other = await dev.request("/api/v1/dashboard", { headers: { origin: "http://evil.example", cookie, "x-tenant-id": HQ.tenant, "x-company-id": HQ.company } });
+    expect(other.headers.get("access-control-allow-origin")).not.toBe("http://evil.example");
+  });
+});

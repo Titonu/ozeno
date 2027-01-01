@@ -1,6 +1,7 @@
 import { drizzle, type NodePgDatabase } from "drizzle-orm/node-postgres";
 import type { Pool } from "pg";
 import type { SecurityContext } from "../index.js";
+import { sqlstateOf } from "./errors.js";
 import * as schema from "./schema.js";
 
 export type OzenoDb = NodePgDatabase<typeof schema>;
@@ -15,13 +16,6 @@ export class ScopeError extends Error {
 /** Retries after the first attempt; each retry re-runs the whole command. */
 const MAX_RETRIES = 5;
 const RETRYABLE_SQLSTATES: ReadonlySet<string> = new Set(["40001", "40P01"]);
-
-function sqlstateOf(error: unknown): string | undefined {
-  if (typeof error === "object" && error !== null && "code" in error && typeof error.code === "string") {
-    return error.code;
-  }
-  return undefined;
-}
 
 export function requireScope(ctx: Pick<SecurityContext, "tenantId" | "companyId">): {
   readonly tenantId: string;

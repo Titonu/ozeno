@@ -1,32 +1,51 @@
 import { drizzle } from "drizzle-orm/node-postgres";
 import type { Pool } from "pg";
 import type { z } from "zod";
-import type { SecurityContext } from "../index.js";
+import { PermissionDeniedError } from "../index.js";
 import * as schema from "./schema.js";
 import { getCompany } from "./masters.js";
+import type { AuthorizedContext, Permission } from "./permissions.js";
 import { requireScope, withCompanyTransaction, type OzenoDb } from "./tx.js";
 
 export interface CommandDefinition<I, R> {
   readonly name: string;
+  /** Every listed permission must be held. A command cannot be defined without declaring them. */
+  readonly permissions: readonly Permission[];
   readonly input: z.ZodType<I, z.ZodTypeDef, unknown>;
-  run(db: OzenoDb, ctx: SecurityContext, input: I): Promise<R>;
+  run(db: OzenoDb, ctx: AuthorizedContext, input: I): Promise<R>;
 }
 
 export function defineCommand<I, R>(definition: CommandDefinition<I, R>): CommandDefinition<I, R> {
-  return Object.freeze({ ...definition });
+  if (definition.permissions.length === 0) {
+    throw new Error(`Command "${definition.name}" must declare at least one permission`);
+  }
+  return Object.freeze({ ...definition, permissions: Object.freeze([...definition.permissions]) });
+}
+
+/** Default deny: `all` needs every permission, `any` needs at least one. */
+export function assertPermitted(
+  ctx: AuthorizedContext,
+  required: readonly Permission[],
+  mode: "all" | "any" = "all",
+): void {
+  const held = mode === "all" ? required.every((p) => ctx.permissions.has(p)) : required.some((p) => ctx.permissions.has(p));
+  if (!held) {
+    throw new PermissionDeniedError(`Requires ${mode === "all" ? "all" : "one"} of: ${required.join(", ")}`);
+  }
 }
 
 /**
- * Validates the raw input first (no database work on bad input), then runs the command in one
- * SERIALIZABLE company transaction that first requires the company to be provisioned
+ * Checks permissions first (no database work, no input validation), then validates the input and runs
+ * the command in one SERIALIZABLE company transaction that first requires the company to be provisioned
  * (WorkspaceNotFoundError otherwise). A thrown error rolls back every write the command made.
  */
 export async function executeCommand<I, R>(
   pool: Pool,
-  ctx: SecurityContext,
+  ctx: AuthorizedContext,
   command: CommandDefinition<I, R>,
   rawInput: unknown,
 ): Promise<R> {
+  assertPermitted(ctx, command.permissions, "all");
   const input = command.input.parse(rawInput);
   return withCompanyTransaction(pool, ctx, async (db) => {
     await getCompany(db, ctx);
@@ -36,11 +55,22 @@ export async function executeCommand<I, R>(
 
 /**
  * Scoped read-only snapshot: REPEATABLE READ, READ ONLY, no advisory lock. Any write inside `fn`
- * fails at the database.
+ * fails at the database. Permissions are checked before the snapshot opens.
  */
-export async function withCompanyRead<T>(
+export async function authorizedRead<T>(
   pool: Pool,
-  ctx: Pick<SecurityContext, "tenantId" | "companyId">,
+  ctx: AuthorizedContext,
+  required: readonly Permission[],
+  mode: "all" | "any",
+  fn: (db: OzenoDb) => Promise<T>,
+): Promise<T> {
+  assertPermitted(ctx, required, mode);
+  return withCompanyRead(pool, ctx, fn);
+}
+
+async function withCompanyRead<T>(
+  pool: Pool,
+  ctx: Pick<AuthorizedContext, "tenantId" | "companyId">,
   fn: (db: OzenoDb) => Promise<T>,
 ): Promise<T> {
   const scope = requireScope(ctx);

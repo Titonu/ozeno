@@ -19,6 +19,23 @@ services:
       timeout: 5s
       retries: 10
 
+  # One-shot: runs migrations as the database owner, then exits. The API never receives the owner login.
+  migrate:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: "no"
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      DATABASE_OWNER_URL: postgresql://ozeno:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/ozeno
+      OZENO_APP_PASSWORD: ${OZENO_APP_PASSWORD:?set OZENO_APP_PASSWORD in .env}
+    command: ["./apps/server/node_modules/.bin/tsx", "apps/server/src/migrate.ts"]
+
   ozeno:
     build:
       context: .
@@ -31,14 +48,17 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
     environment:
       NODE_ENV: production
       PORT: "4000"
       STATIC_DIR: /app/apps/web/dist
-      # Owner (superuser) login: runs migrations at startup, then unused by the API.
-      DATABASE_OWNER_URL: postgresql://ozeno:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/ozeno
       # Application login: row-level security applies; the API refuses a superuser or BYPASSRLS role.
       DATABASE_URL: postgresql://ozeno_app:${OZENO_APP_PASSWORD:?set OZENO_APP_PASSWORD in .env}@postgres:5432/ozeno
+      OZENO_PUBLIC_ORIGIN: ${OZENO_PUBLIC_ORIGIN:-http://localhost:4000}
+      # Secure cookies are the default. Set to "true" only for plain-HTTP local use.
+      OZENO_INSECURE_COOKIES: ${OZENO_INSECURE_COOKIES:-false}
     ports:
       - "${OZENO_PORT:-4000}:4000"
 

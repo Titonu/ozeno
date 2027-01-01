@@ -1,5 +1,6 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { env } from "node:process";
+import { sql } from "drizzle-orm";
 import fc from "fast-check";
 import { Pool, type PoolClient } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -880,9 +881,9 @@ describe("migrations", () => {
   it("is idempotent: a rerun applies nothing and records one row", async () => {
     const result = await migrateDatabase(owner, { appPassword: appPassword });
     expect(result.applied).toEqual([]);
-    expect(result.skipped).toEqual(["0001_foundation.sql", "0002_subledger.sql", "0003_operations.sql", "0004_drop_legacy.sql"]);
+    expect(result.skipped).toEqual(["0001_foundation.sql", "0002_subledger.sql", "0003_operations.sql", "0004_drop_legacy.sql", "0005_identity.sql"]);
     const rows = await owner.query<{ n: string }>("SELECT count(*)::text AS n FROM ozeno.schema_migrations");
-    expect(rows.rows[0]?.n).toBe("4");
+    expect(rows.rows[0]?.n).toBe("5");
   });
 
   it("throws when an applied migration's checksum has changed", async () => {
@@ -916,7 +917,7 @@ describe("migrations", () => {
     const probe = new Pool({ connectionString: probeUrl.toString(), max: 2 });
     try {
       const result = await migrateDatabase(probe);
-      expect(result.applied).toEqual(["0001_foundation.sql", "0002_subledger.sql", "0003_operations.sql", "0004_drop_legacy.sql"]);
+      expect(result.applied).toEqual(["0001_foundation.sql", "0002_subledger.sql", "0003_operations.sql", "0004_drop_legacy.sql", "0005_identity.sql"]);
       const check = await probe.query<{ rolsuper: boolean }>("SELECT rolsuper FROM pg_roles WHERE rolname = current_user");
       expect(check.rows[0]?.rolsuper).toBe(false);
     } finally {
@@ -983,5 +984,32 @@ describe("I-FND-01 closed periods, party hierarchy and numbering stay protected"
   it("does not let the app burn journal numbers", async () => {
     const ctx = await seedCompany();
     await expect(run(ctx, "SELECT ozeno.next_number('journal')")).rejects.toThrow(/permission denied/);
+  });
+});
+
+describe("serialization failures raised inside a Drizzle query", () => {
+  const fail = sql`DO $$ BEGIN RAISE EXCEPTION 'simulated' USING ERRCODE = '40001'; END $$`;
+
+  it("re-runs the whole transaction", async () => {
+    let attempts = 0;
+    const result = await withCompanyTransaction(app, newScope(), async (db) => {
+      attempts += 1;
+      if (attempts === 1) {
+        await db.execute(fail);
+      }
+      return "committed";
+    });
+    expect([result, attempts]).toEqual(["committed", 2]);
+  });
+
+  it("gives up after the retry limit", async () => {
+    let attempts = 0;
+    await expect(
+      withCompanyTransaction(app, newScope(), async (db) => {
+        attempts += 1;
+        await db.execute(fail);
+      }),
+    ).rejects.toThrow();
+    expect(attempts).toBe(6);
   });
 });

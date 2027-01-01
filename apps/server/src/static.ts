@@ -1,6 +1,6 @@
 import path from "node:path";
 import { readFile, realpath, stat } from "node:fs/promises";
-import type { Hono } from "hono";
+import type { Env, Hono } from "hono";
 
 const MIME_TYPES: Readonly<Record<string, string>> = {
   ".html": "text/html; charset=utf-8",
@@ -16,7 +16,7 @@ const MIME_TYPES: Readonly<Record<string, string>> = {
 };
 
 /** Serves the built SPA from `staticDir`; blocks traversal and keeps /api/* JSON. */
-export function registerStaticRoutes(app: Hono, staticDir: string): void {
+export function registerStaticRoutes<E extends Env>(app: Hono<E>, staticDir: string): void {
     const rootDir = path.resolve(staticDir);
     const indexPath = path.join(rootDir, "index.html");
 

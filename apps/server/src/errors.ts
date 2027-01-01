@@ -9,7 +9,9 @@ import {
   TenantIsolationError,
   UnbalancedEntryError,
 } from "@ozeno/kernel";
-import { RecordNotFoundError, ScopeError, WorkspaceNotFoundError } from "@ozeno/kernel/db";
+import { RecordNotFoundError, ScopeError, WorkspaceNotFoundError, sqlstateOf } from "@ozeno/kernel/db";
+import { NotSignedInError } from "./auth.js";
+import { PasswordPolicyError, UnsupportedPasswordParamsError } from "./password.js";
 import {
   AccountError,
   InvalidInvoiceError,
@@ -25,15 +27,6 @@ import { InvalidPurchaseOrderStateError, OverReceiptError, PurchaseOrderError, T
 const CONFLICT_MESSAGE = "The request conflicts with existing data";
 const CONCURRENT_MESSAGE = "A concurrent change was in progress; retry the request";
 
-/** PostgreSQL SQLSTATE of a driver error, if the error carries one (duck-typed: no SQL text is read). */
-function sqlstateOf(err: unknown): string | undefined {
-  if (typeof err !== "object" || err === null || !("code" in err)) {
-    return undefined;
-  }
-  const code = (err as { code: unknown }).code;
-  return typeof code === "string" && code.length === 5 ? code : undefined;
-}
-
 export function mapDomainError(c: Context, err: unknown): Response {
   if (err instanceof SyntaxError) {
     return c.json({ error: "Invalid JSON request body" }, 400);
@@ -41,17 +34,26 @@ export function mapDomainError(c: Context, err: unknown): Response {
   if (err instanceof z.ZodError) {
     return c.json({ error: "Validation failed", details: err.issues }, 400);
   }
+  if (err instanceof NotSignedInError) {
+    return c.json({ error: "Sign in required" }, 401);
+  }
   if (err instanceof WorkspaceNotFoundError) {
     return c.json({ error: "Workspace not accessible for this tenant and company" }, 403);
   }
   if (err instanceof TenantIsolationError || err instanceof PermissionDeniedError) {
-    return c.json({ error: "Workspace not accessible for this tenant and company" }, 403);
+    return c.json({ error: "Not allowed for this role" }, 403);
   }
   if (err instanceof RecordNotFoundError) {
     return c.json({ error: err.message }, 404);
   }
+  if (err instanceof PasswordPolicyError || err instanceof UnsupportedPasswordParamsError) {
+    return c.json({ error: err.message }, 400);
+  }
 
   const sqlstate = sqlstateOf(err);
+  if (sqlstate === "42501") {
+    return c.json({ error: "Not allowed for this role" }, 403);
+  }
   if (sqlstate === "40001" || sqlstate === "40P01") {
     return c.json({ error: CONCURRENT_MESSAGE }, 409);
   }
