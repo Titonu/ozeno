@@ -1,31 +1,5 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
-  <defs>
-    <linearGradient id="tileLight-hub" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#FFFFFF"/>
-      <stop offset="100%" stop-color="#F5F0FF"/>
-    </linearGradient>
-    <linearGradient id="g-hub-1" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#00F0B5"/>
-      <stop offset="100%" stop-color="#00B887"/>
-    </linearGradient>
-    <linearGradient id="g-hub-2" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#8B93FF"/>
-      <stop offset="100%" stop-color="#4F46E5"/>
-    </linearGradient>
-    <linearGradient id="g-hub-3" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#E879F9"/>
-      <stop offset="100%" stop-color="#9333EA"/>
-    </linearGradient>
-  </defs>
-  <rect x="2" y="2" width="252" height="252" rx="56" fill="url(#tileLight-hub)" stroke="#D4DBE6" stroke-width="3"/>
-  <g>
-    <!-- Top Ecosystem Petal (Jade) -->
-    <rect x="96" y="52" width="64" height="58" rx="22" fill="url(#g-hub-1)"/>
-    <!-- Bottom-Left Ecosystem Petal (Indigo) -->
-    <rect x="54" y="124" width="64" height="64" rx="22" fill="url(#g-hub-2)"/>
-    <!-- Bottom-Right Ecosystem Petal (Violet) -->
-    <rect x="138" y="124" width="64" height="64" rx="22" fill="url(#g-hub-3)"/>
-    <!-- Unified Community Connection Core -->
-    <circle cx="128" cy="128" r="18" fill="#1E293B"/>
-  </g>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="256" height="256">
+<title>Hub</title>
+<rect width="64" height="64" rx="14.5" fill="#16201B"/>
+<mask id="m-hub" maskUnits="userSpaceOnUse" x="0" y="0" width="64" height="64"><g fill="#fff"><rect x="12.0" y="12.0" width="11" height="11" rx="2.5"/><rect x="12.0" y="26.5" width="11" height="11" rx="2.5"/><rect x="12.0" y="41.0" width="11" height="11" rx="2.5"/><rect x="26.5" y="12.0" width="11" height="11" rx="2.5"/><rect x="26.5" y="26.5" width="11" height="11" rx="2.5"/><rect x="26.5" y="41.0" width="11" height="11" rx="2.5"/><rect x="41.0" y="12.0" width="11" height="11" rx="2.5"/><rect x="41.0" y="26.5" width="11" height="11" rx="2.5"/><rect x="41.0" y="41.0" width="11" height="11" rx="2.5"/></g></mask><rect width="64" height="64" fill="#FFFFFF" mask="url(#m-hub)"/>
 </svg>

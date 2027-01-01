@@ -1,31 +1,5 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
-  <defs>
-    <radialGradient id="tileBg-hr-payroll" cx="35%" cy="22%" r="82%">
-      <stop offset="0%" stop-color="#192330"/>
-      <stop offset="100%" stop-color="#0B0F14"/>
-    </radialGradient>
-    <radialGradient id="aura-hr-payroll" cx="50%" cy="48%" r="48%">
-      <stop offset="0%" stop-color="#F43F5E" stop-opacity="0.22"/>
-      <stop offset="100%" stop-color="#F43F5E" stop-opacity="0"/>
-    </radialGradient>
-    <linearGradient id="g-hr-1" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#FB7185"/>
-      <stop offset="100%" stop-color="#E11D48"/>
-    </linearGradient>
-    <linearGradient id="g-hr-2" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#FDE68A"/>
-      <stop offset="100%" stop-color="#F59E0B"/>
-    </linearGradient>
-  </defs>
-  <rect x="0" y="0" width="256" height="256" rx="58" fill="url(#tileBg-hr-payroll)"/>
-  <rect x="0" y="0" width="256" height="256" rx="58" fill="url(#aura-hr-payroll)"/>
-  <rect x="2" y="2" width="252" height="252" rx="56" fill="none" stroke="#FFFFFF" stroke-opacity="0.09" stroke-width="3"/>
-  <g>
-    <!-- Companion Person (Back-Right, Warm Amber-Gold) -->
-    <circle cx="164" cy="86" r="24" fill="url(#g-hr-2)"/>
-    <path d="M 134 146 A 38 38 0 0 1 202 162 L 202 184 A 16 16 0 0 1 186 200 L 148 200 Z" fill="url(#g-hr-2)"/>
-    <!-- Primary Person (Front-Left, Rose Coral) -->
-    <circle cx="104" cy="86" r="28" fill="url(#g-hr-1)"/>
-    <path d="M 54 184 A 50 50 0 0 1 154 184 L 154 188 A 12 12 0 0 1 142 200 L 66 200 A 12 12 0 0 1 54 188 Z" fill="url(#g-hr-1)"/>
-  </g>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="256" height="256">
+<title>People</title>
+<rect width="64" height="64" rx="14.5" fill="#7FA04A"/>
+<mask id="m-hr-payroll" maskUnits="userSpaceOnUse" x="0" y="0" width="64" height="64"><g fill="#fff"><path d="M43 15A7 7 0 1 1 42.9 15Z"/><path d="M30 50V46A13 13 0 0 1 54 46V49A1.5 1.5 0 0 1 52.5 50.5H30Z"/><path d="M10 52V47A14.5 14.5 0 0 1 39 47V52Z" stroke="#000" stroke-width="8"/><circle cx="24.5" cy="20.5" r="8.5" stroke="#000" stroke-width="8"/><circle cx="24.5" cy="20.5" r="8.5"/><path d="M10 47A14.5 14.5 0 0 1 39 47V49A1.5 1.5 0 0 1 37.5 50.5H11.5A1.5 1.5 0 0 1 10 49Z"/></g></mask><rect width="64" height="64" fill="#121815" mask="url(#m-hr-payroll)"/>
 </svg>

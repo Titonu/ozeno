@@ -1,33 +1,5 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
-  <defs>
-    <radialGradient id="tileBg-flow" cx="35%" cy="22%" r="82%">
-      <stop offset="0%" stop-color="#192330"/>
-      <stop offset="100%" stop-color="#0B0F14"/>
-    </radialGradient>
-    <radialGradient id="aura-flow" cx="50%" cy="48%" r="48%">
-      <stop offset="0%" stop-color="#6366F1" stop-opacity="0.22"/>
-      <stop offset="100%" stop-color="#6366F1" stop-opacity="0"/>
-    </radialGradient>
-    <linearGradient id="g-flw-1" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#38BDF8"/>
-      <stop offset="100%" stop-color="#6366F1"/>
-    </linearGradient>
-    <linearGradient id="g-flw-2" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#00F0B5"/>
-      <stop offset="100%" stop-color="#00B887"/>
-    </linearGradient>
-  </defs>
-  <rect x="0" y="0" width="256" height="256" rx="58" fill="url(#tileBg-flow)"/>
-  <rect x="0" y="0" width="256" height="256" rx="58" fill="url(#aura-flow)"/>
-  <rect x="2" y="2" width="252" height="252" rx="56" fill="none" stroke="#FFFFFF" stroke-opacity="0.09" stroke-width="3"/>
-  <g>
-    <!-- Connecting S-Curve Flow Ribbon -->
-    <path d="M 80 82 L 136 82 C 166 82 166 128 128 128 C 90 128 90 174 120 174 L 176 174" fill="none" stroke="url(#g-flw-1)" stroke-width="22" stroke-linecap="round"/>
-    <!-- Start Trigger Node (Sky) -->
-    <circle cx="76" cy="82" r="22" fill="#38BDF8"/>
-    <!-- End Committed Approval Node (Ozeno Jade) -->
-    <circle cx="180" cy="174" r="22" fill="url(#g-flw-2)"/>
-    <!-- Center Gate Diamond -->
-    <rect x="117" y="117" width="22" height="22" rx="6" transform="rotate(45 128 128)" fill="#E0E7FF"/>
-  </g>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="256" height="256">
+<title>Flow</title>
+<rect width="64" height="64" rx="14.5" fill="#EDF2EF"/>
+<mask id="m-flow" maskUnits="userSpaceOnUse" x="0" y="0" width="64" height="64"><g fill="#fff"><path d="M18 18H39A7 7 0 0 1 39 32H25A7 7 0 0 0 25 46H46" fill="none" stroke="#fff" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/><circle cx="18.5" cy="18" r="6.5"/><circle cx="45.5" cy="46" r="6.5"/></g></mask><rect width="64" height="64" fill="#121815" mask="url(#m-flow)"/>
 </svg>

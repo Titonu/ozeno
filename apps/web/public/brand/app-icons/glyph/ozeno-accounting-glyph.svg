@@ -1,27 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
-  <defs>
-    <linearGradient id="g-acc-1" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#00F2B8"/>
-      <stop offset="100%" stop-color="#00A87E"/>
-    </linearGradient>
-    <linearGradient id="g-acc-2" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#A7F3D0"/>
-      <stop offset="100%" stop-color="#10B981"/>
-    </linearGradient>
-  </defs>
-  <g transform="translate(128, 128) scale(1.18) translate(-128, -128)">
-    <!-- Left Debit Ledger Column -->
-    <rect x="56" y="56" width="60" height="144" rx="18" fill="url(#g-acc-1)"/>
-    <!-- Right Credit Ledger Column (offset rhythm with carved top-right balance notch) -->
-    <rect x="134" y="56" width="66" height="84" rx="18" fill="url(#g-acc-2)"/>
-    <!-- Lower Credit Verified Balance Pill -->
-    <rect x="134" y="154" width="66" height="46" rx="18" fill="url(#g-acc-1)"/>
-    <!-- Crisp internal ledger rule marks on left page -->
-    <rect x="72" y="84" width="28" height="10" rx="5" fill="#062921" fill-opacity="0.45"/>
-    <rect x="72" y="108" width="28" height="10" rx="5" fill="#062921" fill-opacity="0.45"/>
-    <rect x="72" y="132" width="18" height="10" rx="5" fill="#062921" fill-opacity="0.45"/>
-    <!-- Equilibrium Equals Sign inside right top block -->
-    <rect x="152" y="83" width="30" height="10" rx="5" fill="#062921" fill-opacity="0.55"/>
-    <rect x="152" y="103" width="30" height="10" rx="5" fill="#062921" fill-opacity="0.55"/>
-  </g>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="256" height="256">
+<title>Accounting</title>
+<mask id="m-accounting" maskUnits="userSpaceOnUse" x="0" y="0" width="64" height="64"><g fill="#fff"><rect x="12" y="13" width="40" height="7" rx="2"/><rect x="29.5" y="24" width="5" height="28" rx="2"/><rect x="12" y="24" width="13.5" height="12" rx="2"/><rect x="12" y="40" width="13.5" height="12" rx="2"/><rect x="38.5" y="24" width="13.5" height="28" rx="2"/></g></mask><rect width="64" height="64" fill="#16201B" mask="url(#m-accounting)"/>
 </svg>

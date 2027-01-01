@@ -1,20 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
-  <defs>
-    <linearGradient id="g-sub-1" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#00F0B5"/>
-      <stop offset="100%" stop-color="#00A87E"/>
-    </linearGradient>
-    <linearGradient id="g-sub-2" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#38BDF8"/>
-      <stop offset="100%" stop-color="#0284C7"/>
-    </linearGradient>
-  </defs>
-  <g transform="translate(128, 128) scale(1.18) translate(-128, -128)">
-    <!-- Upper-Right Jade Sweeping Arc + Arrowhead -->
-    <path d="M 62 112 A 68 68 0 0 1 186 88 L 198 76 A 6 6 0 0 1 208 81 L 204 120 A 6 6 0 0 1 198 125 L 159 121 A 6 6 0 0 1 156 111 L 166 101 A 42 42 0 0 0 88 116 A 13 13 0 0 1 62 112 Z" fill="url(#g-sub-1)"/>
-    <!-- Lower-Left Sky Sweeping Arc + Arrowhead (180 deg symmetry) -->
-    <path d="M 194 144 A 68 68 0 0 1 70 168 L 58 180 A 6 6 0 0 1 48 175 L 52 136 A 6 6 0 0 1 58 131 L 97 135 A 6 6 0 0 1 100 145 L 90 155 A 42 42 0 0 0 168 140 A 13 13 0 0 1 194 144 Z" fill="url(#g-sub-2)"/>
-    <!-- Central Recurring Core Dot -->
-    <circle cx="128" cy="128" r="16" fill="url(#g-sub-1)"/>
-  </g>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="256" height="256">
+<title>Subscriptions</title>
+<mask id="m-subscriptions" maskUnits="userSpaceOnUse" x="0" y="0" width="64" height="64"><g fill="#fff"><path d="M18.1 28.3A14.4 14.4 0 0 1 42 21.6" fill="none" stroke="#fff" stroke-width="6"/><path d="M49.3 30.6L50.2 16.9L36.9 26.5Z" stroke="#fff" stroke-width="2" stroke-linejoin="round"/><g transform="rotate(180 32 32)"><path d="M18.1 28.3A14.4 14.4 0 0 1 42 21.6" fill="none" stroke="#fff" stroke-width="6"/><path d="M49.3 30.6L50.2 16.9L36.9 26.5Z" stroke="#fff" stroke-width="2" stroke-linejoin="round"/></g></g></mask><rect width="64" height="64" fill="#16201B" mask="url(#m-subscriptions)"/>
 </svg>

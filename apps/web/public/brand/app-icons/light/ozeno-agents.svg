@@ -1,26 +1,5 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
-  <defs>
-    <linearGradient id="tileLight-agents" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#FFFFFF"/>
-      <stop offset="100%" stop-color="#F0F1FE"/>
-    </linearGradient>
-    <linearGradient id="g-agt-1" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#A5B4FC"/>
-      <stop offset="50%" stop-color="#6366F1"/>
-      <stop offset="100%" stop-color="#4338CA"/>
-    </linearGradient>
-    <linearGradient id="g-agt-2" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#00F0B5"/>
-      <stop offset="100%" stop-color="#00B887"/>
-    </linearGradient>
-  </defs>
-  <rect x="2" y="2" width="252" height="252" rx="56" fill="url(#tileLight-agents)" stroke="#D4DBE6" stroke-width="3"/>
-  <g>
-    <!-- Outer Broken Orbital Arc -->
-    <path d="M 186 84 A 72 72 0 1 1 158 62" fill="none" stroke="url(#g-agt-1)" stroke-width="14" stroke-linecap="round" stroke-opacity="0.7"/>
-    <!-- Central 4-Point Agentic Star -->
-    <path d="M 128 68 C 134 106 150 122 188 128 C 150 134 134 150 128 188 C 122 150 106 134 68 128 C 106 122 122 106 128 68 Z" fill="url(#g-agt-1)"/>
-    <!-- Jade Truth Anchor Node on the Orbit -->
-    <circle cx="182" cy="74" r="16" fill="url(#g-agt-2)"/>
-  </g>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="256" height="256">
+<title>Agents</title>
+<rect width="64" height="64" rx="14.5" fill="#16201B"/>
+<mask id="m-agents" maskUnits="userSpaceOnUse" x="0" y="0" width="64" height="64"><g fill="#fff"><g transform="rotate(45 34 26)"><path d="M28.5 8A3 3 0 0 1 31.5 5H36.5A3 3 0 0 1 39.5 8V36L34 45L28.5 36Z"/><path d="M26 13H42" stroke="#000" stroke-width="3.5"/></g><rect x="12" y="47" width="8" height="5" rx="1.5"/><rect x="28" y="47" width="8" height="5" rx="1.5"/><rect x="44" y="47" width="8" height="5" rx="1.5"/></g></mask><rect width="64" height="64" fill="#FFFFFF" mask="url(#m-agents)"/>
 </svg>
