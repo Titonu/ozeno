@@ -1,29 +1,48 @@
 # Ozeno Technical Architecture Canon
 
-> **Status:** Resolved Pre-Alpha Canon • **Target:** `P0` Deterministic Root Kernel (`~15k LOC`) → `P1` Zero-State Wedge (`Accounting`, `CRM & Sales`, `Inventory & Purchase`).
+> **Status:** Pre-alpha. Sections 0 and 1 say what is built; everything else in this file is the target design unless marked "built".
+
+## 0. Status: built vs planned
+
+| Area | Status |
+| :--- | :--- |
+| PostgreSQL ledger, triggers, RLS, numbering, audit hash chain | Built (`packages/kernel/migrations/0001`–`0004`) |
+| Accounting, CRM, inventory, purchasing module logic | Built: pure TypeScript functions plus PostgreSQL command layers (`modules/*/src/pg`) |
+| HTTP API (`Hono`): dashboard, four actions, health, MCP discovery | Built (`apps/server/src/app.ts`) |
+| Web app (`Vite` + `React 19`) | Built: dashboard and the four actions |
+| Demo seed | Built (`apps/server/src/seed.ts`) |
+| Typed RPC and OpenAPI (`oRPC`) | Planned |
+| Runtime MCP server and generated tools | Planned (the API lists 24 compiled definitions only) |
+| Background queues (`PgBoss` / `DBOS`) | Planned |
+| `pgvector`, `tsvector` search | Planned |
+| AI proposals (savepoint staging and approval) | Planned for HTTP; pure kernel functions exist |
+| Authentication, roles, permissions, autopilot | Planned; the API does not authenticate |
+| Drizzle-generated migrations | Not used: migrations are hand-written SQL; Drizzle is the query layer |
+
+**Security:** the API trusts `X-Tenant-Id` and `X-Company-Id`. Do not expose it publicly.
 
 ---
 
 ## 1. Core Architectural Pillars
 
-1. **100% Unified Strict TypeScript:** One shared static type graph from PostgreSQL (`Drizzle ORM`) → declarative `Zenblock` schemas (`Zod`) → typed RPC & OpenAPI 3.1 (`Hono` + `oRPC`) → auto-generated `MCP` tools (`@modelcontextprotocol/sdk`) → `ZenUI` (`Vite + React 19 + TanStack`).
-2. **2-Container Self-Hosting (`ozeno` + `postgres`):** PostgreSQL 17+ handles ACID ledgers (`NUMERIC(20,6)`), multi-tenant/company isolation (`RLS`), custom fields (`JSONB` + `Zod`), AI vector memory (`pgvector`), `⌘K` search (`tsvector` + `pg_trgm`), and durable background queues (`PgBoss` / `DBOS`). Zero Redis, Kafka, Elasticsearch, or external vector DB sprawl.
+1. **Strict TypeScript:** Module logic is TypeScript; the HTTP API uses `Zod` for input validation. Typed RPC, OpenAPI and generated MCP tools are planned (see section 0).
+2. **Two-Container Self-Hosting (`ozeno` + `postgres`):** PostgreSQL 17 holds the ledgers (`NUMERIC(20,6)`) and enforces tenant and company isolation with row-level security. Search, vector memory and background queues are planned. No Redis, Kafka or Elasticsearch.
 3. **Financial Math Invariant:** Never use IEEE 754 JS `number` for money, tax rates, or stock quantities. Enforce branded `Money` / `Decimal` (`BigInt` minor units + `decimal.js`) in TypeScript and `NUMERIC(20, 6)` with DB-level `CHECK` constraints (`Debits = Credits`) in PostgreSQL.
 
 ---
 
-## 2. The `~15k LOC` Root Kernel (`packages/kernel/`)
+## 2. Root Kernel (`packages/kernel/`)
 
-Every business module is authored as a declarative **`Zenblock`** specification. From one source of truth, the Root Kernel automatically generates:
+Business modules define their rules as pure TypeScript functions and `Zenblock` descriptions. The kernel supplies what they persist to:
 
-- **Schema & Migrations (`Drizzle ORM`)** + `RLS` tenant/company policies and RBAC/ACL enforcement.
-- **Typed RPC & REST (`Hono` + `oRPC`)** + OpenAPI 3.1 spec.
-- **Native `MCP` Tools (`@modelcontextprotocol/sdk`)**: Permission-scoped `simulate`, `propose`, `query`, and `audit` tools for internal and external AI agents (`Vercel AI SDK`, `BYOK` for Gemini/Claude/OpenAI/Ollama — zero model lock-in).
-- **Postgres `SAVEPOINT` Diff & Proposal Engine:**
+- **Migrations (plain SQL, `packages/kernel/migrations/`)** applied in order, each in its own transaction, with checksums. Drizzle is the query layer.
+- **Scoped transactions (`withCompanyTransaction`, `withCompanyRead`, `executeCommand`)** that set the tenant and company for row-level security and serialize writes per company.
+- **Planned:** typed RPC and OpenAPI, and generated MCP tools with permission scopes.
+- **Planned — Postgres `SAVEPOINT` Diff & Proposal Engine:**
   - Every agentic write executes inside `BEGIN` + `SAVEPOINT dry_run`.
   - In `Shadow Mode` / `Co-Pilot`, the kernel captures the exact `Before ↔ After` row/ledger diff + optimistic row version hash, executes `ROLLBACK TO SAVEPOINT`, and persists an immutable `AgentProposal` rendered in **Zenith Indigo** (`--oz-agent-*`).
   - On human approval (`Cmd+Enter`) or authorized `Autopilot` policy, the kernel replays atomically and executes `COMMIT`, recorded in **Ozeno Jade** (`--oz-truth-*`) with an immutable audit hash.
-- **Omnichannel Record Timeline & Message Bus (`record_messages` + `ChannelEnvelope`):** Every `Zenblock` record inherits an inline contextual thread (`Public Reply` vs. `Internal Note`) + immutable `audit_events`. External channels (Email, WhatsApp Business, Magic-Link Portal/Widget) and internal notifications (Slack/Teams) plug into one normalized bus — eliminating bloated standalone chat clones.
+- **Planned — Omnichannel Record Timeline & Message Bus (`record_messages` + `ChannelEnvelope`):** Every `Zenblock` record inherits an inline contextual thread (`Public Reply` vs. `Internal Note`) + immutable `audit_events`. External channels (Email, WhatsApp Business, Magic-Link Portal/Widget) and internal notifications (Slack/Teams) plug into one normalized bus — eliminating bloated standalone chat clones.
 
 ---
 
@@ -35,11 +54,11 @@ ozeno/
 │   ├── kernel/        # AGPLv3 — ~15k LOC Root Kernel
 │   ├── zenui/         # MIT    — Tokens (ozeno-tokens.css/dtcg.json), Auto-Renderer, TanStack Grid
 │   └── cli/           # AGPLv3 — `ozeno init`, `ozeno dev`, `ozeno agent simulate`
-├── modules/           # AGPLv3 — Core & Community Zenblocks (P1: accounting, crm, inventory, purchase)
+├── modules/           # AGPLv3 — Zenblocks (accounting, crm, inventory, purchase)
 ├── enterprise/        # OEL    — Source-Available (multi-entity, autopilot-governance, sso, studio-pro)
 ├── apps/
 │   ├── web/           # AGPLv3 — Vite + React 19 ERP SPA + finalized brand SVGs
-│   └── server/        # AGPLv3 — Hono + Drizzle + MCP + PgBoss unified runtime
+│   └── server/        # AGPLv3 — Hono API over PostgreSQL (commands, dashboard read, seed)
 └── specs/             # AGPLv3 — Frozen module specs (`specs/<module>.spec.md`)
 ```
 
@@ -60,8 +79,15 @@ ozeno/
 
 ---
 
-## 5. Verification Harness (CI Gate)
+## 5. Deployment and roles
+
+- **Owner login** (`DATABASE_OWNER_URL`): runs migrations. Used at startup when set, and by the test harness.
+- **Application login** (`DATABASE_URL`, role `ozeno_app`): not a superuser and not `BYPASSRLS`. The server refuses to start otherwise. It can read and write through the command layer only; the ledger tables reject updates and deletes even for the owner, by trigger.
+- **Composite actions** run every write of one user action in one serializable transaction. A failure rolls back all of it.
+- **Reads** (the dashboard) run in a read-only repeatable-read snapshot.
+
+## 6. Verification Harness (CI Gate)
 
 - **Static Gate:** `tsc --noEmit` + schema/lint validation (`<200ms` feedback).
 - **Invariant Fuzzing (`Vitest` + `fast-check`):** Randomized multi-currency invoice, tax-rounding, credit-note, void, and refund sequences proving `SUM(Debits) === SUM(Credits)` and zero `RLS` cross-tenant leaks.
-- **Visual & Density QA (`Playwright`):** Dark/Light themes and `Compact / Default / Comfortable` grid densities.
+- **Visual & Density QA (`Playwright`, planned):** Dark/Light themes and `Compact / Default / Comfortable` grid densities.

@@ -2,6 +2,7 @@ import type { PoolClient } from "pg";
 import fc from "fast-check";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createMoney, CurrencyMismatchError, InvalidMoneyError, verifyAuditChain, type CurrencyCode, type SecurityContext } from "@ozeno/kernel";
+import { RecordNotFoundError } from "@ozeno/kernel/db";
 import { createParty, loadAuditChain, postEntry } from "@ozeno/kernel/db";
 import { ACCOUNTS, EUR, PARTIES, USD, addDays, eur, freshCompany, rawTx, tx, usd, createTestDatabase, disposeTestDatabase, type TestDatabase } from "./helpers.js";
 import {
@@ -346,7 +347,7 @@ describe("domain errors are raised before any write", () => {
     expect(await tx(test, other, (db) => loadInvoices(db, other, [invoice.id]))).toEqual([]);
     await expect(
       tx(test, other, (db) => postInvoiceCommand(db, other, { invoiceId: invoice.id, postingDate: "2026-03-02" })),
-    ).rejects.toThrow(SubledgerError);
+    ).rejects.toThrow(RecordNotFoundError);
     await expect(
       tx(test, other, (db) =>
         createDraftInvoice(db, other, {

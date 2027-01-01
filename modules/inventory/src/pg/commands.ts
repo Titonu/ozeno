@@ -43,6 +43,7 @@ import {
   valuationLayers,
   warehouses,
 } from "./tables.js";
+import { RecordNotFoundError } from "@ozeno/kernel/db";
 
 type TenantColumn = AnyPgColumn;
 
@@ -481,7 +482,7 @@ export async function releaseReservationCommand(db: OzenoDb, ctx: Actor, reserva
   const next = releaseReservation(state.reservations, ctx.tenantId, ctx.companyId, reservationId);
   const released = next.find((reservation) => reservation.id === reservationId);
   if (released === undefined) {
-    throw new SubledgerError(`Reservation "${reservationId}" not found`);
+    throw new RecordNotFoundError(`Reservation "${reservationId}" not found`);
   }
   await db
     .update(stockReservations)

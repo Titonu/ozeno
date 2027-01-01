@@ -1,4 +1,3 @@
-import type { EpistemicState } from "@ozeno/zenui";
 
 export interface MoneyDto {
   readonly minorUnits: string;
@@ -23,6 +22,7 @@ export interface AccountDto {
 
 export interface InvoiceDto {
   readonly id: string;
+  readonly number?: string;
   readonly direction: "customer_invoice" | "vendor_bill";
   readonly partyId: string;
   readonly currency: string;
@@ -150,23 +150,6 @@ export interface PurchaseOrderDto {
   readonly lines: readonly PurchaseOrderLineDto[];
 }
 
-export interface StoredProposalDto {
-  readonly id: string;
-  readonly domain: string;
-  readonly title: string;
-  readonly currentState: Record<string, unknown>;
-  readonly proposal: {
-    readonly id: string;
-    readonly mode: string;
-    readonly status: "pending" | "committed" | "rejected";
-    readonly epistemicState: EpistemicState;
-    readonly before: Record<string, unknown>;
-    readonly after: Record<string, unknown>;
-    readonly expectedVersionHash: string;
-    readonly actorId: string;
-  };
-}
-
 export interface AuditEventDto {
   readonly seq: number;
   readonly entity: string;
@@ -198,7 +181,6 @@ export interface DashboardData {
   };
   readonly inventoryAvailability: readonly InventoryAvailabilityDto[];
   readonly purchaseOrders: readonly PurchaseOrderDto[];
-  readonly proposals: readonly StoredProposalDto[];
   readonly auditChain: readonly AuditEventDto[];
   readonly auditChainValid: boolean;
   readonly mcpToolCount: number;
@@ -213,6 +195,16 @@ export interface McpToolDto {
 export interface McpToolsResponse {
   readonly count: number;
   readonly tools: readonly McpToolDto[];
+}
+
+export class ApiError extends Error {
+  readonly status: number;
+
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+  }
 }
 
 const API_HEADERS: Record<string, string> = {
@@ -250,7 +242,7 @@ async function apiRequest<T>(path: string, init?: RequestInit): Promise<T> {
       typeof (parsed as { error?: unknown }).error === "string"
         ? (parsed as { error: string }).error
         : `Request failed (HTTP ${res.status})`;
-    throw new Error(errorMessage);
+    throw new ApiError(errorMessage, res.status);
   }
   if (parsed === undefined) {
     throw new Error(`Invalid or empty JSON response (HTTP ${res.status})`);
@@ -266,27 +258,6 @@ export function fetchMcpTools(): Promise<McpToolsResponse> {
   return apiRequest<McpToolsResponse>("/api/v1/mcp/tools");
 }
 
-export function approveAgentProposal(id: string): Promise<unknown> {
-  return apiRequest(`/api/v1/agents/proposals/${encodeURIComponent(id)}/approve`, {
-    method: "POST",
-    body: JSON.stringify({ approverId: "founder-1" }),
-  });
-}
-
-export function stageDemoProposal(): Promise<unknown> {
-  return apiRequest("/api/v1/agents/proposals", {
-    method: "POST",
-    body: JSON.stringify({
-      domain: "inventory",
-      title: "Cycle-count variance: Jakarta Main Warehouse (prod-sensor)",
-      mode: "copilot",
-      actorId: "agent-warehouse",
-      before: { productId: "prod-sensor", location: "WH-JKT", onHand: "25" },
-      after: { productId: "prod-sensor", location: "WH-JKT", onHand: "24", reason: "Damaged housing" },
-    }),
-  });
-}
-
 export function advanceOpportunity(id: string, targetStageId: string): Promise<unknown> {
   return apiRequest(`/api/v1/crm/opportunities/${encodeURIComponent(id)}/advance`, {
     method: "POST",
@@ -298,10 +269,10 @@ export function advanceOpportunity(id: string, targetStageId: string): Promise<u
   });
 }
 
-export function convertSalesOrderToInvoice(id: string, invoiceId: string): Promise<unknown> {
+export function convertSalesOrderToInvoice(id: string): Promise<unknown> {
   return apiRequest(`/api/v1/crm/orders/${encodeURIComponent(id)}/invoice`, {
     method: "POST",
-    body: JSON.stringify({ invoiceId, issueDate: "2026-04-12" }),
+    body: JSON.stringify({ issueDate: "2026-04-12" }),
   });
 }
 
@@ -314,7 +285,6 @@ export function receivePoLine(poId: string, lineId: string, quantity: string): P
 
 export function billPo(
   poId: string,
-  billId: string,
   lineId: string,
   billedQty: string,
   billedUnitPriceMinor: string,
@@ -322,7 +292,6 @@ export function billPo(
   return apiRequest(`/api/v1/purchase/orders/${encodeURIComponent(poId)}/bill`, {
     method: "POST",
     body: JSON.stringify({
-      billId,
       issueDate: "2026-04-11",
       maxPriceVarianceBps: 0,
       lines: [{ lineId, billedQty, billedUnitPriceMinor }],

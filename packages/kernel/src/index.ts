@@ -961,13 +961,3 @@ export function resolvePartyHierarchy(
 
   return Object.freeze(chain);
 }
-
-export {
-  approvePgProposal,
-  initKernelPgSchema,
-  postPgJournalEntry,
-  runPgSavepointSandbox,
-  withTenantTransaction,
-  type PgRecordState,
-  type PgSavepointParams,
-} from "./pg.js";

@@ -55,6 +55,7 @@ import {
   type Scope,
 } from "./load.js";
 import { bankStatementLines, exchangeRates, invoiceLines, invoices, postingSettings, settlements } from "./tables.js";
+import { RecordNotFoundError } from "@ozeno/kernel/db";
 
 export type Actor = Scope & Pick<SecurityContext, "actorId">;
 
@@ -669,7 +670,7 @@ export async function reconcileToInvoicesCommand(
   const allocations: InvoiceAllocation[] = sorted.map((allocation) => {
     const invoice = loaded.find((candidate) => candidate.id === allocation.invoiceId);
     if (invoice === undefined) {
-      throw new SubledgerError(`Invoice "${allocation.invoiceId}" not found`);
+      throw new RecordNotFoundError(`Invoice "${allocation.invoiceId}" not found`);
     }
     assertFunctionalInvoice(invoice, ledger);
     return { invoice, allocatedAmount: allocation.amount };

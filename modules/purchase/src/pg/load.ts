@@ -6,6 +6,7 @@ import { canonicalQuantity, type Scope } from "@ozeno/inventory/pg";
 import type { PurchaseOrder, PurchaseOrderLine } from "../index.js";
 import { purchaseBillLines, purchaseOrderLines, purchaseOrders } from "./tables.js";
 import { SubledgerError } from "./errors.js";
+import { RecordNotFoundError } from "@ozeno/kernel/db";
 
 export interface LoadedPurchase {
   readonly order: PurchaseOrder;
@@ -18,7 +19,7 @@ function scoped(table: { readonly tenantId: AnyPgColumn; readonly companyId: Any
 export async function loadPurchaseOrder(db: OzenoDb, ctx: Scope, id: string): Promise<LoadedPurchase> {
   const [header] = await db.select().from(purchaseOrders).where(and(scoped(purchaseOrders, ctx), eq(purchaseOrders.id, id)));
   if (header === undefined) {
-    throw new SubledgerError(`Purchase order "${id}" not found`);
+    throw new RecordNotFoundError(`Purchase order "${id}" not found`);
   }
   const lines = await db
     .select()
@@ -64,4 +65,18 @@ export async function loadBillLines(db: OzenoDb, ctx: Scope, billIds: readonly s
     .from(purchaseBillLines)
     .where(and(scoped(purchaseBillLines, ctx), inArray(purchaseBillLines.invoiceId, [...billIds])))
     .orderBy(asc(purchaseBillLines.invoiceId), asc(purchaseBillLines.lineId));
+}
+
+export async function listPurchaseOrders(db: OzenoDb, ctx: Scope): Promise<readonly PurchaseOrder[]> {
+  const rows = await db
+    .select({ id: purchaseOrders.id })
+    .from(purchaseOrders)
+    .where(and(scoped(purchaseOrders, ctx)))
+    .orderBy(asc(purchaseOrders.id));
+  // Sequential: one transaction client cannot run queries in parallel.
+  const orders: PurchaseOrder[] = [];
+  for (const row of rows) {
+    orders.push((await loadPurchaseOrder(db, ctx, row.id)).order);
+  }
+  return orders;
 }

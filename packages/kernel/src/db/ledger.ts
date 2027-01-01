@@ -13,6 +13,7 @@ import {
 } from "../index.js";
 import { companies, journalEntries, journalLines } from "./schema.js";
 import type { OzenoDb } from "./tx.js";
+import { RecordNotFoundError, WorkspaceNotFoundError } from "./errors.js";
 
 type Scope = Pick<SecurityContext, "tenantId" | "companyId">;
 type Actor = Scope & Pick<SecurityContext, "actorId">;
@@ -88,7 +89,7 @@ async function loadCompanyLedger(db: OzenoDb, ctx: Scope): Promise<CompanyLedger
     .from(companies)
     .where(and(eq(companies.tenantId, ctx.tenantId), eq(companies.companyId, ctx.companyId)));
   if (row === undefined) {
-    throw new Error("Company is not provisioned for this scope");
+    throw new WorkspaceNotFoundError();
   }
   return row;
 }
@@ -235,7 +236,7 @@ export async function reverseEntry(
       ),
     );
   if (original === undefined) {
-    throw new Error(`Entry "${entryId}" not found`);
+    throw new RecordNotFoundError(`Entry "${entryId}" not found`);
   }
   const originalLines = await db
     .select()

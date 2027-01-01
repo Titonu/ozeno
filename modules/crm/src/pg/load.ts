@@ -2,9 +2,10 @@ import { and, asc, eq } from "drizzle-orm";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import { createMoney, trimDecimalZeros, type CurrencyCode, type Money, type SecurityContext } from "@ozeno/kernel";
 import { toMinorUnits, type OzenoDb } from "@ozeno/kernel/db";
-import type { Opportunity, PipelineStageDefinition, SalesOrder, SalesOrderLine } from "../index.js";
-import { opportunities, pipelineStages, salesOrderLines, salesOrders } from "./tables.js";
+import type { Opportunity, PipelineStageDefinition, SalesOrder, SalesOrderLine, StageTransitionEvent } from "../index.js";
+import { opportunities, pipelineStages, salesOrderLines, salesOrders, stageEvents } from "./tables.js";
 import { CrmStoreError } from "./errors.js";
+import { RecordNotFoundError } from "@ozeno/kernel/db";
 
 type Scope = Pick<SecurityContext, "tenantId" | "companyId">;
 
@@ -28,7 +29,7 @@ export async function loadStages(db: OzenoDb, ctx: Scope): Promise<readonly Pipe
 export async function loadOpportunity(db: OzenoDb, ctx: Scope, id: string): Promise<Opportunity> {
   const [row] = await db.select().from(opportunities).where(and(scoped(opportunities, ctx), eq(opportunities.id, id)));
   if (row === undefined) {
-    throw new CrmStoreError(`Opportunity "${id}" not found`);
+    throw new RecordNotFoundError(`Opportunity "${id}" not found`);
   }
   const currency = row.currency as CurrencyCode;
   return {
@@ -50,7 +51,7 @@ export async function loadOpportunity(db: OzenoDb, ctx: Scope, id: string): Prom
 export async function loadSalesOrder(db: OzenoDb, ctx: Scope, id: string): Promise<SalesOrder> {
   const [header] = await db.select().from(salesOrders).where(and(scoped(salesOrders, ctx), eq(salesOrders.id, id)));
   if (header === undefined) {
-    throw new CrmStoreError(`Sales order "${id}" not found`);
+    throw new RecordNotFoundError(`Sales order "${id}" not found`);
   }
   const currency = header.currency as CurrencyCode;
   const scale = header.scale;
@@ -81,4 +82,46 @@ export async function loadSalesOrder(db: OzenoDb, ctx: Scope, id: string): Promi
     status: header.status as SalesOrder["status"],
     ...(header.invoiceId === null ? {} : { invoiceId: header.invoiceId }),
   };
+}
+
+export async function listOpportunities(db: OzenoDb, ctx: Scope): Promise<readonly Opportunity[]> {
+  const rows = await db
+    .select({ id: opportunities.id })
+    .from(opportunities)
+    .where(scoped(opportunities, ctx))
+    .orderBy(asc(opportunities.id));
+  const loaded: Opportunity[] = [];
+  for (const row of rows) {
+    loaded.push(await loadOpportunity(db, ctx, row.id));
+  }
+  return loaded;
+}
+
+export async function listSalesOrders(db: OzenoDb, ctx: Scope): Promise<readonly SalesOrder[]> {
+  const rows = await db
+    .select({ id: salesOrders.id })
+    .from(salesOrders)
+    .where(scoped(salesOrders, ctx))
+    .orderBy(asc(salesOrders.id));
+  const orders: SalesOrder[] = [];
+  for (const row of rows) {
+    orders.push(await loadSalesOrder(db, ctx, row.id));
+  }
+  return orders;
+}
+
+export async function listStageEvents(db: OzenoDb, ctx: Scope): Promise<readonly StageTransitionEvent[]> {
+  const rows = await db.select().from(stageEvents).where(scoped(stageEvents, ctx)).orderBy(asc(stageEvents.seq));
+  return rows.map((row) => ({
+    eventType: "crm.opportunity.stage_changed" as const,
+    tenantId: ctx.tenantId,
+    companyId: ctx.companyId,
+    opportunityId: row.opportunityId,
+    partyId: row.partyId,
+    fromStageId: row.fromStageId,
+    toStageId: row.toStageId,
+    fromCategory: row.fromCategory as StageTransitionEvent["fromCategory"],
+    toCategory: row.toCategory as StageTransitionEvent["toCategory"],
+    occurredAt: row.occurredAt,
+  }));
 }
