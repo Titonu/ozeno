@@ -375,25 +375,21 @@ export function fetchMcpTools(): Promise<McpToolsResponse> {
 export function advanceOpportunity(id: string, targetStageId: string): Promise<unknown> {
   return apiRequest(`/api/v1/crm/opportunities/${encodeURIComponent(id)}/advance`, {
     method: "POST",
-    body: JSON.stringify({
-      targetStageId,
-      probabilityBps: targetStageId === "negotiation" ? 8000 : undefined,
-      probabilitySource: targetStageId === "negotiation" ? "ai_predicted" : undefined,
-    }),
+    body: JSON.stringify({ targetStageId }),
   });
 }
 
-export function convertSalesOrderToInvoice(id: string): Promise<unknown> {
+export function convertSalesOrderToInvoice(id: string, issueDate: string): Promise<unknown> {
   return apiRequest(`/api/v1/crm/orders/${encodeURIComponent(id)}/invoice`, {
     method: "POST",
-    body: JSON.stringify({ issueDate: "2026-04-12" }),
+    body: JSON.stringify({ issueDate }),
   });
 }
 
-export function receivePoLine(poId: string, lineId: string, quantity: string): Promise<unknown> {
+export function receivePoLine(poId: string, lineId: string, quantity: string, receiveDate: string): Promise<unknown> {
   return apiRequest(`/api/v1/purchase/orders/${encodeURIComponent(poId)}/receive`, {
     method: "POST",
-    body: JSON.stringify({ lineId, quantity, receiveDate: "2026-04-10" }),
+    body: JSON.stringify({ lineId, quantity, receiveDate }),
   });
 }
 
@@ -402,12 +398,12 @@ export function billPo(
   lineId: string,
   billedQty: string,
   billedUnitPriceMinor: string,
+  issueDate: string,
 ): Promise<unknown> {
   return apiRequest(`/api/v1/purchase/orders/${encodeURIComponent(poId)}/bill`, {
     method: "POST",
     body: JSON.stringify({
-      issueDate: "2026-04-11",
-      maxPriceVarianceBps: 0,
+      issueDate,
       lines: [{ lineId, billedQty, billedUnitPriceMinor }],
     }),
   });

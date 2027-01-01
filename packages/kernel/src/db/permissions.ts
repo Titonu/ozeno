@@ -19,6 +19,8 @@ export const PERMISSIONS = [
   "inventory:read",
   "inventory:write",
   "members:manage",
+  /** Change company controls, such as the limits a vendor bill is checked against. Owners only. */
+  "company:configure",
 ] as const;
 
 export type Permission = (typeof PERMISSIONS)[number];

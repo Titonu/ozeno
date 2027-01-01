@@ -1,7 +1,7 @@
 import { argv, env } from "node:process";
 import { parseArgs } from "node:util";
 import { pathToFileURL } from "node:url";
-import { Pool } from "pg";
+import type { Pool } from "pg";
 import { createMoney, type CurrencyCode, type SecurityContext } from "@ozeno/kernel";
 import {
   createAccount,
@@ -21,6 +21,7 @@ import {
   saveInventorySettings,
 } from "@ozeno/inventory/pg";
 import { confirmPurchaseOrderCommand, createPurchaseOrder } from "@ozeno/purchase/pg";
+import { openPool } from "./pool.js";
 
 export const DEMO_TENANT_ID = "tenant-demo";
 export const DEMO_COMPANY_ID = "company-hq";
@@ -63,6 +64,7 @@ async function provisionDemo(db: OzenoDb, ctx: SecurityContext): Promise<void> {
     await createAccount(db, ctx, account);
   }
   await createFiscalPeriod(db, ctx, { id: "fy2026", startDate: "2026-01-01", endDate: "2026-12-31" });
+  await createFiscalPeriod(db, ctx, { id: "fy2027", startDate: "2027-01-01", endDate: "2027-12-31" });
   await savePostingSettings(db, ctx, {
     arAccountId: "1100-ar",
     apAccountId: "2100-ap",
@@ -206,12 +208,12 @@ async function main(): Promise<void> {
     options: { tenant: { type: "string" }, company: { type: "string" } },
     strict: true,
   });
-  const pool = new Pool({ connectionString: databaseUrl, max: 2 });
+  const pool = openPool(databaseUrl, 2);
   try {
     const result = await seedDemoWorkspace(pool, {
       tenantId: values["tenant"] ?? DEMO_TENANT_ID,
       companyId: values["company"] ?? DEMO_COMPANY_ID,
-      actorType: "human",
+      actorType: "system",
       actorId: "system-seed",
       grantedPermissions: new Map(),
     });

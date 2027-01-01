@@ -57,7 +57,7 @@ import {
 import { bankStatementLines, exchangeRates, invoiceLines, invoices, postingSettings, settlements } from "./tables.js";
 import { RecordNotFoundError } from "@ozeno/kernel/db";
 
-export type Actor = Scope & Pick<SecurityContext, "actorId">;
+export type Actor = Scope & Pick<SecurityContext, "actorId" | "actorType" | "agentId">;
 
 const QUANTITY_PATTERN = /^\d+(?:\.\d{1,6})?$/;
 

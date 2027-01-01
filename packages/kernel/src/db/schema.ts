@@ -144,6 +144,10 @@ export const auditEvents = ozeno.table(
     prevHash: text("prev_hash").notNull(),
     hash: text("hash").notNull(),
     createdAt: text("created_at").notNull(),
+    format: smallint("format").notNull(),
+    actorType: text("actor_type"),
+    agentId: text("agent_id"),
+    payload: text("payload"),
   },
   (t) => [primaryKey({ columns: [t.tenantId, t.companyId, t.seq] })],
 );

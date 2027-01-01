@@ -23,7 +23,7 @@ import {
 import { loadOpportunity, loadSalesOrder, loadStages } from "./load.js";
 import { opportunities, pipelineStages, salesOrderLines, salesOrders, stageEvents } from "./tables.js";
 
-export type Actor = Pick<SecurityContext, "tenantId" | "companyId" | "actorId">;
+export type Actor = Pick<SecurityContext, "tenantId" | "companyId" | "actorId" | "actorType" | "agentId">;
 type Scope = Pick<SecurityContext, "tenantId" | "companyId">;
 
 function scoped(table: { readonly tenantId: AnyPgColumn; readonly companyId: AnyPgColumn }, ctx: Scope) {
@@ -76,6 +76,7 @@ export async function seedDefaultPipeline(db: OzenoDb, ctx: Actor): Promise<read
       defaultProbabilityBps: stage.defaultProbabilityBps,
     })),
   );
+  await appendAuditRow(db, ctx, { entity: "pipeline", recordId: "default", action: "create", payload: { stages: stages.map((stage) => stage.id) } });
   return stages;
 }
 

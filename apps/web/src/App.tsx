@@ -23,6 +23,7 @@ import {
   type McpToolDto,
   type Scope,
 } from "./api";
+import { DatedAction } from "./DatedAction";
 import { Login } from "./Login";
 import { Members } from "./Members";
 import { LinkPage, readLink } from "./LinkPage";
@@ -629,7 +630,7 @@ export function App() {
                                 {opp.stageId !== "won" && can("crm:write") && (
                                   <button
                                     type="button"
-                                    className="oz-btn oz-btn-agent"
+                                    className="oz-btn oz-btn-truth"
                                     disabled={busy}
                                     onClick={() =>
                                       void runAction(
@@ -645,7 +646,7 @@ export function App() {
                                     }
                                   >
                                     {opp.stageId === "proposal"
-                                      ? "Move → Negotiation (AI 80%)"
+                                      ? "Move → Negotiation"
                                       : "Mark Won"}
                                   </button>
                                 )}
@@ -689,20 +690,16 @@ export function App() {
                               <td className="tabular-nums">{so.invoiceId ?? "—"}</td>
                               <td>
                                 {so.status === "confirmed" && can("crm:invoice") && (
-                                  <button
-                                    type="button"
-                                    className="oz-btn oz-btn-truth"
-                                    disabled={busy}
-                                    onClick={() =>
-                                      void runAction(
-                                        `Converted ${so.id} into posted GL invoice.`,
-                                        () =>
-                                          convertSalesOrderToInvoice(so.id),
+                                  <DatedAction
+                                    label="Convert & Post Invoice"
+                                    dateLabel="Invoice date"
+                                    busy={busy}
+                                    onConfirm={(date) =>
+                                      void runAction(`Converted ${so.id} into posted GL invoice.`, () =>
+                                        convertSalesOrderToInvoice(so.id, date),
                                       )
                                     }
-                                  >
-                                    Convert &amp; Post Invoice
-                                  </button>
+                                  />
                                 )}
                               </td>
                             </tr>
@@ -839,10 +836,6 @@ export function App() {
                               remainingToBillMicros,
                             );
                             const unitPriceMinor = line.unitPrice?.minorUnits;
-                            const overpricedMinor = (
-                              BigInt(unitPriceMinor ?? "0") * 2n +
-                              100n
-                            ).toString();
                             const canReceive =
                               (po.status === "confirmed" ||
                                 po.status === "partially_received") &&
@@ -875,66 +868,30 @@ export function App() {
                                 <td>
                                   <div className="oz-actions">
                                     {canReceive && can("purchase:receive") && (
-                                      <button
-                                        type="button"
-                                        className="oz-btn oz-btn-truth"
-                                        disabled={busy}
-                                        onClick={() =>
+                                      <DatedAction
+                                        label={`Receive Goods (${remainingToReceive})`}
+                                        dateLabel="Received on"
+                                        busy={busy}
+                                        onConfirm={(date) =>
                                           void runAction(
-                                            `Received ${remainingToReceive} units on ${po.id} (${line.lineId}) into WH-JKT FIFO ledger.`,
-                                            () =>
-                                              receivePoLine(
-                                                po.id,
-                                                line.lineId,
-                                                remainingToReceive,
-                                              ),
+                                            `Received ${remainingToReceive} units on ${po.id} (${line.lineId}) into the FIFO ledger.`,
+                                            () => receivePoLine(po.id, line.lineId, remainingToReceive, date),
                                           )
                                         }
-                                      >
-                                        Receive Goods ({remainingToReceive})
-                                      </button>
+                                      />
                                     )}
                                     {canBill && unitPriceMinor !== undefined && can("purchase:write") && can("accounting:write") && (
-                                      <>
-                                        <button
-                                          type="button"
-                                          className="oz-btn oz-btn-danger"
-                                          disabled={busy}
-                                          onClick={() =>
-                                            void runAction(
-                                              "Blocked overpriced bill",
-                                              () =>
-                                                billPo(
-                                                  po.id,
-                                                  line.lineId,
-                                                  remainingToBill,
-                                                  overpricedMinor,
-                                                ),
-                                            )
-                                          }
-                                        >
-                                          Test Overpriced Bill (422)
-                                        </button>
-                                        <button
-                                          type="button"
-                                          className="oz-btn oz-btn-truth"
-                                          disabled={busy}
-                                          onClick={() =>
-                                            void runAction(
-                                              `3-Way Matched bill posted for ${po.id} (${line.lineId}) — Stock Interim cleared to $0.00!`,
-                                              () =>
-                                                billPo(
-                                                  po.id,
-                                                  line.lineId,
-                                                  remainingToBill,
-                                                  unitPriceMinor,
-                                                ),
-                                            )
-                                          }
-                                        >
-                                          Match &amp; Post Bill
-                                        </button>
-                                      </>
+                                      <DatedAction
+                                        label="Match & Post Bill"
+                                        dateLabel="Bill date"
+                                        busy={busy}
+                                        onConfirm={(date) =>
+                                          void runAction(
+                                            `3-Way Matched bill posted for ${po.id} (${line.lineId}).`,
+                                            () => billPo(po.id, line.lineId, remainingToBill, unitPriceMinor, date),
+                                          )
+                                        }
+                                      />
                                     )}
                                   </div>
                                 </td>

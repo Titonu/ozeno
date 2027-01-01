@@ -19,8 +19,9 @@ import {
 } from "../index.js";
 import { purchaseBillLines, purchaseOrderLines, purchaseOrders } from "./tables.js";
 import { loadPurchaseOrder, type LoadedPurchase } from "./load.js";
+import { loadPurchaseSettings } from "./settings.js";
 
-export type Actor = Scope & Pick<SecurityContext, "actorId">;
+export type Actor = Scope & Pick<SecurityContext, "actorId" | "actorType" | "agentId">;
 
 function dec(money: Money): string {
   return toDecimal(money.minorUnits, money.scale);
@@ -186,12 +187,15 @@ export async function receiveLineCommand(
   }
   const accounts = await requireValuationAccounts(db, ctx);
   const periods = await loadPeriods(db, ctx);
-  const inventory = await loadInventoryState(db, ctx);
+  const moveId = input.moveId ?? randomUUID();
+  // An unknown line is refused below, by receivePurchaseOrderLine.
+  const productId = loaded.order.lines.find((line) => line.lineId === input.lineId)?.productId ?? "";
+  const inventory = await loadInventoryState(db, ctx, { productId, moveId });
   const result = receivePurchaseOrderLine(loaded.order, inventory, {
     lineId: input.lineId,
     quantity: toDecimalString(canonicalQuantity(input.quantity)) as DecimalString,
     receiveDate: input.receiveDate,
-    moveId: input.moveId ?? randomUUID(),
+    moveId,
     vendorLocationId: input.vendorLocationId,
     destLocationId: input.destLocationId,
     accounts,
@@ -214,9 +218,9 @@ export interface BillInput {
   readonly issueDate: string;
   readonly dueDate?: string;
   readonly lines: readonly VendorBillMatchLine[];
-  readonly tolerance: { readonly maxPriceVarianceBps: number; readonly allowOverReceiptBilling?: boolean };
 }
 
+/** Matches a bill within the company's own limits. The caller cannot supply or loosen them. */
 export async function billPurchaseOrderCommand(
   db: OzenoDb,
   ctx: Actor,
@@ -224,12 +228,13 @@ export async function billPurchaseOrderCommand(
   input: BillInput,
 ): Promise<{ readonly order: PurchaseOrder; readonly billId: string; readonly match: ThreeWayMatchResult }> {
   const loaded = await loadPurchaseOrder(db, ctx, orderId);
+  const limits = await loadPurchaseSettings(db, ctx);
   const result = createMatchedVendorBill(
     loaded.order,
     input.billId,
     input.issueDate,
     input.lines,
-    input.tolerance,
+    { maxPriceVarianceBps: limits.maxPriceVarianceBps, allowOverReceiptBilling: limits.allowUnreceivedBilling },
     input.dueDate,
   );
   await createDraftInvoice(db, ctx, {

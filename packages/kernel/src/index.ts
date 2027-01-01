@@ -437,8 +437,11 @@ export type PermissionAction =
 export interface SecurityContext {
   readonly tenantId: string;
   readonly companyId: string;
-  readonly actorType: "human" | "agent";
+  /** `system` is the seed and the admin tool: no person signed in. */
+  readonly actorType: "human" | "agent" | "system";
   readonly actorId: string;
+  /** The agent behind the action, when there is one. */
+  readonly agentId?: string;
   readonly grantedPermissions: ReadonlyMap<string, ReadonlySet<PermissionAction>>;
 }
 
@@ -711,6 +714,30 @@ export interface AuditEvent {
   readonly prevHash: string;
   readonly hash: string;
   readonly createdAt: string;
+  /** Absent or 1: an event from before payloads were stored. New events are always 2. */
+  readonly format?: 1 | 2;
+  /** The company the event belongs to. Format 2 only, like the fields below. */
+  readonly tenantId?: string;
+  readonly companyId?: string;
+  readonly actorType?: AuditActorType;
+  readonly agentId?: string;
+  /** Canonical JSON text; `payloadHash` is its hash. */
+  readonly payload?: string;
+}
+
+export type AuditActorType = "person" | "agent" | "system";
+
+export interface AuditEventInput {
+  readonly tenantId: string;
+  readonly companyId: string;
+  readonly entity: string;
+  readonly recordId: string;
+  readonly actorType: AuditActorType;
+  readonly actorId: string;
+  readonly agentId?: string;
+  readonly action: string;
+  readonly payload: unknown;
+  readonly createdAt: string;
 }
 
 const GENESIS_HASH = "sha256:0000000000000000000000000000000000000000000000000000000000000000";
@@ -720,6 +747,16 @@ function computeAuditEventHash(
 ): string {
   return sha256(
     canonicalJson({
+      // Format 1 is hashed without these, so its hashes stay as they were.
+      ...(event.format === 2
+        ? {
+            format: 2,
+            tenantId: event.tenantId,
+            companyId: event.companyId,
+            actorType: event.actorType,
+            agentId: event.agentId ?? null,
+          }
+        : {}),
       seq: event.seq,
       entity: event.entity,
       recordId: event.recordId,
@@ -744,14 +781,36 @@ export function filterMessagesForAudience(
 
 export function appendAuditEvent(
   chain: readonly AuditEvent[],
-  event: Omit<AuditEvent, "seq" | "prevHash" | "hash">,
+  input: AuditEventInput,
 ): readonly AuditEvent[] {
   const prev = chain[chain.length - 1];
   const seq = prev ? prev.seq + 1 : 1;
   const prevHash = prev ? prev.hash : GENESIS_HASH;
-  const unsigned = { ...event, seq, prevHash };
+  const payload = canonicalJson(input.payload ?? null);
+  const unsigned = { ...input, payload, payloadHash: sha256(payload), format: 2 as const, seq, prevHash };
   const hash = computeAuditEventHash(unsigned);
   return Object.freeze([...chain, Object.freeze({ ...unsigned, hash })]);
+}
+
+/** Format 1 has none of the later fields; format 2 has a payload that matches its hash. */
+function hasConsistentFormat(event: AuditEvent): boolean {
+  if (event.format === 2) {
+    return (
+      event.tenantId !== undefined &&
+      event.companyId !== undefined &&
+      event.actorType !== undefined &&
+      event.payload !== undefined &&
+      sha256(event.payload) === event.payloadHash
+    );
+  }
+  return (
+    (event.format === undefined || event.format === 1) &&
+    event.tenantId === undefined &&
+    event.companyId === undefined &&
+    event.actorType === undefined &&
+    event.agentId === undefined &&
+    event.payload === undefined
+  );
 }
 
 export function verifyAuditChain(chain: readonly AuditEvent[]): boolean {
@@ -762,6 +821,9 @@ export function verifyAuditChain(chain: readonly AuditEvent[]): boolean {
       return false;
     }
     if (event.seq !== i + 1 || event.prevHash !== expectedPrevHash) {
+      return false;
+    }
+    if (!hasConsistentFormat(event)) {
       return false;
     }
     const { hash, ...unsigned } = event;

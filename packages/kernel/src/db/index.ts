@@ -5,5 +5,6 @@ export * from "./ledger.js";
 export * from "./masters.js";
 export * from "./migrate.js";
 export * from "./permissions.js";
+export { ServerBusyError } from "./queue.js";
 export * from "./schema.js";
 export * from "./tx.js";

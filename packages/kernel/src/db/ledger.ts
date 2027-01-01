@@ -316,6 +316,38 @@ export async function loadJournalLines(db: OzenoDb, ctx: Scope, entryId: string)
     .orderBy(asc(journalLines.lineNo));
 }
 
+function ledgerLine(
+  row: { readonly accountId: string; readonly debit: string; readonly credit: string; readonly memo: string | null },
+  ledger: CompanyLedger,
+): LedgerLine {
+  const currency = ledger.functionalCurrency as CurrencyCode;
+  return {
+    accountId: row.accountId,
+    debit: createMoney(toMinorUnits(row.debit, ledger.scale), currency, ledger.scale),
+    credit: createMoney(toMinorUnits(row.credit, ledger.scale), currency, ledger.scale),
+    ...(row.memo === null ? {} : { memo: row.memo }),
+  };
+}
+
+function entryOf(
+  row: typeof journalEntries.$inferSelect,
+  lines: readonly LedgerLine[],
+  reversed: boolean,
+  ledger: CompanyLedger,
+): JournalEntry {
+  return {
+    id: row.id,
+    tenantId: row.tenantId,
+    companyId: row.companyId,
+    currency: ledger.functionalCurrency as CurrencyCode,
+    lines,
+    entryDate: row.entryDate,
+    postedAt: new Date(row.postedAt).toISOString(),
+    status: reversed ? "reversed" : "posted",
+    ...(row.reversalOfId === null ? {} : { reversalOfId: row.reversalOfId }),
+  };
+}
+
 /** Loads entries in posting order as kernel objects; `reversed` is derived from reversing entries. */
 export async function loadJournalEntries(db: OzenoDb, ctx: Scope, range: LoadEntriesRange = {}): Promise<readonly JournalEntry[]> {
   const ledger = await loadCompanyLedger(db, ctx);
@@ -365,26 +397,9 @@ export async function loadJournalEntries(db: OzenoDb, ctx: Scope, range: LoadEnt
 
   const linesByEntry = new Map<string, LedgerLine[]>();
   for (const row of lineRows) {
-    const line: LedgerLine = {
-      accountId: row.accountId,
-      debit: createMoney(toMinorUnits(row.debit, ledger.scale), ledger.functionalCurrency as CurrencyCode, ledger.scale),
-      credit: createMoney(toMinorUnits(row.credit, ledger.scale), ledger.functionalCurrency as CurrencyCode, ledger.scale),
-      ...(row.memo === null ? {} : { memo: row.memo }),
-    };
-    linesByEntry.set(row.entryId, [...(linesByEntry.get(row.entryId) ?? []), line]);
+    linesByEntry.set(row.entryId, [...(linesByEntry.get(row.entryId) ?? []), ledgerLine(row, ledger)]);
   }
-
-  return entryRows.map((row) => ({
-    id: row.id,
-    tenantId: row.tenantId,
-    companyId: row.companyId,
-    currency: ledger.functionalCurrency as CurrencyCode,
-    lines: linesByEntry.get(row.id) ?? [],
-    entryDate: row.entryDate,
-    postedAt: new Date(row.postedAt).toISOString(),
-    status: reversed.has(row.id) ? "reversed" : "posted",
-    ...(row.reversalOfId === null ? {} : { reversalOfId: row.reversalOfId }),
-  }));
+  return entryRows.map((row) => entryOf(row, linesByEntry.get(row.id) ?? [], reversed.has(row.id), ledger));
 }
 
 /** Loads one entry with its lines, or undefined when the scope has no such entry. */
@@ -402,6 +417,17 @@ export async function loadJournalEntry(db: OzenoDb, ctx: Scope, entryId: string)
   if (row === undefined) {
     return undefined;
   }
-  const entries = await loadJournalEntries(db, ctx, { from: row.entryDate, to: row.entryDate });
-  return entries.find((entry) => entry.id === entryId);
+  const ledger = await loadCompanyLedger(db, ctx);
+  const lines = await loadJournalLines(db, ctx, entryId);
+  const [reversal] = await db
+    .select({ id: journalEntries.id })
+    .from(journalEntries)
+    .where(
+      and(
+        eq(journalEntries.tenantId, ctx.tenantId),
+        eq(journalEntries.companyId, ctx.companyId),
+        eq(journalEntries.reversalOfId, entryId),
+      ),
+    );
+  return entryOf(row, lines.map((line) => ledgerLine(line, ledger)), reversal !== undefined, ledger);
 }

@@ -1,10 +1,17 @@
-import { date, numeric, smallint, text } from "drizzle-orm/pg-core";
+import { boolean, date, integer, numeric, smallint, text } from "drizzle-orm/pg-core";
 import { ozeno } from "@ozeno/kernel/db";
 
-/** Purchasing tables (migrations/0003_operations.sql). */
+/** Purchasing tables (migrations/0003_operations.sql, 0006_hardening.sql). */
 
 const qty = (name: string) => numeric(name, { precision: 20, scale: 6, mode: "string" });
 const money = (name: string) => numeric(name, { precision: 20, scale: 6, mode: "string" });
+
+export const purchaseSettings = ozeno.table("purchase_settings", {
+  tenantId: text("tenant_id").notNull(),
+  companyId: text("company_id").notNull(),
+  maxPriceVarianceBps: integer("max_price_variance_bps").notNull(),
+  allowUnreceivedBilling: boolean("allow_unreceived_billing").notNull(),
+});
 
 export const purchaseOrders = ozeno.table("purchase_orders", {
   tenantId: text("tenant_id").notNull(),
