@@ -1,0 +1,286 @@
+import { randomUUID } from "node:crypto";
+import { and, eq } from "drizzle-orm";
+import type { AnyPgColumn } from "drizzle-orm/pg-core";
+import { type CurrencyCode, type Money, type SecurityContext } from "@ozeno/kernel";
+import { appendAuditRow, toDecimal, type OzenoDb } from "@ozeno/kernel/db";
+import { createDraftInvoice } from "@ozeno/accounting/pg";
+import type { Invoice } from "@ozeno/accounting";
+import {
+  advanceOpportunityStage,
+  confirmSalesOrder,
+  convertOrderToDraftInvoice,
+  cancelSalesOrder,
+  createDefaultPipelineStages,
+  registerPipelineStage,
+  sendSalesOrder,
+  type Opportunity,
+  type PipelineStageDefinition,
+  type ProbabilitySource,
+  type SalesOrder,
+  type SalesOrderLine,
+  type StageTransitionEvent,
+} from "../index.js";
+import { loadOpportunity, loadSalesOrder, loadStages } from "./load.js";
+import { opportunities, pipelineStages, salesOrderLines, salesOrders, stageEvents } from "./tables.js";
+
+export type Actor = Pick<SecurityContext, "tenantId" | "companyId" | "actorId">;
+type Scope = Pick<SecurityContext, "tenantId" | "companyId">;
+
+function scoped(table: { readonly tenantId: AnyPgColumn; readonly companyId: AnyPgColumn }, ctx: Scope) {
+  return and(eq(table.tenantId, ctx.tenantId), eq(table.companyId, ctx.companyId));
+}
+
+function dec(money: Money): string {
+  return toDecimal(money.minorUnits, money.scale);
+}
+
+export async function savePipelineStage(
+  db: OzenoDb,
+  ctx: Actor,
+  input: { readonly id?: string; readonly name: string; readonly sequence: number; readonly category: PipelineStageDefinition["category"]; readonly defaultProbabilityBps: number },
+): Promise<PipelineStageDefinition> {
+  const stage: PipelineStageDefinition = {
+    id: input.id ?? randomUUID(),
+    tenantId: ctx.tenantId,
+    companyId: ctx.companyId,
+    name: input.name,
+    sequence: input.sequence,
+    category: input.category,
+    defaultProbabilityBps: input.defaultProbabilityBps,
+  };
+  const existing = await loadStages(db, ctx);
+  registerPipelineStage(existing, stage);
+  await db.insert(pipelineStages).values({
+    tenantId: ctx.tenantId,
+    companyId: ctx.companyId,
+    id: stage.id,
+    name: stage.name,
+    sequence: stage.sequence,
+    category: stage.category,
+    defaultProbabilityBps: stage.defaultProbabilityBps,
+  });
+  await appendAuditRow(db, ctx, { entity: "pipeline_stage", recordId: stage.id, action: "save", payload: { name: stage.name } });
+  return stage;
+}
+
+export async function seedDefaultPipeline(db: OzenoDb, ctx: Actor): Promise<readonly PipelineStageDefinition[]> {
+  const stages = createDefaultPipelineStages(ctx.tenantId, ctx.companyId);
+  await db.insert(pipelineStages).values(
+    stages.map((stage) => ({
+      tenantId: ctx.tenantId,
+      companyId: ctx.companyId,
+      id: stage.id,
+      name: stage.name,
+      sequence: stage.sequence,
+      category: stage.category,
+      defaultProbabilityBps: stage.defaultProbabilityBps,
+    })),
+  );
+  return stages;
+}
+
+export async function createOpportunity(
+  db: OzenoDb,
+  ctx: Actor,
+  input: {
+    readonly id?: string;
+    readonly partyId: string;
+    readonly ownerId: string;
+    readonly title: string;
+    readonly stageId: string;
+    readonly expectedRevenue: Money;
+    readonly probabilityBps: number;
+    readonly probabilitySource: ProbabilitySource;
+    readonly expectedCloseDate?: string;
+  },
+): Promise<Opportunity> {
+  const opportunity: Opportunity = {
+    id: input.id ?? randomUUID(),
+    tenantId: ctx.tenantId,
+    companyId: ctx.companyId,
+    partyId: input.partyId,
+    ownerId: input.ownerId,
+    title: input.title,
+    stageId: input.stageId,
+    expectedRevenue: input.expectedRevenue,
+    probabilityBps: input.probabilityBps,
+    probabilitySource: input.probabilitySource,
+    ...(input.expectedCloseDate === undefined ? {} : { expectedCloseDate: input.expectedCloseDate }),
+  };
+  await db.insert(opportunities).values({
+    tenantId: ctx.tenantId,
+    companyId: ctx.companyId,
+    id: opportunity.id,
+    partyId: opportunity.partyId,
+    ownerId: opportunity.ownerId,
+    title: opportunity.title,
+    stageId: opportunity.stageId,
+    expectedRevenue: dec(opportunity.expectedRevenue),
+    currency: opportunity.expectedRevenue.currency,
+    scale: opportunity.expectedRevenue.scale,
+    probabilityBps: opportunity.probabilityBps,
+    probabilitySource: opportunity.probabilitySource,
+    expectedCloseDate: opportunity.expectedCloseDate ?? null,
+  });
+  await appendAuditRow(db, ctx, { entity: "opportunity", recordId: opportunity.id, action: "create", payload: { stageId: opportunity.stageId } });
+  return opportunity;
+}
+
+export async function advanceStage(
+  db: OzenoDb,
+  ctx: Actor,
+  input: {
+    readonly opportunityId: string;
+    readonly targetStageId: string;
+    readonly probabilityBps?: number;
+    readonly probabilitySource?: ProbabilitySource;
+    readonly lostReason?: string;
+    readonly occurredAt?: string;
+  },
+): Promise<{ readonly opportunity: Opportunity; readonly event: StageTransitionEvent }> {
+  const current = await loadOpportunity(db, ctx, input.opportunityId);
+  const stages = await loadStages(db, ctx);
+  const result = advanceOpportunityStage(current, input.targetStageId, stages, {
+    ...(input.probabilityBps === undefined ? {} : { probabilityBps: input.probabilityBps }),
+    ...(input.probabilitySource === undefined ? {} : { probabilitySource: input.probabilitySource }),
+    ...(input.lostReason === undefined ? {} : { lostReason: input.lostReason }),
+    ...(input.occurredAt === undefined ? {} : { occurredAt: input.occurredAt }),
+  });
+  await db
+    .update(opportunities)
+    .set({
+      stageId: result.opportunity.stageId,
+      probabilityBps: result.opportunity.probabilityBps,
+      probabilitySource: result.opportunity.probabilitySource,
+      lostReason: result.opportunity.lostReason ?? null,
+    })
+    .where(and(scoped(opportunities, ctx), eq(opportunities.id, input.opportunityId)));
+  await db.insert(stageEvents).values({
+    tenantId: ctx.tenantId,
+    companyId: ctx.companyId,
+    opportunityId: result.event.opportunityId,
+    partyId: result.event.partyId,
+    fromStageId: result.event.fromStageId,
+    toStageId: result.event.toStageId,
+    fromCategory: result.event.fromCategory,
+    toCategory: result.event.toCategory,
+    occurredAt: result.event.occurredAt,
+  });
+  await appendAuditRow(db, ctx, { entity: "opportunity", recordId: input.opportunityId, action: "advance", payload: { to: result.event.toStageId } });
+  return result;
+}
+
+export async function createSalesOrder(
+  db: OzenoDb,
+  ctx: Actor,
+  input: {
+    readonly id?: string;
+    readonly partyId: string;
+    readonly opportunityId?: string;
+    readonly currency: CurrencyCode;
+    readonly scale: number;
+    readonly orderDate: string;
+    readonly validUntil?: string;
+    readonly lines: readonly SalesOrderLine[];
+  },
+): Promise<SalesOrder> {
+  const id = input.id ?? randomUUID();
+  const order: SalesOrder = {
+    id,
+    tenantId: ctx.tenantId,
+    companyId: ctx.companyId,
+    partyId: input.partyId,
+    ...(input.opportunityId === undefined ? {} : { opportunityId: input.opportunityId }),
+    currency: input.currency,
+    scale: input.scale,
+    orderDate: input.orderDate,
+    ...(input.validUntil === undefined ? {} : { validUntil: input.validUntil }),
+    lines: input.lines,
+    status: "draft",
+  };
+  await db.insert(salesOrders).values({
+    tenantId: ctx.tenantId,
+    companyId: ctx.companyId,
+    id,
+    partyId: input.partyId,
+    opportunityId: input.opportunityId ?? null,
+    currency: input.currency,
+    scale: input.scale,
+    orderDate: input.orderDate,
+    validUntil: input.validUntil ?? null,
+    status: "draft",
+  });
+  await db.insert(salesOrderLines).values(
+    input.lines.map((line, index) => ({
+      tenantId: ctx.tenantId,
+      companyId: ctx.companyId,
+      orderId: id,
+      lineNo: index + 1,
+      description: line.description,
+      quantity: line.quantity,
+      unitPrice: dec(line.unitPrice),
+      discountBps: line.discountBps,
+      taxRateBps: line.taxRateBps,
+      revenueAccountId: line.revenueAccountId,
+    })),
+  );
+  await appendAuditRow(db, ctx, { entity: "sales_order", recordId: id, action: "create", payload: { partyId: input.partyId } });
+  return order;
+}
+
+async function moveOrder(db: OzenoDb, ctx: Actor, orderId: string, next: SalesOrder, action: string): Promise<SalesOrder> {
+  await db
+    .update(salesOrders)
+    .set({ status: next.status })
+    .where(and(scoped(salesOrders, ctx), eq(salesOrders.id, orderId)));
+  await appendAuditRow(db, ctx, { entity: "sales_order", recordId: orderId, action, payload: { status: next.status } });
+  return next;
+}
+
+export async function sendSalesOrderCommand(db: OzenoDb, ctx: Actor, orderId: string): Promise<SalesOrder> {
+  const current = await loadSalesOrder(db, ctx, orderId);
+  return moveOrder(db, ctx, orderId, sendSalesOrder(current), "send");
+}
+
+export async function confirmSalesOrderCommand(db: OzenoDb, ctx: Actor, input: { readonly orderId: string; readonly confirmedDate: string }): Promise<SalesOrder> {
+  const current = await loadSalesOrder(db, ctx, input.orderId);
+  return moveOrder(db, ctx, input.orderId, confirmSalesOrder(current, input.confirmedDate), "confirm");
+}
+
+export async function cancelSalesOrderCommand(db: OzenoDb, ctx: Actor, orderId: string): Promise<SalesOrder> {
+  const current = await loadSalesOrder(db, ctx, orderId);
+  return moveOrder(db, ctx, orderId, cancelSalesOrder(current), "cancel");
+}
+
+/** Converts a confirmed order to a draft invoice (posting stays a separate accounting command). */
+export async function invoiceSalesOrder(
+  db: OzenoDb,
+  ctx: Actor,
+  input: { readonly orderId: string; readonly invoiceId?: string; readonly issueDate: string; readonly dueDate?: string },
+): Promise<{ readonly order: SalesOrder; readonly draftInvoice: Invoice }> {
+  const current = await loadSalesOrder(db, ctx, input.orderId);
+  const invoiceId = input.invoiceId ?? randomUUID();
+  const result = convertOrderToDraftInvoice(current, invoiceId, input.issueDate, input.dueDate);
+  await createDraftInvoice(db, ctx, {
+    id: invoiceId,
+    direction: "customer_invoice",
+    partyId: result.draftInvoice.partyId,
+    currency: result.draftInvoice.currency,
+    scale: result.draftInvoice.scale,
+    issueDate: result.draftInvoice.issueDate,
+    ...(result.draftInvoice.dueDate === undefined ? {} : { dueDate: result.draftInvoice.dueDate }),
+    lines: result.draftInvoice.lines.map((line) => ({
+      description: line.description,
+      quantity: line.quantity,
+      unitPrice: line.unitPrice,
+      taxRateBps: line.taxRateBps,
+      revenueOrExpenseAccountId: line.revenueOrExpenseAccountId,
+    })),
+  });
+  await db
+    .update(salesOrders)
+    .set({ status: "invoiced", invoiceId })
+    .where(and(scoped(salesOrders, ctx), eq(salesOrders.id, input.orderId)));
+  await appendAuditRow(db, ctx, { entity: "sales_order", recordId: input.orderId, action: "invoice", payload: { invoiceId } });
+  return result;
+}
