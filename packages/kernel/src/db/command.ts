@@ -1,12 +1,11 @@
-import { drizzle } from "drizzle-orm/node-postgres";
 import type { Pool } from "pg";
 import type { z } from "zod";
 import { PermissionDeniedError } from "../index.js";
 import { appendAuditRow } from "./audit.js";
-import * as schema from "./schema.js";
 import { getCompany } from "./masters.js";
 import type { AuthorizedContext, Permission } from "./permissions.js";
-import { connect, requireScope, withCompanyTransaction, type OzenoDb } from "./tx.js";
+import { withCompanyRead } from "./read.js";
+import { withCompanyTransaction, type OzenoDb } from "./tx.js";
 
 export interface CommandDefinition<I, R> {
   readonly name: string;
@@ -36,10 +35,27 @@ export function assertPermitted(
 }
 
 /**
+ * Runs a command with validated input inside a company transaction, and adds its audit event. The
+ * caller has checked the permissions.
+ */
+export async function runCommand<I, R>(db: OzenoDb, ctx: AuthorizedContext, command: CommandDefinition<I, R>, input: I): Promise<R> {
+  await getCompany(db, ctx);
+  const result = await command.run(db, ctx, input);
+  await appendAuditRow(db, ctx, {
+    entity: "command",
+    recordId: command.name,
+    action: "run",
+    payload: { command: command.name, input },
+  });
+  return result;
+}
+
+/**
  * Checks permissions first (no database work, no input validation), then validates the input and runs
  * the command in one SERIALIZABLE company transaction that first requires the company to be provisioned
  * (WorkspaceNotFoundError otherwise). Every command that commits leaves one audit event with its name
  * and input. A thrown error rolls back every write the command made, and the event with them.
+ * An agent is always refused: it can only propose (proposals.ts).
  */
 export async function executeCommand<I, R>(
   pool: Pool,
@@ -47,19 +63,12 @@ export async function executeCommand<I, R>(
   command: CommandDefinition<I, R>,
   rawInput: unknown,
 ): Promise<R> {
+  if (ctx.actorType === "agent") {
+    throw new PermissionDeniedError("An agent can only propose an action");
+  }
   assertPermitted(ctx, command.permissions, "all");
   const input = command.input.parse(rawInput);
-  return withCompanyTransaction(pool, ctx, async (db) => {
-    await getCompany(db, ctx);
-    const result = await command.run(db, ctx, input);
-    await appendAuditRow(db, ctx, {
-      entity: "command",
-      recordId: command.name,
-      action: "run",
-      payload: { command: command.name, input },
-    });
-    return result;
-  });
+  return withCompanyTransaction(pool, ctx, (db) => runCommand(db, ctx, command, input));
 }
 
 /**
@@ -75,28 +84,4 @@ export async function authorizedRead<T>(
 ): Promise<T> {
   assertPermitted(ctx, required, mode);
   return withCompanyRead(pool, ctx, fn);
-}
-
-async function withCompanyRead<T>(
-  pool: Pool,
-  ctx: Pick<AuthorizedContext, "tenantId" | "companyId">,
-  fn: (db: OzenoDb) => Promise<T>,
-): Promise<T> {
-  const scope = requireScope(ctx);
-  const client = await connect(pool);
-  try {
-    await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
-    await client.query("SELECT set_config('app.tenant_id', $1, true), set_config('app.company_id', $2, true)", [
-      scope.tenantId,
-      scope.companyId,
-    ]);
-    const result = await fn(drizzle(client, { schema }));
-    await client.query("COMMIT");
-    return result;
-  } catch (error) {
-    await client.query("ROLLBACK").catch(() => undefined);
-    throw error;
-  } finally {
-    client.release();
-  }
 }

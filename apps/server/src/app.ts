@@ -1,8 +1,9 @@
 /**
  * @ozeno/server — Hono API over PostgreSQL (AGPLv3)
  *
- * Every route except health and login needs a session cookie. The company is chosen from the
- * signed-in user's memberships, and every command and read declares the permissions it needs.
+ * Every route except health and login needs a session cookie, or an agent's token on the few routes
+ * agents may use. The company is chosen from the signed-in user's memberships (an agent has one), and
+ * every command and read declares the permissions it needs.
  * Routes call commands and reads only; none writes SQL.
  */
 import { randomUUID } from "node:crypto";
@@ -32,6 +33,8 @@ import {
   type CommandDefinition,
 } from "@ozeno/kernel/db";
 import { acceptAsNewUser, acceptAsSignedIn, changeOwnPassword, createInvitation, createPasswordReset, inspectInvitation, listInvitations, listMembers, loginUser, logoutSession, permissionsOf, redeemPasswordReset, revokeInvitation, sessionUser, setMemberRole, type SessionMembership, type SessionUser } from "./auth.js";
+import { proposalEngine } from "./actions.js";
+import { AGENT_PERMISSIONS, agentByToken, createAgent, listAgents, revokeAgent, type AgentIdentity } from "./agents.js";
 import { advanceOpportunity, billAndPostOrder, invoiceAndPostOrder, receivePurchaseLine, savePurchasingSettings } from "./commands.js";
 import { DASHBOARD_READ_PERMISSIONS, readDashboard } from "./dashboard.js";
 import { InvalidTextError, mapDomainError } from "./errors.js";
@@ -74,7 +77,17 @@ const PUBLIC_ROUTES = new Set([
 ]);
 const INVALID_LINK = "This link is invalid or has expired";
 
-type Variables = { session: SessionUser; token: string; requestId: string };
+/** Everything an agent's token can do (specs/proposals.spec.md §3). Any other request is refused. */
+const AGENT_ROUTES: readonly (readonly [method: string, path: RegExp])[] = [
+  ["GET", /^\/api\/v1\/actions$/],
+  ["GET", /^\/api\/v1\/dashboard$/],
+  ["GET", /^\/api\/v1\/proposals(\/[^/]+)?$/],
+  ["POST", /^\/api\/v1\/proposals$/],
+  ["POST", /^\/api\/v1\/proposals\/[^/]+\/withdraw$/],
+];
+
+/** `session` and `token` are set for a signed-in person, `agent` for an agent's token, never both. */
+type Variables = { session: SessionUser; token: string; agent?: AgentIdentity; requestId: string };
 type AppContext = Context<{ Variables: Variables }>;
 
 /** Converts bigint to decimal strings and drops undefined, so payloads are plain JSON. */
@@ -124,10 +137,24 @@ function isJsonContentType(value: string | undefined): boolean {
   return value !== undefined && value.split(";")[0]?.trim().toLowerCase() === "application/json";
 }
 
-/** The membership named by X-Tenant-Id and X-Company-Id, as an authorized context, or a response. */
+/** The token of `Authorization: Bearer`. Other schemes, such as a reverse proxy's Basic login, are not ours. */
+function bearerToken(c: Context): string | undefined {
+  return /^Bearer +(\S+) *$/i.exec(c.req.header("authorization") ?? "")?.[1];
+}
+
+/**
+ * The membership named by X-Tenant-Id and X-Company-Id, as an authorized context, or a response. An
+ * agent belongs to one company, so it may leave the headers out but not name another company.
+ */
 function companyContext(c: AppContext): AuthorizedContext | Response {
   const tenantHeader = c.req.header("x-tenant-id");
   const companyHeader = c.req.header("x-company-id");
+  const agent = c.get("agent");
+  if (agent !== undefined) {
+    const { context } = agent;
+    const named = (tenantHeader ?? context.tenantId).trim() === context.tenantId && (companyHeader ?? context.companyId).trim() === context.companyId;
+    return named ? context : c.json({ error: "Not a member of this company" }, 403);
+  }
   if (tenantHeader === undefined || companyHeader === undefined) {
     return c.json({ error: "Missing or blank X-Tenant-Id / X-Company-Id header" }, 400);
   }
@@ -196,10 +223,20 @@ export function createOzenoApp(options: OzenoAppOptions): { readonly app: Hono<{
     );
   }
 
-  /* ---- State-changing requests: JSON only, from this origin only ---- */
-  app.use("/api/*", async (c, next) => {
+  /*
+   * State-changing requests: JSON only, and from this origin only. A token needs no Origin, because a
+   * browser never adds one by itself; so it must not come with a cookie, which a browser does add.
+   */
+  app.use("/api/*", async (c: AppContext, next) => {
+    const isAgent = bearerToken(c) !== undefined;
+    if (isAgent && getCookie(c, SESSION_COOKIE) !== undefined) {
+      return c.json({ error: "Send an agent token or a session cookie, not both" }, 400);
+    }
     if (SAFE_METHODS.has(c.req.method)) {
       return next();
+    }
+    if (isAgent) {
+      return isJsonContentType(c.req.header("content-type")) ? next() : c.json({ error: "Request content type refused" }, 403);
     }
     const trustedOrigins = [new URL(c.req.url).origin, options.publicOrigin, options.allowCorsOrigin].filter(
       (origin): origin is string => origin !== undefined,
@@ -219,9 +256,26 @@ export function createOzenoApp(options: OzenoAppOptions): { readonly app: Hono<{
     return next();
   });
 
-  /* ---- Every /api/v1 route except health and login needs a session ---- */
+  /* ---- An agent's token opens the agent routes and nothing else, public routes included ---- */
+  app.use("/api/*", async (c: AppContext, next) => {
+    const token = bearerToken(c);
+    if (token === undefined) {
+      return next();
+    }
+    const agent = await agentByToken(pool, token);
+    if (agent === undefined) {
+      return c.json({ error: "Agent token refused" }, 401);
+    }
+    if (!AGENT_ROUTES.some(([method, path]) => method === c.req.method && path.test(c.req.path))) {
+      return c.json({ error: "Not allowed for an agent" }, 403);
+    }
+    c.set("agent", agent);
+    return next();
+  });
+
+  /* ---- Every other /api/v1 route except health and login needs a session ---- */
   app.use("/api/v1/*", async (c: Context<{ Variables: Variables }>, next) => {
-    if (PUBLIC_ROUTES.has(new URL(c.req.url).pathname)) {
+    if (c.get("agent") !== undefined || PUBLIC_ROUTES.has(new URL(c.req.url).pathname)) {
       return next();
     }
     const token = getCookie(c, SESSION_COOKIE);
@@ -475,7 +529,8 @@ export function createOzenoApp(options: OzenoAppOptions): { readonly app: Hono<{
       const section = await authorizedRead(pool, ctx, DASHBOARD_READ_PERMISSIONS, "any", (db) =>
         readDashboard(db, ctx, mcpTools.length),
       );
-      const role = c.get("session").memberships.find((m) => m.tenantId === ctx.tenantId && m.companyId === ctx.companyId)?.role;
+      const memberships = c.get("agent") === undefined ? c.get("session").memberships : [];
+      const role = memberships.find((m) => m.tenantId === ctx.tenantId && m.companyId === ctx.companyId)?.role;
       return c.json(toJsonSafe({ ...section, role }));
     } catch (err) {
       return failed(c, err);
@@ -493,6 +548,117 @@ export function createOzenoApp(options: OzenoAppOptions): { readonly app: Hono<{
       return failed(c, err);
     }
   });
+
+  /* ---- Agents (owners only; the database enforces the same check) ---- */
+  const agentBody = z.object({ name: z.string().trim().min(1).max(80), permissions: z.array(z.enum(AGENT_PERMISSIONS)).min(1) }).strict();
+
+  app.get("/api/v1/agents", async (c) => {
+    try {
+      const ctx = memberContext(c);
+      return ctx instanceof Response ? ctx : c.json({ agents: await listAgents(pool, c.get("token"), ctx) });
+    } catch (err) {
+      return failed(c, err);
+    }
+  });
+
+  app.post("/api/v1/agents", async (c) => {
+    try {
+      const ctx = memberContext(c);
+      if (ctx instanceof Response) {
+        return ctx;
+      }
+      const body = agentBody.parse(await readBody(c));
+      return c.json(await createAgent(pool, c.get("token"), ctx, body.name, body.permissions), 201);
+    } catch (err) {
+      return failed(c, err);
+    }
+  });
+
+  app.post("/api/v1/agents/:id/revoke", async (c) => {
+    try {
+      const ctx = memberContext(c);
+      if (ctx instanceof Response) {
+        return ctx;
+      }
+      const revoked = await revokeAgent(pool, c.get("token"), ctx, c.req.param("id"));
+      return revoked ? c.json({ ok: true }) : c.json({ error: "Agent not found" }, 404);
+    } catch (err) {
+      return failed(c, err);
+    }
+  });
+
+  /* ---- Proposals: an agent submits an action, a person decides (specs/proposals.spec.md) ---- */
+  const note = z.string().trim().min(1).max(2_000).optional();
+  const submitBody = z
+    .object({
+      action: z.string().min(1).max(200),
+      input: z.record(z.string(), z.unknown()),
+      reason: note,
+      idempotencyKey: z.string().regex(/^[\x21-\x7E]{1,128}$/).optional(),
+    })
+    .strict();
+  const approveBody = z.object({ version: z.number().int().min(1) }).strict();
+  const rejectBody = z.object({ reason: note }).strict();
+  const proposalQuery = z.object({ status: z.enum(["pending", "approved", "rejected", "withdrawn", "expired"]).optional() }).strict();
+
+  /** Runs one proposal operation in the caller's company, with the usual error answers. */
+  async function inCompany(c: AppContext, run: (ctx: AuthorizedContext) => Promise<Response> | Response): Promise<Response> {
+    try {
+      const ctx = companyContext(c);
+      return ctx instanceof Response ? ctx : await run(ctx);
+    } catch (err) {
+      return failed(c, err);
+    }
+  }
+
+  app.get("/api/v1/actions", (c) =>
+    inCompany(c, (ctx) =>
+      c.json({
+        actions: proposalEngine.actionsFor(ctx).map(({ name, title, module, permissions, inputSchema }) => ({ name, title, module, permissions, inputSchema })),
+      }),
+    ),
+  );
+
+  app.get("/api/v1/proposals", (c) =>
+    inCompany(c, async (ctx) => c.json(await proposalEngine.list(pool, ctx, proposalQuery.parse(c.req.query()).status))),
+  );
+
+  app.get("/api/v1/proposals/:id", (c) => inCompany(c, async (ctx) => c.json(await proposalEngine.get(pool, ctx, c.req.param("id")))));
+
+  app.post("/api/v1/proposals", (c) =>
+    inCompany(c, async (ctx) => {
+      const agent = c.get("agent");
+      if (agent === undefined) {
+        return c.json({ error: "Only an agent can submit a proposal" }, 403);
+      }
+      const { created, proposal } = await proposalEngine.submit(pool, ctx, agent.name, submitBody.parse(await readBody(c)));
+      return c.json(proposal, created ? 201 : 200);
+    }),
+  );
+
+  app.post("/api/v1/proposals/:id/withdraw", (c) =>
+    inCompany(c, async (ctx) => {
+      await proposalEngine.withdraw(pool, ctx, c.req.param("id"));
+      return c.json({ ok: true });
+    }),
+  );
+
+  app.post("/api/v1/proposals/:id/approve", (c) =>
+    inCompany(c, async (ctx) => {
+      const { version } = approveBody.parse(await readBody(c));
+      const outcome = await proposalEngine.approve(pool, ctx, c.req.param("id"), version);
+      return outcome.status === "approved"
+        ? c.json(toJsonSafe(outcome))
+        : c.json({ error: "The result would differ from what you saw. Nothing was saved; check the new preview", proposal: outcome.proposal }, 409);
+    }),
+  );
+
+  app.post("/api/v1/proposals/:id/reject", (c) =>
+    inCompany(c, async (ctx) => {
+      await proposalEngine.reject(pool, ctx, c.req.param("id"), rejectBody.parse(await readBody(c)).reason);
+      return c.json({ ok: true });
+    }),
+  );
 
   /* ---- Actions: each runs one command, checked against its declared permissions ---- */
   async function action<I, R>(c: AppContext, command: CommandDefinition<I, R>, params: Record<string, string>) {

@@ -33,7 +33,8 @@ export class NotSignedInError extends Error {
   }
 }
 
-function sessionHash(token: string): Buffer {
+/** The hash a member or agent operation proves its session with. */
+export function sessionHash(token: string): Buffer {
   const hash = tokenHash(token);
   if (hash === undefined) {
     throw new NotSignedInError();

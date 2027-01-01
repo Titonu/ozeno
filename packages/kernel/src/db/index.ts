@@ -1,10 +1,12 @@
 export * from "./audit.js";
 export * from "./errors.js";
+export * from "./changes.js";
 export * from "./command.js";
 export * from "./ledger.js";
 export * from "./masters.js";
 export * from "./migrate.js";
 export * from "./permissions.js";
+export * from "./proposals.js";
 export { ServerBusyError } from "./queue.js";
 export * from "./schema.js";
 export * from "./tx.js";

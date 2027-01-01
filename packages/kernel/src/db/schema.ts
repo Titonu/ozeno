@@ -9,6 +9,7 @@ import {
   customType,
   date,
   integer,
+  jsonb,
   numeric,
   pgSchema,
   primaryKey,
@@ -16,6 +17,8 @@ import {
   text,
   timestamp,
 } from "drizzle-orm/pg-core";
+import { sql } from "drizzle-orm";
+import type { RecordedChange } from "./changes.js";
 
 export const ozeno = pgSchema("ozeno");
 
@@ -150,4 +153,40 @@ export const auditEvents = ozeno.table(
     payload: text("payload"),
   },
   (t) => [primaryKey({ columns: [t.tenantId, t.companyId, t.seq] })],
+);
+
+export const proposals = ozeno.table(
+  "proposals",
+  {
+    tenantId: text("tenant_id").notNull(),
+    companyId: text("company_id").notNull(),
+    id: text("id").notNull(),
+    agentId: text("agent_id").notNull(),
+    agentName: text("agent_name").notNull(),
+    action: text("action").notNull(),
+    input: text("input").notNull(),
+    reason: text("reason"),
+    idempotencyKey: text("idempotency_key"),
+    status: text("status").notNull().default("pending"),
+    decidedBy: text("decided_by"),
+    decidedAt: timestamptz("decided_at"),
+    decisionReason: text("decision_reason"),
+    createdAt: timestamptz("created_at").notNull().defaultNow(),
+    expiresAt: timestamptz("expires_at").notNull().default(sql`now() + interval '7 days'`),
+  },
+  (t) => [primaryKey({ columns: [t.tenantId, t.companyId, t.id] })],
+);
+
+export const proposalPreviews = ozeno.table(
+  "proposal_previews",
+  {
+    tenantId: text("tenant_id").notNull(),
+    companyId: text("company_id").notNull(),
+    proposalId: text("proposal_id").notNull(),
+    version: integer("version").notNull(),
+    changes: jsonb("changes").$type<readonly RecordedChange[]>().notNull(),
+    hash: text("hash").notNull(),
+    createdAt: timestamptz("created_at").notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.tenantId, t.companyId, t.proposalId, t.version] })],
 );
