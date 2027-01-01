@@ -18,6 +18,7 @@
 - **Accounting:** invoices and bills, payments and settlements, bank statement import and reconciliation, multi-currency invoices and FX gain or loss.
 - **CRM and sales:** pipeline stages, opportunities with an audit trail of stage changes, sales orders that convert to posted invoices.
 - **Inventory and purchasing:** FIFO, average-cost and standard-cost valuation with purchase price variance, transfers, stock reservations, reorder rules, purchase orders, goods receipts, and three-way matched vendor bills.
+- **AI proposals (API only).** An owner gives an external agent a token with chosen permissions. The agent can read and propose, never write or approve. The server runs the proposed action and rolls it back to record its exact changes, a person approves them, and the server runs it again and commits only if the changes are the same. There is no screen for this yet.
 - **HTTP API:** a dashboard snapshot, four actions (advance an opportunity, invoice and post an order, receive a purchase line, match and post a bill), and a health check that reports PostgreSQL status.
 - **Web app:** a dashboard over the workspace, with the four actions.
 - **Demo data:** `seed` loads a small company through the same commands the API uses.
@@ -27,7 +28,7 @@
 - Typed RPC and OpenAPI (`oRPC`). The API is plain JSON over `Hono`.
 - A runtime MCP server. The API lists the 24 compiled MCP tool definitions; nothing serves them yet.
 - Background job queues (`PgBoss`), full-text and vector search (`tsvector`, `pgvector`).
-- AI proposals: staging agent changes in a savepoint and approving them. The pure functions exist in the kernel; there is no HTTP surface.
+- Web screens for approving proposals and managing agents. The API exists.
 - Two-factor sign-in, SSO, email password reset, custom roles, and autopilot governance.
 - HTTP routes for bank reconciliation and FX (the modules exist).
 

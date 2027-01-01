@@ -16,11 +16,11 @@
 | Runtime MCP server and generated tools | Planned (the API lists 24 compiled definitions only) |
 | Background queues (`PgBoss` / `DBOS`) | Planned |
 | `pgvector`, `tsvector` search | Planned |
-| AI proposals (savepoint staging and approval) | Planned for HTTP; pure kernel functions exist |
+| AI proposals: agent tokens, recorded previews, approval by re-running | API built (`0007_proposals.sql`, `packages/kernel/src/db/proposals.ts`); web screens planned |
 | Autopilot governance, SSO, two-factor, email delivery | Planned |
 | Drizzle-generated migrations | Not used: migrations are hand-written SQL; Drizzle is the query layer |
 
-**Security:** sign-in and role permissions are built. Not built: SSO, two-factor sign-in, email password reset, custom roles, agent API tokens, and rate limiting beyond a per-email lockout. Serve it over HTTPS and review it before any public exposure.
+**Security:** sign-in and role permissions are built. Not built: SSO, two-factor sign-in, email password reset, custom roles, and rate limiting beyond a per-email lockout. Serve it over HTTPS and review it before any public exposure.
 
 ---
 
@@ -39,10 +39,11 @@ Business modules define their rules as pure TypeScript functions and `Zenblock` 
 - **Migrations (plain SQL, `packages/kernel/migrations/`)** applied in order, each in its own transaction, with checksums. Drizzle is the query layer.
 - **Scoped transactions (`withCompanyTransaction`, `withCompanyRead`, `executeCommand`)** that set the tenant and company for row-level security and serialize writes per company.
 - **Planned:** typed RPC and OpenAPI, and generated MCP tools with permission scopes.
-- **Planned — Postgres `SAVEPOINT` Diff & Proposal Engine:**
-  - Every agentic write executes inside `BEGIN` + `SAVEPOINT dry_run`.
-  - In `Shadow Mode` / `Co-Pilot`, the kernel captures the exact `Before ↔ After` row/ledger diff + optimistic row version hash, executes `ROLLBACK TO SAVEPOINT`, and persists an immutable `AgentProposal` rendered in **Zenith Indigo** (`--oz-agent-*`).
-  - On human approval (`Cmd+Enter`) or authorized `Autopilot` policy, the kernel replays atomically and executes `COMMIT`, recorded in **Ozeno Jade** (`--oz-truth-*`) with an immutable audit hash.
+- **Postgres `SAVEPOINT` Diff & Proposal Engine** (API built; see `specs/proposals.spec.md`):
+  - An agent submits a registered action and its input. The server runs it after a `SAVEPOINT`, checks the commit-time rules, records every row change with database triggers, and rolls it back.
+  - On approval the same action runs again as the person who approved. It commits only if its changes equal the preview; otherwise nothing is saved and a new preview is shown.
+  - Any new business table needs the `record_change` trigger in its migration and a rule in `apps/server/src/tables.ts`. Tests fail without them.
+  - Planned: the web screens, in **Zenith Indigo** (`--oz-agent-*`) until the commit and **Ozeno Jade** (`--oz-truth-*`) after it, and `Autopilot`.
 - **Planned — Omnichannel Record Timeline & Message Bus (`record_messages` + `ChannelEnvelope`):** Every `Zenblock` record inherits an inline contextual thread (`Public Reply` vs. `Internal Note`) + immutable `audit_events`. External channels (Email, WhatsApp Business, Magic-Link Portal/Widget) and internal notifications (Slack/Teams) plug into one normalized bus — eliminating bloated standalone chat clones.
 
 ---

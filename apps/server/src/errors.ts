@@ -9,7 +9,16 @@ import {
   TenantIsolationError,
   UnbalancedEntryError,
 } from "@ozeno/kernel";
-import { RecordNotFoundError, ScopeError, ServerBusyError, WorkspaceNotFoundError, sqlstateOf } from "@ozeno/kernel/db";
+import {
+  EmptyProposalError,
+  ProposalConflictError,
+  RecordNotFoundError,
+  ScopeError,
+  ServerBusyError,
+  TooManyProposalsError,
+  WorkspaceNotFoundError,
+  sqlstateOf,
+} from "@ozeno/kernel/db";
 import { NotSignedInError } from "./auth.js";
 import { PasswordPolicyError, UnsupportedPasswordParamsError } from "./password.js";
 import {
@@ -82,6 +91,9 @@ export function mapDomainError(c: Context, err: unknown, report: (err: unknown) 
   if (err instanceof RecordNotFoundError) {
     return c.json({ error: err.message }, 404);
   }
+  if (err instanceof TooManyProposalsError) {
+    return c.json({ error: err.message }, 429);
+  }
   if (err instanceof PasswordPolicyError || err instanceof UnsupportedPasswordParamsError) {
     return c.json({ error: err.message }, 400);
   }
@@ -105,7 +117,8 @@ export function mapDomainError(c: Context, err: unknown, report: (err: unknown) 
     err instanceof InvalidInvoiceStateError ||
     err instanceof InvalidSalesOrderStateError ||
     err instanceof InvalidPurchaseOrderStateError ||
-    err instanceof SubledgerError
+    err instanceof SubledgerError ||
+    err instanceof ProposalConflictError
   ) {
     return c.json({ error: err.message }, 409);
   }
@@ -115,7 +128,8 @@ export function mapDomainError(c: Context, err: unknown, report: (err: unknown) 
     err instanceof OverpaymentError ||
     err instanceof InsufficientStockError ||
     err instanceof PeriodClosedError ||
-    err instanceof UnbalancedEntryError
+    err instanceof UnbalancedEntryError ||
+    err instanceof EmptyProposalError
   ) {
     return c.json({ error: err.message }, 422);
   }
