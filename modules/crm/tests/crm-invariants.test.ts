@@ -29,7 +29,6 @@ import {
   registerPipelineStage,
   SalesOrderError,
   sendSalesOrder,
-  stageSalesOrderProposal,
   type Opportunity,
   type SalesOrder,
   type SalesOrderLine,
@@ -489,36 +488,6 @@ describe("I-CRM-04: Zero-Drift Order-to-Invoice Bridge (@ozeno/accounting)", () 
       ),
       { numRuns: 1000 },
     );
-  });
-});
-
-describe("I-CRM-05: AI Co-Pilot / Shadow Staging (SAVEPOINT Contract)", () => {
-  it("rolls back shadow/copilot quote proposals to Zenith Indigo and commits autopilot to Ozeno Jade", () => {
-    const draft = makeOrder([
-      {
-        description: "Onboarding Pack",
-        quantity: "1",
-        unitPrice: createMoney(25_000n, USD, 2),
-        discountBps: 0,
-        taxRateBps: 0,
-        revenueAccountId: "4000-rev",
-      },
-    ]);
-
-    const copilot = stageSalesOrderProposal(draft, "copilot", "agent-sales", "Send Q2 quote");
-    expect(copilot.rolledBack).toBe(true);
-    expect(copilot.proposal.status).toBe("pending");
-    expect(copilot.proposal.epistemicState).toBe("zenith_indigo");
-
-    const autopilot = stageSalesOrderProposal(
-      draft,
-      "autopilot",
-      "agent-sales",
-      "Auto-confirm standard quote",
-    );
-    expect(autopilot.rolledBack).toBe(false);
-    expect(autopilot.proposal.status).toBe("committed");
-    expect(autopilot.proposal.epistemicState).toBe("ozeno_jade");
   });
 });
 

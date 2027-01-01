@@ -11,15 +11,12 @@ import {
   createMoney,
   CurrencyMismatchError,
   InvalidMoneyError,
-  runInSavepointSandbox,
   toDecimalString,
   validateAndPostEntry,
   type CurrencyCode,
   type DecimalString,
-  type ExecutionMode,
   type JournalEntry,
   type Money,
-  type SandboxResult,
   type ZenblockDefinition,
 } from "@ozeno/kernel";
 import { PeriodClosedError, type FiscalPeriod } from "@ozeno/accounting";
@@ -232,15 +229,6 @@ export interface ReplenishmentSuggestion {
   readonly preferredVendorPartyId?: string;
 }
 
-export interface ReplenishmentProposalState extends Record<string, unknown> {
-  readonly ruleId: string;
-  readonly productId: string;
-  readonly locationId: string;
-  readonly suggestedQty: DecimalString;
-  readonly approved: boolean;
-  readonly preferredVendorPartyId?: string;
-}
-
 export interface InventoryState {
   readonly products: readonly Product[];
   readonly locations: readonly StockLocation[];
@@ -262,14 +250,6 @@ export interface PostStockMoveResult {
   readonly move: StockMove;
   readonly valuationAmount?: Money;
   readonly entry?: JournalEntry;
-}
-
-export interface InventoryAdjustmentProposalState extends Record<string, unknown> {
-  readonly productId: string;
-  readonly locationId: string;
-  readonly currentOnHand: DecimalString;
-  readonly countedQty: DecimalString;
-  readonly reason: string;
 }
 
 /* -------------------------------------------------------------------------- */
@@ -1550,7 +1530,7 @@ export function postStockMoveWithValuation(
           remainingValue: createMoney(
             layerRemainingValMinor - consumedValueMinor,
             valuationCurrency,
-            valuationScale!,
+            valuationScale,
           ),
         }),
       );
@@ -2100,96 +2080,6 @@ export function evaluateReorderRules(
   }
 
   return Object.freeze(suggestions);
-}
-
-export function stageReplenishmentProposal(
-  suggestion: ReplenishmentSuggestion,
-  mode: ExecutionMode,
-  actorId: string,
-): SandboxResult<ReplenishmentProposalState> {
-  if (
-    suggestion.ruleId.trim().length === 0 ||
-    suggestion.productId.trim().length === 0 ||
-    suggestion.locationId.trim().length === 0 ||
-    actorId.trim().length === 0
-  ) {
-    throw new ReorderRuleError(
-      "ruleId, productId, locationId, and actorId must be non-empty",
-    );
-  }
-  const normalizedQty = formatDecimalString(
-    parsePositiveQuantity(suggestion.suggestedQty, "suggestedQty", ReorderRuleError),
-  );
-
-  let normalizedVendor: string | undefined;
-  if (suggestion.preferredVendorPartyId !== undefined) {
-    const trimmedVendor = suggestion.preferredVendorPartyId.trim();
-    if (trimmedVendor.length === 0) {
-      throw new ReorderRuleError(
-        "preferredVendorPartyId must be non-empty when provided",
-      );
-    }
-    normalizedVendor = trimmedVendor;
-  }
-
-  const before: ReplenishmentProposalState = {
-    ruleId: suggestion.ruleId,
-    productId: suggestion.productId,
-    locationId: suggestion.locationId,
-    suggestedQty: normalizedQty,
-    approved: false,
-    ...(normalizedVendor !== undefined
-      ? { preferredVendorPartyId: normalizedVendor }
-      : {}),
-  };
-
-  return runInSavepointSandbox(before, mode, actorId, (draft) => ({
-    ...draft,
-    approved: true,
-  }));
-}
-
-/* -------------------------------------------------------------------------- */
-/* AI Co-Pilot / Shadow Cycle-Count Staging (SAVEPOINT Contract)              */
-/* -------------------------------------------------------------------------- */
-
-export function stageInventoryAdjustmentProposal(
-  currentState: InventoryAdjustmentProposalState,
-  countedQty: DecimalString,
-  reason: string,
-  mode: ExecutionMode,
-  actorId: string,
-): SandboxResult<InventoryAdjustmentProposalState> {
-  if (
-    currentState.productId.trim().length === 0 ||
-    currentState.locationId.trim().length === 0 ||
-    actorId.trim().length === 0 ||
-    reason.trim().length === 0
-  ) {
-    throw new StockMoveError(
-      "productId, locationId, actorId, and reason must be non-empty",
-    );
-  }
-  const normalizedOnHand = formatDecimalString(
-    parseNonNegativeQuantity(currentState.currentOnHand, "currentOnHand", StockMoveError),
-  );
-  const normalizedCounted = formatDecimalString(
-    parseNonNegativeQuantity(countedQty, "countedQty", StockMoveError),
-  );
-
-  const before: InventoryAdjustmentProposalState = {
-    productId: currentState.productId,
-    locationId: currentState.locationId,
-    currentOnHand: normalizedOnHand,
-    countedQty: normalizedOnHand,
-    reason: "",
-  };
-
-  return runInSavepointSandbox(before, mode, actorId, (draft) => ({
-    ...draft,
-    countedQty: normalizedCounted,
-    reason: reason.trim(),
-  }));
 }
 
 /* -------------------------------------------------------------------------- */

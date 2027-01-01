@@ -2,7 +2,7 @@ import { parseArgs } from "node:util";
 import process, { env, stderr, stdin, stdout } from "node:process";
 import { sql } from "drizzle-orm";
 import type { Pool, PoolClient } from "pg";
-import type { CurrencyCode, SecurityContext } from "@ozeno/kernel";
+import type { SecurityContext } from "@ozeno/kernel";
 import { createCompany, getCompany, withCompanyTransaction, WorkspaceNotFoundError, type OzenoDb } from "@ozeno/kernel/db";
 import { assertNewPassword, hashNewPassword } from "./password.js";
 import { openPool } from "./pool.js";
@@ -94,7 +94,6 @@ async function createCompanyCommand(client: Pool, values: Record<string, string 
     companyId,
     actorType: "system",
     actorId: "admin-cli",
-    grantedPermissions: new Map(),
   };
   const existing = await lookupUser(client, email);
   const password = existing === undefined ? await readPassword() : undefined;
@@ -113,7 +112,7 @@ async function createCompanyCommand(client: Pool, values: Record<string, string 
     if (companyExists) {
       throw new Error("Company already exists");
     }
-    await createCompany(db, ctx, { name, functionalCurrency: currency as CurrencyCode, scale });
+    await createCompany(db, ctx, { name, functionalCurrency: currency, scale });
 
     const userId = await ensureUser(db, email, record);
     await db.execute(sql`INSERT INTO ozeno_auth.memberships (user_id, tenant_id, company_id, role) VALUES (${userId}, ${tenantId}, ${companyId}, 'owner')`);

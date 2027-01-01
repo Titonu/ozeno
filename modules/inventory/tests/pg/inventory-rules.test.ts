@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { PoolClient } from "pg";
-import { createMoney, type CurrencyCode, type SecurityContext } from "@ozeno/kernel";
+import { createMoney, type SecurityContext } from "@ozeno/kernel";
 import {
   createLocation,
   loadInventoryState,
@@ -20,7 +20,6 @@ import {
   rawTx,
   receipt,
   tx,
-  usd,
   createTestDatabase,
   disposeTestDatabase,
   type TestDatabase,
@@ -176,7 +175,7 @@ describe("inventory settings and ledger contracts", () => {
   it("values a move in the functional currency only", async () => {
     const ctx = await freshInventory(test);
     await addProduct(test, ctx, "fx", "fifo");
-    const eur = createMoney(500n, "EUR" as CurrencyCode, 2);
+    const eur = createMoney(500n, "EUR", 2);
     await expect(
       tx(test, ctx, (db) => postStockMove(db, ctx, { ...receipt("fx-in", "fx", "10", 500n, "2026-03-01"), unitCost: eur })),
     ).rejects.toThrow(/functional currency|USD|only/);

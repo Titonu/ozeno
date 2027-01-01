@@ -13,14 +13,11 @@ import {
   createMoney,
   CurrencyMismatchError,
   InvalidMoneyError,
-  runInSavepointSandbox,
   toDecimalString,
   type CurrencyCode,
   type DecimalString,
-  type ExecutionMode,
   type JournalEntry,
   type Money,
-  type SandboxResult,
   type ZenblockDefinition,
 } from "@ozeno/kernel";
 import type { FiscalPeriod, Invoice, InvoiceLine } from "@ozeno/accounting";
@@ -160,13 +157,6 @@ export interface ThreeWayMatchResult {
   readonly status: LineMatchStatus;
   readonly totalPriceVariance: Money;
   readonly lineResults: readonly LineMatchResult[];
-}
-
-export interface PurchaseOrderProposalState extends Record<string, unknown> {
-  readonly poId: string;
-  readonly status: PurchaseOrderStatus;
-  readonly grandTotalMinor: string;
-  readonly summary: string;
 }
 
 /* -------------------------------------------------------------------------- */
@@ -824,45 +814,6 @@ export function createMatchedVendorBill(
     draftBill,
     match,
   });
-}
-
-/* -------------------------------------------------------------------------- */
-/* AI Co-Pilot / Shadow PO Staging (SAVEPOINT Contract)                       */
-/* -------------------------------------------------------------------------- */
-
-export function stagePurchaseOrderProposal(
-  order: PurchaseOrder,
-  mode: ExecutionMode,
-  actorId: string,
-  summary: string,
-): SandboxResult<PurchaseOrderProposalState> {
-  validatePoMetadata(order);
-  if (order.status !== "rfq" && order.status !== "sent") {
-    throw new InvalidPurchaseOrderStateError(
-      `Only rfq or sent orders can be staged (current status: "${order.status}")`,
-    );
-  }
-  if (actorId.trim().length === 0 || summary.trim().length === 0) {
-    throw new PurchaseOrderError("actorId and summary must be non-empty");
-  }
-
-  const totals = computePurchaseOrderTotals(order.lines, order.currency, order.scale);
-  if (totals.grandTotal.minorUnits <= 0n) {
-    throw new PurchaseOrderError(`Purchase order "${order.id}" grand total must be strictly positive`);
-  }
-
-  const currentState: PurchaseOrderProposalState = {
-    poId: order.id,
-    status: order.status,
-    grandTotalMinor: totals.grandTotal.minorUnits.toString(),
-    summary: "",
-  };
-
-  return runInSavepointSandbox(currentState, mode, actorId, (draft) => ({
-    ...draft,
-    status: order.status === "rfq" ? "sent" : "confirmed",
-    summary: summary.trim(),
-  }));
 }
 
 /* -------------------------------------------------------------------------- */

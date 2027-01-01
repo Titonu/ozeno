@@ -11,12 +11,9 @@ import {
   addMoney,
   createMoney,
   CurrencyMismatchError,
-  runInSavepointSandbox,
   subtractMoney,
   type CurrencyCode,
-  type ExecutionMode,
   type Money,
-  type SandboxResult,
   type ZenblockDefinition,
 } from "@ozeno/kernel";
 import type { Invoice, InvoiceLine } from "@ozeno/accounting";
@@ -157,13 +154,6 @@ export interface SalesOrderTotals {
   readonly lineNetSubtotals: readonly Money[];
   readonly lineDiscounts: readonly Money[];
   readonly lineTaxes: readonly Money[];
-}
-
-export interface SalesOrderProposalState extends Record<string, unknown> {
-  readonly orderId: string;
-  readonly status: SalesOrderStatus;
-  readonly grandTotalMinor: string;
-  readonly summary: string;
 }
 
 /* -------------------------------------------------------------------------- */
@@ -575,7 +565,6 @@ export function computeSalesOrderTotals(
 
   let grossMinor = 0n;
   let discountMinor = 0n;
-  let netMinor = 0n;
   let taxMinor = 0n;
 
   const lineNetSubtotals: Money[] = [];
@@ -623,7 +612,6 @@ export function computeSalesOrderTotals(
 
     grossMinor += lineGrossMinor;
     discountMinor += lineDiscountMinor;
-    netMinor += lineNetMinor;
     taxMinor += lineTaxMinor;
 
     lineDiscounts.push(createMoney(lineDiscountMinor, currency, scale));
@@ -798,45 +786,6 @@ export function convertOrderToDraftInvoice(
   });
 
   return Object.freeze({ order: invoicedOrder, draftInvoice });
-}
-
-/* -------------------------------------------------------------------------- */
-/* AI Co-Pilot / Shadow Staging (SAVEPOINT Contract)                          */
-/* -------------------------------------------------------------------------- */
-
-export function stageSalesOrderProposal(
-  order: SalesOrder,
-  mode: ExecutionMode,
-  actorId: string,
-  summary: string,
-): SandboxResult<SalesOrderProposalState> {
-  validateOrderMetadata(order);
-  if (order.status !== "draft" && order.status !== "sent") {
-    throw new InvalidSalesOrderStateError(
-      `Only draft or sent orders can be staged (current status: "${order.status}")`,
-    );
-  }
-  if (actorId.trim().length === 0 || summary.trim().length === 0) {
-    throw new SalesOrderError("actorId and summary must be non-empty");
-  }
-
-  const totals = computeSalesOrderTotals(order.lines, order.currency, order.scale);
-  if (totals.grandTotal.minorUnits <= 0n) {
-    throw new SalesOrderError(`Sales order "${order.id}" grand total must be strictly positive`);
-  }
-
-  const currentState: SalesOrderProposalState = {
-    orderId: order.id,
-    status: order.status,
-    grandTotalMinor: totals.grandTotal.minorUnits.toString(),
-    summary: "",
-  };
-
-  return runInSavepointSandbox(currentState, mode, actorId, (draft) => ({
-    ...draft,
-    status: order.status === "draft" ? "sent" : "confirmed",
-    summary: summary.trim(),
-  }));
 }
 
 /* -------------------------------------------------------------------------- */

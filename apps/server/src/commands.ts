@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import type { Invoice } from "@ozeno/accounting";
-import { createMoney, toDecimalString, type DecimalString } from "@ozeno/kernel";
+import { createMoney, toDecimalString } from "@ozeno/kernel";
 import {
   defineCommand,
   loadJournalEntry,
@@ -169,7 +169,7 @@ export const billAndPostOrder = defineCommand({
       ...(input.dueDate === undefined ? {} : { dueDate: input.dueDate }),
       lines: input.lines.map((line) => ({
         lineId: line.lineId,
-        billedQty: toDecimalString(line.billedQty) as DecimalString,
+        billedQty: toDecimalString(line.billedQty),
         billedUnitPrice: createMoney(BigInt(line.billedUnitPriceMinor), ledger.functionalCurrency, ledger.scale),
       })),
     });

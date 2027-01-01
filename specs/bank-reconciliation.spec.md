@@ -13,7 +13,7 @@
 1. **Pure CSV Statement Parser** — parses RFC-style quoted CSV rows and signed decimal strings via `@ozeno/kernel` `parseMoney` (zero `parseFloat`, zero XML/OFX dependency bloat).
 2. **Statement Balance & Deduplication** — enforces `openingBalance + SUM(lines) === closingBalance` and deduplicates re-imports using `externalTxId` (or deterministic fingerprint hash).
 3. **Deterministic Matching & 1:Many Batch / Bank-Fee Variance Reconciliation** — ranks open invoices/bills by direction, tenant/company, and remaining balance; reconciles single or batch invoices with optional fee/write-off variance into one balanced `JournalEntry`.
-4. **AI `Co-Pilot` / `Shadow` Staging** — stages proposed matches via `@ozeno/kernel`'s `runInSavepointSandbox` (**Zenith Indigo** pending proposal with `expectedVersionHash`; **Ozeno Jade** on `autopilot` / approval).
+4. **AI `Co-Pilot` / `Shadow` Staging** — stages proposed matches via `@ozeno/kernel`'s `runInSavepointSandbox` (**Zenith Indigo** pending proposal with `expectedVersionHash`; **Ozeno Jade** on `autopilot` / approval). **Replaced (2027-01-02, [hardening](./hardening.spec.md) section 8):** `stageBankReconciliationProposal` was removed.
 5. **Direct Booking (Non-Invoice Lines)** — books bank fees, interest, or transfers directly against a counterpart CoA account.
 6. **Idempotent Reconcile & Immutable Unreconcile** — rejects double-reconciling and reverses matches using `reverseJournalEntry` (never deletes ledger rows).
 7. **Fiscal Period Lock, Currency Safety & `MCP` Zenblock** — enforces fail-closed period locks (`"open" | "closed"`), rejects currency/scale mismatch, and exposes `accounting_bank_reconciliation.{query,simulate,propose,audit}`.
@@ -56,7 +56,7 @@
   - Updates each invoice's `amountPaid` / `status` (`"partially_paid"` | `"paid"`) and marks `line.status = "reconciled"`.
 - **`reconcileBankLineDirect(line, counterpartAccountId, periods, entryId, memo?)`** — **I-REC-04:** posts balanced 2-line entry between `line.bankAccountId` and `counterpartAccountId` and marks `line.status = "reconciled"`.
 - **`unreconcileBankLine(line, originalEntry, reversalEntryId, periods, reversalDate)`** — **I-REC-05:** checks `line.status === "reconciled"`, checks `originalEntry.id === line.reconciledEntryId`, enforces open fiscal period on `reversalDate`, creates reversal via `reverseJournalEntry`, and returns `line` reset to `"unmatched"` (without deleting the original entry).
-- **`stageBankReconciliationProposal(line, mode, actorId, targetSummary)`** — **I-REC-03:** wraps `runInSavepointSandbox`: `"shadow"`/`"copilot"` roll back (`rolledBack: true`, `pending` / `zenith_indigo`), `"autopilot"` commits (`rolledBack: false`, `committed` / `ozeno_jade`).
+- **`stageBankReconciliationProposal(line, mode, actorId, targetSummary)`** — **I-REC-03:** wraps `runInSavepointSandbox`: `"shadow"`/`"copilot"` roll back (`rolledBack: true`, `pending` / `zenith_indigo`), `"autopilot"` commits (`rolledBack: false`, `committed` / `ozeno_jade`). **Replaced (2027-01-02, [hardening](./hardening.spec.md) section 8):** `stageBankReconciliationProposal` was removed.
 - **Period Lock, Currency Safety & `MCP` — I-REC-06:** all posting/unreconciling operations fail closed on closed fiscal periods (`PeriodClosedError`) and mismatched currencies/scales (`CurrencyMismatchError`). Exports `ACCOUNTING_BANK_RECON_ZENBLOCK` (`accounting_bank_reconciliation.{query,simulate,propose,audit}`).
 
 ---

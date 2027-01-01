@@ -10,7 +10,6 @@ function contextWith(...granted: Permission[]): AuthorizedContext {
     companyId: "company-a",
     actorType: "human",
     actorId: "user-1",
-    grantedPermissions: new Map(),
     permissions: new Set(granted),
   };
 }

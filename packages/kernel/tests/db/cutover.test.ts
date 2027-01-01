@@ -101,7 +101,7 @@ describe("0006_hardening: a database with old audit events keeps them valid", ()
       );
       await pool.query(await readFile(new URL("0006_hardening.sql", dir), "utf8"));
 
-      const ctx = { tenantId: "t", companyId: "c", actorType: "human", actorId: "user-1", grantedPermissions: new Map() } as const;
+      const ctx = { tenantId: "t", companyId: "c", actorType: "human", actorId: "user-1" } as const;
       await withCompanyTransaction(pool, ctx, (db) => createAccount(db, ctx, { id: "cash", code: "1000", name: "Cash", type: "asset" }));
       const chain = await withCompanyTransaction(pool, ctx, (db) => loadAuditChain(db, ctx));
       expect(chain.map((event) => event.format)).toEqual([1, 2]);

@@ -30,13 +30,13 @@ afterAll(async () => {
   await disposeTestDatabase(test);
 }, 120_000);
 
-const usd = (minor: bigint) => createMoney(minor, "USD" as CurrencyCode, 2);
+const usd = (minor: bigint) => createMoney(minor, "USD", 2);
 const REVENUE = "sales-revenue";
 
 /** A functional USD company with revenue, receivables, party, pipeline and posting settings. */
 async function freshCrm(): Promise<SecurityContext> {
   const hex = randomBytes(6).toString("hex");
-  const ctx: SecurityContext = { tenantId: `t-${hex}`, companyId: `c-${hex}`, actorType: "human", actorId: `actor-${hex}`, grantedPermissions: new Map() };
+  const ctx: SecurityContext = { tenantId: `t-${hex}`, companyId: `c-${hex}`, actorType: "human", actorId: `actor-${hex}` };
   await tx(test, ctx, async (db) => {
     await createCompany(db, ctx, { name: "CRM Co", functionalCurrency: "USD", scale: 2 });
     await createAccount(db, ctx, { id: "ar", code: "1100", name: "Receivables", type: "asset" });

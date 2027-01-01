@@ -26,7 +26,6 @@ import {
   type DocumentDirection,
   type ExchangeRate,
   type FiscalPeriod,
-  type ForeignSettlementRecord,
   type FxPostingAccounts,
   type Invoice,
   type InvoiceSettlement,
@@ -505,7 +504,7 @@ describe("accounting settlements: foreign-currency reversal records", () => {
     const { first, second } = twoSettlements();
     const reversed = reverseForeignSettlement(
       second.position,
-      second.settlement as ForeignSettlementRecord,
+      second.settlement,
       second.entry,
       "je-fxr-s2-rev",
       OPEN,
@@ -524,7 +523,7 @@ describe("accounting settlements: foreign-currency reversal records", () => {
     const { second } = twoSettlements();
     const once = reverseForeignSettlement(
       second.position,
-      second.settlement as ForeignSettlementRecord,
+      second.settlement,
       second.entry,
       "je-fxr-once",
       OPEN,
@@ -533,7 +532,7 @@ describe("accounting settlements: foreign-currency reversal records", () => {
     expect(() =>
       reverseForeignSettlement(
         once.position,
-        second.settlement as ForeignSettlementRecord,
+        second.settlement,
         second.entry,
         "je-fxr-twice",
         OPEN,
@@ -547,7 +546,7 @@ describe("accounting settlements: foreign-currency reversal records", () => {
     expect(() =>
       reverseForeignSettlement(
         second.position,
-        second.settlement as ForeignSettlementRecord,
+        second.settlement,
         second.entry,
         "je-fxr-early",
         OPEN,
@@ -562,7 +561,7 @@ describe("accounting settlements: foreign-currency reversal records", () => {
     const legacyPosition = { ...second.position, invoice: bareInvoice };
     const reversed = reverseForeignSettlement(
       legacyPosition,
-      second.settlement as ForeignSettlementRecord,
+      second.settlement,
       second.entry,
       "je-fxr-legacy",
       OPEN,

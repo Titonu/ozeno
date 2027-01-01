@@ -6,7 +6,7 @@
  * fail-closed ACL/RLS, SAVEPOINT dry-run staging, tamper-evident audit chain.
  */
 
-import { createHash, randomUUID } from "node:crypto";
+import { createHash } from "node:crypto";
 import { Decimal } from "decimal.js";
 import type { z } from "zod";
 
@@ -424,16 +424,6 @@ export function reverseJournalEntry(
 /* 2.3 Layer 0 ACL / RLS & agent_principal                                    */
 /* -------------------------------------------------------------------------- */
 
-export type PermissionAction =
-  | "read"
-  | "create"
-  | "update"
-  | "delete"
-  | "approve"
-  | "simulate"
-  | "propose"
-  | "audit";
-
 export interface SecurityContext {
   readonly tenantId: string;
   readonly companyId: string;
@@ -442,12 +432,6 @@ export interface SecurityContext {
   readonly actorId: string;
   /** The agent behind the action, when there is one. */
   readonly agentId?: string;
-  readonly grantedPermissions: ReadonlyMap<string, ReadonlySet<PermissionAction>>;
-}
-
-export interface AgentManifest {
-  readonly agentId: string;
-  readonly allowedPermissions: ReadonlyMap<string, ReadonlySet<PermissionAction>>;
 }
 
 export class TenantIsolationError extends Error {
@@ -462,46 +446,6 @@ export class PermissionDeniedError extends Error {
     super(message);
     this.name = "PermissionDeniedError";
   }
-}
-
-export function deriveAgentContext(
-  human: SecurityContext,
-  manifest: AgentManifest,
-): SecurityContext {
-  const intersected = new Map<string, ReadonlySet<PermissionAction>>();
-
-  for (const [resource, agentActions] of manifest.allowedPermissions.entries()) {
-    const humanActions = human.grantedPermissions.get(resource);
-    if (!humanActions) {
-      continue;
-    }
-    const allowed = new Set<PermissionAction>();
-    for (const action of agentActions) {
-      if (humanActions.has(action)) {
-        allowed.add(action);
-      }
-    }
-    if (allowed.size > 0) {
-      intersected.set(resource, allowed);
-    }
-  }
-
-  return Object.freeze({
-    tenantId: human.tenantId,
-    companyId: human.companyId,
-    actorType: "agent" as const,
-    actorId: manifest.agentId,
-    grantedPermissions: intersected,
-  });
-}
-
-export function hasPermission(
-  ctx: SecurityContext,
-  resource: string,
-  action: PermissionAction,
-): boolean {
-  const actions = ctx.grantedPermissions.get(resource);
-  return actions ? actions.has(action) : false;
 }
 
 export function assertTenantScope(
@@ -526,108 +470,18 @@ export function assertTenantScope(
 }
 
 /* -------------------------------------------------------------------------- */
-/* 2.4 Postgres SAVEPOINT Diff & AgentProposal Sandbox                        */
-/* -------------------------------------------------------------------------- */
-
-export type ExecutionMode = "shadow" | "copilot" | "autopilot";
-
-export interface AgentProposal<T = Record<string, unknown>> {
-  readonly id: string;
-  readonly mode: ExecutionMode;
-  readonly status: "pending" | "committed" | "rejected";
-  readonly epistemicState: "zenith_indigo" | "ozeno_jade";
-  readonly before: T;
-  readonly after: T;
-  readonly expectedVersionHash: string;
-  readonly actorId: string;
-}
-
-export class OptimisticLockError extends Error {
-  constructor(message = "Record version hash mismatch") {
-    super(message);
-    this.name = "OptimisticLockError";
-  }
-}
-
-export class ProposalStateError extends Error {
-  constructor(message = "Proposal cannot transition from its current state") {
-    super(message);
-    this.name = "ProposalStateError";
-  }
-}
-
-export interface SandboxResult<T> {
-  readonly state: T;
-  readonly proposal: AgentProposal<T>;
-  readonly rolledBack: boolean;
-}
-
-export function computeVersionHash(state: Record<string, unknown>): string {
-  return sha256(canonicalJson(state));
-}
-
-export function runInSavepointSandbox<T extends Record<string, unknown>>(
-  currentState: T,
-  mode: ExecutionMode,
-  actorId: string,
-  mutate: (draft: T) => T,
-): SandboxResult<T> {
-  const before = structuredClone(currentState);
-  const expectedVersionHash = computeVersionHash(before);
-  const draft = structuredClone(currentState);
-
-  // If mutate throws, original currentState remains completely untouched (SAVEPOINT rollback).
-  const after = structuredClone(mutate(draft));
-
-  const isAutopilot = mode === "autopilot";
-  const proposal: AgentProposal<T> = Object.freeze({
-    id: randomUUID(),
-    mode,
-    status: isAutopilot ? "committed" : "pending",
-    epistemicState: isAutopilot ? "ozeno_jade" : "zenith_indigo",
-    before,
-    after,
-    expectedVersionHash,
-    actorId,
-  });
-
-  return Object.freeze({
-    state: isAutopilot ? after : before,
-    proposal,
-    rolledBack: !isAutopilot,
-  });
-}
-
-export function approveProposal<T extends Record<string, unknown>>(
-  currentState: T,
-  proposal: AgentProposal<T>,
-): { readonly state: T; readonly proposal: AgentProposal<T> } {
-  if (proposal.status !== "pending") {
-    throw new ProposalStateError(
-      `Cannot approve proposal in status "${proposal.status}"`,
-    );
-  }
-
-  const currentHash = computeVersionHash(currentState);
-  if (currentHash !== proposal.expectedVersionHash) {
-    throw new OptimisticLockError(
-      `Expected version hash ${proposal.expectedVersionHash}, got ${currentHash}`,
-    );
-  }
-
-  return Object.freeze({
-    state: structuredClone(proposal.after),
-    proposal: Object.freeze({
-      ...proposal,
-      status: "committed" as const,
-      epistemicState: "ozeno_jade" as const,
-    }),
-  });
-}
-
-/* -------------------------------------------------------------------------- */
 /* 2.5 Declarative Zenblock Registry & MCP Tool Compiler                      */
 /* -------------------------------------------------------------------------- */
+
+export type PermissionAction =
+  | "read"
+  | "create"
+  | "update"
+  | "delete"
+  | "approve"
+  | "simulate"
+  | "propose"
+  | "audit";
 
 export interface ZenblockDefinition<S extends z.ZodRawShape = z.ZodRawShape> {
   readonly name: string;
@@ -673,21 +527,6 @@ export function compileZenblockMcpTools(
   }
 
   return Object.freeze(tools);
-}
-
-export function invokeMcpTool<TOutput>(
-  ctx: SecurityContext,
-  tool: CompiledMcpTool,
-  input: unknown,
-  execute: (parsed: unknown) => TOutput,
-): TOutput {
-  if (!hasPermission(ctx, tool.resource, tool.requiredAction)) {
-    throw new PermissionDeniedError(
-      `Actor ${ctx.actorId} lacks "${tool.requiredAction}" permission on "${tool.resource}"`,
-    );
-  }
-  const parsed = tool.inputSchema.parse(input);
-  return execute(parsed);
 }
 
 /* -------------------------------------------------------------------------- */

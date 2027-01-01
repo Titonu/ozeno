@@ -25,7 +25,6 @@ import {
   releaseReservation,
   reserveStock,
   resolveLocationHierarchy,
-  stageInventoryAdjustmentProposal,
   StockMoveError,
   type InventoryState,
   type InventoryValuationAccounts,
@@ -500,38 +499,8 @@ describe("I-INV-05: Serial/Lot Tracking & Closed Fiscal Period Lock", () => {
   });
 });
 
-describe("I-INV-06: AI Co-Pilot Cycle-Count Staging & MCP Zenblock", () => {
-  it("stages cycle-count adjustments via SAVEPOINT and compiles inventory MCP tools", () => {
-    const baseState = {
-      productId: "prod-widget",
-      locationId: "loc-wh-a",
-      currentOnHand: toDecimalString("10"),
-      countedQty: toDecimalString("10"),
-      reason: "",
-    };
-
-    const copilot = stageInventoryAdjustmentProposal(
-      baseState,
-      toDecimalString("8"),
-      "Cycle count shrinkage",
-      "copilot",
-      "agent-wh",
-    );
-    expect(copilot.rolledBack).toBe(true);
-    expect(copilot.proposal.status).toBe("pending");
-    expect(copilot.proposal.epistemicState).toBe("zenith_indigo");
-
-    const autopilot = stageInventoryAdjustmentProposal(
-      baseState,
-      toDecimalString("8"),
-      "Auto-approved variance within threshold",
-      "autopilot",
-      "agent-wh",
-    );
-    expect(autopilot.rolledBack).toBe(false);
-    expect(autopilot.proposal.status).toBe("committed");
-    expect(autopilot.proposal.epistemicState).toBe("ozeno_jade");
-
+describe("I-INV-06: MCP Zenblock", () => {
+  it("compiles inventory MCP tools", () => {
     const tools = compileZenblockMcpTools(INVENTORY_ZENBLOCK);
     expect(tools.map((t) => t.name)).toEqual([
       "inventory.query",

@@ -27,13 +27,13 @@ afterAll(async () => {
   await disposeTestDatabase(test);
 }, 120_000);
 
-const usd = (minor: bigint) => createMoney(minor, "USD" as CurrencyCode, 2);
+const usd = (minor: bigint) => createMoney(minor, "USD", 2);
 const EXPENSE = "purchases";
 
 /** A functional USD company with purchasing accounts, locations, parties and one product. */
 async function freshPurchasing(): Promise<SecurityContext> {
   const hex = randomBytes(6).toString("hex");
-  const ctx: SecurityContext = { tenantId: `t-${hex}`, companyId: `c-${hex}`, actorType: "human", actorId: `actor-${hex}`, grantedPermissions: new Map() };
+  const ctx: SecurityContext = { tenantId: `t-${hex}`, companyId: `c-${hex}`, actorType: "human", actorId: `actor-${hex}` };
   await tx(test, ctx, async (db) => {
     await createCompany(db, ctx, { name: "Purchase Co", functionalCurrency: "USD", scale: 2 });
     await createAccount(db, ctx, { id: "inv", code: "1300", name: "Inventory", type: "asset" });

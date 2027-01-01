@@ -39,7 +39,6 @@ const demoCtx: SecurityContext = {
   companyId: DEMO_COMPANY_ID,
   actorType: "human",
   actorId: "system-seed",
-  grantedPermissions: new Map(),
 };
 
 describe("demo seed reproduces the pre-cutover ledger", () => {

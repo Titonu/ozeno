@@ -1,10 +1,9 @@
 import { and, asc, eq } from "drizzle-orm";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
-import { createMoney, trimDecimalZeros, type CurrencyCode, type Money, type SecurityContext } from "@ozeno/kernel";
+import { createMoney, trimDecimalZeros, type CurrencyCode, type SecurityContext } from "@ozeno/kernel";
 import { toMinorUnits, type OzenoDb } from "@ozeno/kernel/db";
 import type { Opportunity, PipelineStageDefinition, SalesOrder, SalesOrderLine, StageTransitionEvent } from "../index.js";
 import { opportunities, pipelineStages, salesOrderLines, salesOrders, stageEvents } from "./tables.js";
-import { CrmStoreError } from "./errors.js";
 import { RecordNotFoundError } from "@ozeno/kernel/db";
 
 type Scope = Pick<SecurityContext, "tenantId" | "companyId">;
@@ -63,7 +62,7 @@ export async function loadSalesOrder(db: OzenoDb, ctx: Scope, id: string): Promi
   const mapped: SalesOrderLine[] = lines.map((line) => ({
     description: line.description,
     quantity: trimDecimalZeros(line.quantity),
-    unitPrice: createMoney(toMinorUnits(line.unitPrice, scale), currency, scale) as Money,
+    unitPrice: createMoney(toMinorUnits(line.unitPrice, scale), currency, scale),
     discountBps: line.discountBps,
     taxRateBps: line.taxRateBps,
     revenueAccountId: line.revenueAccountId,

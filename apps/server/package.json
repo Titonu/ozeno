@@ -18,7 +18,7 @@
     "admin": "tsx src/admin.ts"
   },
   "dependencies": {
-    "@hono/node-server": "^1.14.0",
+    "@hono/node-server": "^2.2.0",
     "@ozeno/accounting": "workspace:*",
     "@ozeno/crm": "workspace:*",
     "@ozeno/inventory": "workspace:*",
@@ -27,7 +27,7 @@
     "drizzle-orm": "0.45.4",
     "hono": "^4.7.0",
     "pg": "^8.14.0",
-    "zod": "^3.24.0"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",
@@ -35,6 +35,6 @@
     "fast-check": "^3.23.2",
     "tsx": "^4.19.2",
     "typescript": "^5.8.0",
-    "vitest": "^3.0.0"
+    "vitest": "^4.1.12"
   }
 }

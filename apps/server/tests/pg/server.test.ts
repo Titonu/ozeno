@@ -22,7 +22,6 @@ const demoCtx: SecurityContext = {
   companyId: DEMO_COMPANY_ID,
   actorType: "human",
   actorId: "fixture",
-  grantedPermissions: new Map(),
 };
 
 /** An owner-scoped request: session cookie, scope headers, JSON by default. */
@@ -182,7 +181,7 @@ describe("composite actions are atomic and safe under concurrency", () => {
         currency: "USD" as CurrencyCode,
         scale: 2,
         orderDate: "2026-04-05",
-        lines: [{ description: id, quantity: "1", unitPrice: createMoney(unitMinor, "USD" as CurrencyCode, 2), discountBps: 0, taxRateBps: 0, revenueAccountId: "4000-rev" }],
+        lines: [{ description: id, quantity: "1", unitPrice: createMoney(unitMinor, "USD", 2), discountBps: 0, taxRateBps: 0, revenueAccountId: "4000-rev" }],
       });
       await sendSalesOrderCommand(db, demoCtx, id);
       await confirmSalesOrderCommand(db, demoCtx, { orderId: id, confirmedDate: "2026-04-06" });
@@ -231,7 +230,6 @@ describe("reads do not write", () => {
       companyId: HQ.company,
       actorType: "human",
       actorId: ownerId,
-      grantedPermissions: new Map(),
       permissions: new Set(["crm:read"]),
     };
     const error: unknown = await authorizedRead(test.app, ctx, ["crm:read"], "any", (db) =>

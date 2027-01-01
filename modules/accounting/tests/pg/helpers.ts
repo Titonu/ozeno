@@ -53,7 +53,6 @@ export function newScope(): SecurityContext {
     companyId: `c-${hex}`,
     actorType: "human",
     actorId: `actor-${hex}`,
-    grantedPermissions: new Map(),
   };
 }
 

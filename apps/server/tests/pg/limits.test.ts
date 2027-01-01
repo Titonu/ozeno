@@ -60,7 +60,7 @@ beforeAll(async () => {
   app = createOzenoApp({ pool, log: (line) => logLines.push(line) }).app;
   const user = await createUser(test, "owner@limits.test", PASSWORD);
   for (const company of [A, B]) {
-    const ctx: SecurityContext = { tenantId: company.tenant, companyId: company.company, actorType: "system", actorId: "fixture", grantedPermissions: new Map() };
+    const ctx: SecurityContext = { tenantId: company.tenant, companyId: company.company, actorType: "system", actorId: "fixture" };
     await provisionCompany(test, company.tenant, company.company, company.company);
     await seedDemoWorkspace(test.app, ctx);
     await grant(test, user, company.tenant, company.company, "owner");
