@@ -1,6 +1,6 @@
 # Identity — Login, Memberships & Enforced Permissions — Technical Specification
 
-> **Status:** Frozen (Human Gate #1 — 2027-01-01, amended 2027-01-02) • **Packages:** `packages/kernel`, `apps/server`, `apps/web` (`AGPLv3`)
+> **Status:** Frozen (Human Gate #1 — 2027-01-01, amended 2027-01-02, and by [page-loading](./page-loading.spec.md) 2027-01-02) • **Packages:** `packages/kernel`, `apps/server`, `apps/web` (`AGPLv3`)
 > **Depends On:** [foundation](./foundation.spec.md)
 
 ## 1. Problem
@@ -33,7 +33,7 @@ The API trusts `X-Tenant-Id`, `X-Company-Id` and `X-Actor-Id` from the caller. A
 
 - A composite command requires every permission of its steps.
 - Costs (valuation layers, standard costs, purchase prices) are returned only to roles with `accounting:read`.
-- The dashboard returns only the sections the role may read.
+- The dashboard returns only the sections the role may read. The reads that replace it follow the same rule: no role gets a field or a name that it did not get from the dashboard.
 - The last `owner` of a company cannot be removed or demoted.
 
 ## 4. Operations
