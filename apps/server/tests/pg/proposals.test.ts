@@ -573,7 +573,7 @@ describe("I-PROP-07: a preview never shows what the reader may not see", () => {
       const covered = rule === undefined || rule === "ignored" || rule.readable.join() === "accounting:read" || rule.costs?.includes(column) === true;
       return covered ? [] : [`${table}.${column}`];
     });
-    // What the company charges its customers is not a cost: sales sees it on the dashboard too.
+    // What the company charges its customers is not a cost: sales sees it on its sales orders too.
     expect(open).toEqual(["sales_order_lines.unit_price"]);
   });
 

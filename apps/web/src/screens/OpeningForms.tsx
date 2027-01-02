@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { fetchContacts, fetchProducts, newId, runAction, type DashboardData, type ProductsQuery } from "../api";
+import { fetchContacts, fetchProducts, newId, runAction, type ProductsQuery, type WorkspaceDto } from "../api";
 import { accountsOfType, type Option } from "../choices";
 import { Typed } from "../typed";
 import { FormPage } from "../ui/FormPage";
@@ -7,18 +7,21 @@ import { DateInput, NumberInput, SelectInput, TextInput } from "../ui/inputs";
 import { MOST_MATCHES, SearchInput } from "../ui/SearchInput";
 import type { ScreenProps } from "./shared";
 
-interface FormProps<Data = DashboardData> extends Pick<ScreenProps, "onSaved"> {
+interface FormProps<Data> extends Pick<ScreenProps, "onSaved"> {
   readonly data: Data;
   readonly onClose: () => void;
 }
 
+/** What an opening balance needs of the workspace. */
+type Books = Pick<WorkspaceDto, "currency" | "scale"> & Required<Pick<WorkspaceDto, "fiscalPeriods">>;
+
 /** Opening balances usually go on the first open day. */
-const firstOpenDay = (data: Pick<DashboardData, "fiscalPeriods">) => data.fiscalPeriods.find((period) => period.status === "open")?.startDate ?? "";
+const firstOpenDay = (data: Books) => data.fiscalPeriods.find((period) => period.status === "open")?.startDate ?? "";
 
 export const searchContacts = async (search: string): Promise<readonly Option[]> =>
   (await fetchContacts({ search, isActive: true }, { limit: MOST_MATCHES })).rows.map((contact) => ({ value: contact.id, label: contact.name }));
 
-export function OpeningInvoiceForm({ data, onSaved, onClose }: FormProps<Pick<DashboardData, "currency" | "scale" | "fiscalPeriods">>) {
+export function OpeningInvoiceForm({ data, onSaved, onClose }: FormProps<Books>) {
   const [id] = useState(newId);
   const [direction, setDirection] = useState("");
   const [party, setParty] = useState<Option | null>(null);
@@ -94,7 +97,7 @@ export function useProductSearch(only: ProductsQuery = {}) {
   return { search, found };
 }
 
-export function OpeningStockForm({ data, onSaved, onClose }: FormProps<Pick<DashboardData, "currency" | "scale" | "fiscalPeriods">>) {
+export function OpeningStockForm({ data, onSaved, onClose }: FormProps<Books>) {
   const [id] = useState(newId);
   const [product, setProduct] = useState<ProductOption | null>(null);
   const { search, found } = useProductSearch();
@@ -129,7 +132,7 @@ export function OpeningStockForm({ data, onSaved, onClose }: FormProps<Pick<Dash
   );
 }
 
-export function DefaultAccountsForm({ data, onSaved, onClose }: FormProps<Pick<DashboardData, "accounts" | "settingAccounts">>) {
+export function DefaultAccountsForm({ data, onSaved, onClose }: FormProps<Required<Pick<WorkspaceDto, "accounts">> & Pick<WorkspaceDto, "settingAccounts">>) {
   const [salesAccountId, setSales] = useState(data.settingAccounts?.salesAccountId ?? "");
   const [openingBalanceAccountId, setOpening] = useState(data.settingAccounts?.openingBalanceAccountId ?? "");
   return (

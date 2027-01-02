@@ -2,7 +2,7 @@ import { useState } from "react";
 import type { Loaded } from "../loading";
 import { useLoaded } from "../useLoading";
 import { formatBps } from "@ozeno/zenui";
-import { fetchPurchasingLimits, newId, runAction, savePurchasingLimits, type AccountDto, type DashboardData, type FiscalPeriodDto, type PurchasingLimitsDto } from "../api";
+import { fetchPurchasingLimits, newId, runAction, savePurchasingLimits, type AccountDto, type FiscalPeriodDto, type PurchasingLimitsDto, type WorkspaceDto } from "../api";
 import { dayAfter, periodName } from "../dates";
 import { errorText, UNREACHABLE } from "../errors";
 import { bpsToPercent, percentToBps } from "../percent";
@@ -202,7 +202,7 @@ export function AccountForm({
   data,
   onSaved,
   onClose,
-}: { readonly account: AccountDto | null; readonly data: Pick<DashboardData, "settingAccounts">; readonly onClose: () => void } & Pick<ScreenProps, "onSaved">) {
+}: { readonly account: AccountDto | null; readonly data: Pick<WorkspaceDto, "settingAccounts">; readonly onClose: () => void } & Pick<ScreenProps, "onSaved">) {
   const [id] = useState(newId);
   const [code, setCode] = useState(account?.code ?? "");
   const [name, setName] = useState(account?.name ?? "");

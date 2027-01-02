@@ -8,6 +8,7 @@ import { AGENT_PERMISSIONS } from "../../src/agents.js";
 import { createOzenoApp } from "../../src/app.js";
 import { readWorkspace } from "../../src/pages.js";
 import { call, callTool, createUser, grant, mcpClient, provisionCompany, signIn, type AppHandle } from "./fixtures.js";
+import { wholeCompany } from "./whole-company.js";
 
 /** specs/page-loading.spec.md, PR B: the workspace, the trial balance and the contacts list, over HTTP. */
 
@@ -42,6 +43,8 @@ let agentToken = "";
 let agent: Client;
 
 const get = (path: string, role: string = "owner", company = HQ) => call(app, `/api/v1/${path}`, { cookie: cookies[role], tenant: TENANT, company });
+/** What `role` could see when one answer held the whole company: the reference the reads are held to. */
+const whole = <T = Json>(role = "owner", company = HQ, today?: string) => wholeCompany<T>(test, { tenantId: TENANT, companyId: company }, role as Role, today);
 async function read<T = Json>(path: string, role?: string, company?: string): Promise<T> {
   const res = await get(path, role, company);
   expect([path, res.status]).toEqual([path, 200]);
@@ -117,9 +120,9 @@ afterAll(async () => {
 }, 120_000);
 
 describe("the workspace", () => {
-  it.each(ROLES)("gives %s what the dashboard gives that role, and nothing more (I-LOAD-04)", async (role) => {
+  it.each(ROLES)("gives %s what the whole company gives that role, and nothing more (I-LOAD-04)", async (role) => {
     const workspace = await read("workspace", role);
-    const dashboard = await read<Json & { inventory?: { locations: readonly Json[] }; pipelineStages?: readonly Json[] }>("dashboard", role);
+    const dashboard = await whole<Json & { inventory?: { locations: readonly Json[] }; pipelineStages?: readonly Json[] }>(role);
     const pick = (rows: readonly Json[] | undefined, keys: readonly string[]) => rows?.map((row) => Object.fromEntries(keys.filter((key) => row[key] !== undefined).map((key) => [key, row[key]])));
     const expected = {
       tenantId: TENANT,
@@ -162,7 +165,7 @@ describe("the workspace", () => {
 
 describe("the trial balance", () => {
   it.each(["owner", "accountant", "viewer"])("is for %s the one worked out from every entry (I-LOAD-06)", async (role) => {
-    const { trialBalance } = await read<{ trialBalance: { accounts: readonly unknown[]; isBalanced: boolean } }>("dashboard", role);
+    const { trialBalance } = await whole<{ trialBalance: { accounts: readonly unknown[]; isBalanced: boolean } }>(role);
     expect(trialBalance.accounts.length).toBeGreaterThan(2);
     expect(await read("trial-balance", role)).toEqual(trialBalance);
   });
@@ -179,8 +182,8 @@ describe("the trial balance", () => {
 });
 
 describe("the contacts list", () => {
-  it.each(ROLES)("gives %s every contact of the dashboard once, by name, at any page size (I-LOAD-01)", async (role) => {
-    const { parties } = await read<{ parties: readonly Contact[] }>("dashboard", role);
+  it.each(ROLES)("gives %s every contact of the whole company once, by name, at any page size (I-LOAD-01)", async (role) => {
+    const { parties } = await whole<{ parties: readonly Contact[] }>(role);
     const expected = parties.map(shown).sort(byNameThenId);
     expect(expected).toHaveLength(55);
     for (const limit of [1, 2, 3, 100]) {
@@ -260,6 +263,12 @@ describe("every route here", () => {
       expect([path, asAgent.status, (await call(app, `/api/v1/${path}`, { tenant: TENANT, company: HQ })).status]).toEqual([path, 403, 401]);
     }
     expect((await get("lists/everything")).status).toBe(404);
+  });
+
+  it("has no dashboard and no unpaged list of deliveries any more", async () => {
+    for (const path of ["dashboard", "deliveries"]) {
+      expect([path, (await get(path)).status]).toEqual([path, 404]);
+    }
   });
 
   it("changes no row, counter or audit event (I-LOAD-09)", async () => {

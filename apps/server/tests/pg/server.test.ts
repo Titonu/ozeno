@@ -7,7 +7,7 @@ import { createTestDatabase, disposeTestDatabase, tx, type TestDatabase } from "
 import { authorizedRead, loadAuditChain, type AuthorizedContext } from "@ozeno/kernel/db";
 import { createOzenoApp } from "../../src/app.js";
 import { DEMO_COMPANY_ID, DEMO_TENANT_ID, seedDemoWorkspace } from "./seed-fixture.js";
-import { call, createUser, grant, provisionCompany, signIn, type AppHandle } from "./fixtures.js";
+import { allRows, call, createUser, grant, provisionCompany, signIn, type AppHandle, everyAnswer } from "./fixtures.js";
 
 const PASSWORD = "correct horse battery";
 const HQ = { tenant: DEMO_TENANT_ID, company: DEMO_COMPANY_ID };
@@ -42,8 +42,10 @@ function accountTotals(trial: Trial, accountId: string): { debit: string; credit
   return { debit: row?.debitTotal ?? "0", credit: row?.creditTotal ?? "0" };
 }
 
+const session = () => ({ cookie: owner, tenant: HQ.tenant, company: HQ.company });
+
 async function trialBalance(): Promise<Trial> {
-  return (await json<{ trialBalance: Trial }>(await api("/api/v1/dashboard"))).trialBalance;
+  return json<Trial>(await api("/api/v1/trial-balance"));
 }
 
 async function json<T = Record<string, unknown>>(res: Response): Promise<T> {
@@ -64,21 +66,23 @@ afterAll(async () => {
   await disposeTestDatabase(test);
 }, 180_000);
 
-describe("I-API-02: dashboard snapshot, balanced trial balance and verified audit chain", () => {
+describe("I-API-02: the page reads, a balanced trial balance and a verified audit chain", () => {
   it("returns the seeded workspace with the recorded trial balance, numbered invoices and a valid audit chain", async () => {
-    const res = await api("/api/v1/dashboard");
+    const res = await api("/api/v1/workspace");
     expect(res.status).toBe(200);
     const body = await json<Record<string, unknown>>(res);
     expect(body["role"]).toBe("owner");
     expect(body["proposals"]).toBeUndefined();
-    expect(body["auditChainValid"]).toBe(true);
+    const check = await api("/api/v1/audit-log/check");
+    expect(check.status).toBe(200);
+    expect((await json(check))["valid"]).toBe(true);
 
-    const trial = body["trialBalance"] as Trial;
+    const trial = await trialBalance();
     expect(trial.totalDebits).toBe("3140000");
     expect(trial.totalCredits).toBe("3140000");
     expect(accountTotals(trial, "1100-ar")).toEqual({ debit: "2640000", credit: "0" });
 
-    const invoices = body["invoices"] as readonly { readonly id: string; readonly number?: string }[];
+    const invoices = await allRows<{ readonly id: string; readonly number?: string }>(app, "lists/invoices", session());
     expect(invoices.find((i) => i.id === "inv-seed-1")?.number).toBe("1");
   });
 });
@@ -111,8 +115,9 @@ describe("I-API-03: CRM opportunity advance and order-to-invoice posting", () =>
   });
 
   it("I-DISC-04: the invoice shows the quantity, price and discount of the order", async () => {
-    const dashboard = await json<{ invoices: { lines: { description: string }[] }[] }>(await api("/api/v1/dashboard"));
-    const line = dashboard.invoices.flatMap((invoice) => invoice.lines).find(({ description }) => description === "IoT Telemetry Gateway Pack");
+    const listed = await allRows<{ readonly id: string }>(app, "lists/invoices", session());
+    const invoices = await Promise.all(listed.map(async ({ id }) => json<{ lines: { description: string }[] }>(await api(`/api/v1/records/invoice/${id}`))));
+    const line = invoices.flatMap((invoice) => invoice.lines).find(({ description }) => description === "IoT Telemetry Gateway Pack");
     expect(line).toMatchObject({ quantity: "2", unitPrice: { minorUnits: "900000" }, discountBps: 1000, taxRateBps: 1100, net: { minorUnits: "1620000" } });
   });
 });
@@ -172,7 +177,7 @@ describe("hardening", () => {
   });
 
   it("refuses a request without a company header even with a valid session", async () => {
-    const res = await call(app, "/api/v1/dashboard", { cookie: owner, tenant: HQ.tenant });
+    const res = await call(app, "/api/v1/workspace", { cookie: owner, tenant: HQ.tenant });
     expect(res.status).toBe(400);
   });
 });
@@ -199,9 +204,10 @@ describe("composite actions are atomic and safe under concurrency", () => {
     expect(res.status).toBeGreaterThanOrEqual(400);
     expect(res.status).toBeLessThan(500);
 
-    const body = await json<{ salesOrders: readonly { id: string; status: string }[]; invoices: readonly { status: string }[] }>(await api("/api/v1/dashboard"));
-    expect(body.salesOrders.find((o) => o.id === "so-atomic")?.status).toBe("confirmed");
-    expect(body.invoices.filter((i) => i.status === "draft")).toHaveLength(0);
+    const order = await json<{ status: string }>(await api("/api/v1/records/sales_order/so-atomic"));
+    expect(order.status).toBe("confirmed");
+    const invoices = await allRows<{ readonly status: string }>(app, "lists/invoices", session());
+    expect(invoices.filter((i) => i.status === "draft")).toHaveLength(0);
   });
 
   it("two concurrent invoicings of one order produce exactly one invoice", async () => {
@@ -219,13 +225,13 @@ describe("composite actions are atomic and safe under concurrency", () => {
 });
 
 describe("reads do not write", () => {
-  it("a dashboard read leaves the audit log and the ledger unchanged", async () => {
+  it("the page reads leave the audit log and the ledger unchanged", async () => {
     const counts = () =>
       test.owner.query<{ a: string; e: string }>(
         "SELECT (SELECT count(*) FROM ozeno.audit_events)::text AS a, (SELECT count(*) FROM ozeno.journal_entries)::text AS e",
       );
     const before = await counts();
-    expect((await api("/api/v1/dashboard")).status).toBe(200);
+    expect((await everyAnswer(app, session())).filter(({ status }) => status !== 200)).toEqual([]);
     expect((await counts()).rows[0]).toEqual(before.rows[0]);
   });
 

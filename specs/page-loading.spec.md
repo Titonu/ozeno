@@ -95,6 +95,8 @@ No list library, cache library or test library is added. Loading, reloading and 
 
 In the last PR: `GET /api/v1/dashboard`, `readDashboard`, `DashboardData`, `withDefaults`, and the full-list functions only they used. So does `GET /api/v1/deliveries`, which returns an unpaged list and which the web app does not call.
 
+**Kept for tests only (2027-01-02, approved by the founder with PR E):** the read behind the dashboard stays as `apps/server/tests/pg/whole-company.ts`, and with it the whole-list functions it calls in the modules. No route and no code of the product uses it. The tests hold every new read to it: it works each figure out in memory from all the records, and it says what each role got from the dashboard.
+
 `scripts/self-hosting-smoke.sh` reads the dashboard and runs in CI. It moves to `workspace`, `audit-log` and `audit-log/check` in the same PR, and still proves the same things.
 
 ## 6. Invariants (real PostgreSQL, unless marked)

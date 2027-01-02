@@ -8,9 +8,9 @@ import { readStockLevels } from "@ozeno/pulse/pg";
 import { listMatchedBills, listPurchaseOrders } from "@ozeno/purchase/pg";
 import { loadInventoryState } from "@ozeno/inventory/pg";
 import { verifyAuditChain } from "@ozeno/kernel";
-import { withoutInventoryCosts, withoutPurchaseCost } from "./costs.js";
-import { readSettingAccounts, shownInvoice } from "./pages.js";
-import { needsSetup } from "./setup.js";
+import { withoutInventoryCosts, withoutPurchaseCost } from "../../src/costs.js";
+import { readSettingAccounts, shownInvoice } from "../../src/pages.js";
+import { needsSetup } from "../../src/setup.js";
 import {
   getCompany,
   listFiscalPeriods,
@@ -21,19 +21,22 @@ import {
   loadParties,
   type AuthorizedContext,
   type OzenoDb,
+  ROLE_PERMISSIONS,
   type Permission,
+  type Role,
 } from "@ozeno/kernel/db";
-
-/** Every permission that lets a caller see the dashboard at all. */
-export const DASHBOARD_READ_PERMISSIONS: readonly Permission[] = ["crm:read", "accounting:read", "inventory:read", "purchase:read"];
+import { tx, type TestDatabase } from "@ozeno/kernel/db/testing";
+import { toJsonSafe } from "../../src/app.js";
+import { serverToday } from "../../src/brief.js";
 
 const PARTY_READ_PERMISSIONS: readonly Permission[] = ["crm:read", "accounting:read", "purchase:read"];
 
 /**
- * One read-only snapshot of the company's workspace, restricted to the sections the caller may read.
- * A section the caller may not read is absent from the result, not empty.
+ * The whole company in one answer, as `GET /api/v1/dashboard` gave it until the pages began to load their own
+ * sections (specs/page-loading.spec.md). It is kept for tests only: it works every figure out in memory from
+ * all the records, and it says what each role could see, so the tests hold the new reads to both.
+ * A section the caller may not read is absent from the result, not empty. `today` says which waits are late.
  */
-/** `today` says which waits are late. */
 export async function readDashboard(db: OzenoDb, ctx: AuthorizedContext, today: string): Promise<Record<string, unknown>> {
   const can = (...required: readonly Permission[]): boolean => required.some((p) => ctx.permissions.has(p));
   const company = await getCompany(db, ctx);
@@ -111,4 +114,11 @@ export async function readDashboard(db: OzenoDb, ctx: AuthorizedContext, today: 
   }
 
   return out;
+}
+
+/** What this role got from the dashboard, as the JSON it was sent as. */
+export async function wholeCompany<T = Record<string, unknown>>(test: TestDatabase, scope: { readonly tenantId: string; readonly companyId: string }, role: Role, today = serverToday()): Promise<T> {
+  const ctx = { ...scope, actorType: "human" as const, actorId: `the ${role}`, permissions: ROLE_PERMISSIONS[role] };
+  const answer = await tx(test, ctx, (db) => readDashboard(db, ctx, today));
+  return JSON.parse(JSON.stringify(toJsonSafe({ ...answer, role }))) as T;
 }

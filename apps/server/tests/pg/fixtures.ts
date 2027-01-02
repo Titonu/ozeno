@@ -96,6 +96,82 @@ export async function call(app: AppHandle, path: string, options: CallOptions = 
   });
 }
 
+/** The stock levels come whole, take no `limit`, and want the reader's date. */
+const stockLevels = (): string => `lists/stock-levels?today=${new Date().toISOString().slice(0, 10)}`;
+
+/** Who asks, and for which company. */
+export type Session = Pick<CallOptions, "cookie" | "tenant" | "company">;
+
+interface ListPage<Row> {
+  readonly rows: readonly Row[];
+  readonly nextCursor?: string;
+}
+
+async function answer(app: AppHandle, path: string, session: Session): Promise<{ readonly path: string; readonly status: number; readonly body: unknown }> {
+  const res = await call(app, `/api/v1/${path}`, session);
+  return { path, status: res.status, body: (await res.json()) as unknown };
+}
+
+/** The pages of a list, each checked to have answered 200 or, for the first one, 403. */
+async function pagesOf(app: AppHandle, path: string, session: Session) {
+  const pages = [await answer(app, `${path}?limit=100`, session)];
+  for (;;) {
+    const last = pages.at(-1)!;
+    if (last.status !== 200) {
+      if (pages.length > 1 || last.status !== 403) {
+        throw new Error(`${last.path} answered ${last.status}`);
+      }
+      return pages;
+    }
+    const cursor = (last.body as ListPage<unknown>).nextCursor;
+    if (cursor === undefined) {
+      return pages;
+    }
+    pages.push(await answer(app, `${path}?limit=100&cursor=${encodeURIComponent(cursor)}`, session));
+  }
+}
+
+/** Every row of `lists/{list}` or of `audit-log`, page after page. Fails unless the caller may read it. */
+export async function allRows<Row>(app: AppHandle, path: string, session: Session): Promise<readonly Row[]> {
+  const pages = path === "lists/stock-levels" ? [await answer(app, stockLevels(), session)] : await pagesOf(app, path, session);
+  return pages.flatMap((page) => {
+    if (page.status !== 200) {
+      throw new Error(`${page.path} answered ${page.status}`);
+    }
+    return (page.body as ListPage<Row>).rows;
+  });
+}
+
+const RECORD_LISTS: Readonly<Record<string, string>> = { "sales-orders": "sales_order", "purchase-orders": "purchase_order", invoices: "invoice", journal: "journal_entry" };
+const LISTS = ["contacts", "products", "stock", "stock-levels", "cost-layers", "deliveries", "opportunities", "sales-orders", "purchase-orders", "invoices", "journal"];
+
+/**
+ * Everything the pages can read with this session: each route, every page of each list and every record on
+ * them, refusals included. Tests search it for what a role must not get.
+ */
+export async function everyAnswer(app: AppHandle, session: Session): Promise<readonly { readonly path: string; readonly status: number; readonly body: unknown }[]> {
+  const out = [];
+  for (const path of ["workspace", "trial-balance", "audit-log/check"]) {
+    out.push(await answer(app, path, session));
+  }
+  out.push(...(await pagesOf(app, "audit-log", session)));
+  for (const list of LISTS) {
+    const pages = list === "stock-levels" ? [await answer(app, stockLevels(), session)] : await pagesOf(app, `lists/${list}`, session);
+    out.push(...pages);
+    const kind = RECORD_LISTS[list];
+    for (const page of kind === undefined ? [] : pages) {
+      for (const row of page.status === 200 ? (page.body as ListPage<{ readonly id: string }>).rows : []) {
+        out.push(await answer(app, `records/${kind!}/${row.id}`, session));
+      }
+    }
+  }
+  const wrong = out.filter(({ status }) => status !== 200 && status !== 403);
+  if (wrong.length > 0) {
+    throw new Error(wrong.map(({ path, status }) => `${path} answered ${status}`).join(", "));
+  }
+  return out;
+}
+
 /** A real MCP client, connected with an agent's token. `legacy` speaks a 2025 version of the protocol. */
 export async function mcpClient(app: AppHandle, token: string, version: "current" | "legacy" = "current"): Promise<Client> {
   const client = new Client({ name: "test", version: "1" }, version === "legacy" ? {} : { versionNegotiation: { mode: "auto" } });

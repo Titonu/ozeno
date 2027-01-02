@@ -8,6 +8,7 @@ import { AGENT_PERMISSIONS } from "../../src/agents.js";
 import { createOzenoApp } from "../../src/app.js";
 import { readStockLevelList } from "../../src/trade-pages.js";
 import { call, callTool, createUser, grant, mcpClient, provisionCompany, signIn, type AppHandle } from "./fixtures.js";
+import { wholeCompany } from "./whole-company.js";
 
 /** specs/page-loading.spec.md, PR D: products, stock, deliveries, deals and orders, over HTTP. */
 
@@ -93,6 +94,8 @@ const other = { sale: "", purchase: "" };
 let big = "";
 
 const get = (path: string, role: string = "owner", company = HQ) => call(app, `/api/v1/${path}`, { cookie: cookies[role], tenant: TENANT, company });
+/** What `role` could see when one answer held the whole company: the reference the reads are held to. */
+const whole = <T = Json>(role = "owner", company = HQ, today?: string) => wholeCompany<T>(test, { tenantId: TENANT, companyId: company }, role as Role, today);
 async function read<T = Json>(path: string, role?: string, company?: string): Promise<T> {
   const res = await get(path, role, company);
   const text = await res.text();
@@ -103,7 +106,7 @@ async function act(action: string, input: unknown, company = HQ): Promise<void> 
   const res = await call(app, `/api/v1/actions/${action}`, { method: "POST", body: input, cookie: cookies["owner"], tenant: TENANT, company });
   expect([action, res.status, await res.text()]).toEqual([action, 200, expect.any(String)]);
 }
-const books = (role?: string, company?: string) => read<Dashboard>(`dashboard?today=${TODAY}`, role, company);
+const books = (role?: string, company?: string) => whole<Dashboard>(role, company, TODAY);
 /** Every page of a list, joined, at each size given. They must all agree. */
 async function all<Row>(path: string, role: string, query = "", sizes: readonly number[] = [1, 2, 3, 100]): Promise<readonly Row[]> {
   let agreed: readonly Row[] | undefined;
@@ -132,7 +135,7 @@ const by = <T>(...keys: readonly ((row: T) => string | number)[]) => (a: T, b: T
   }
   return 0;
 };
-/** Where a product can be taken from now, as the page worked it out from the dashboard. */
+/** Where a product can be taken from now, as the page worked it out from the whole company. */
 const placesOf = (data: Dashboard, productId: string) =>
   data.inventoryAvailability
     .filter((row) => row.productId === productId && row.available !== "0")
@@ -253,7 +256,7 @@ afterAll(async () => {
 }, 120_000);
 
 describe("products and stock", () => {
-  it.each(ROLES)("gives %s the dashboard's products by code, with costing and barcode and no cost (I-LOAD-01, I-LOAD-04)", async (role) => {
+  it.each(ROLES)("gives %s the whole company's products by code, with costing and barcode and no cost (I-LOAD-01, I-LOAD-04)", async (role) => {
     const data = await books(role);
     const expected = [...data.inventory.products].sort(by((product) => product.sku)).map(({ id, sku, name, uom, costingMethod, barcode, isActive }) => ({ id, sku, name, uom, costingMethod, ...(barcode === undefined ? {} : { barcode }), isActive }));
     expect(expected.map((product) => product.sku)).toEqual(["ANVIL", "BOLT", "NUT", "WASHER", "ZINC"]);
@@ -276,7 +279,7 @@ describe("products and stock", () => {
     }
   });
 
-  it.each(ROLES)("gives %s the stock of each product in each place as the dashboard has it", async (role) => {
+  it.each(ROLES)("gives %s the stock of each product in each place as the whole company has it", async (role) => {
     const data = await books(role);
     const expected = [...data.inventoryAvailability].sort(by((row) => row.sku, (row) => row.locationCode)).map((row) => ({ productId: row.productId, sku: row.sku, product: row.name, uom: data.inventory.products.find((product) => product.id === row.productId)!["uom"], locationId: row.locationId, location: row.locationName, onHand: row.onHand, reserved: row.reserved, available: row.available }));
     expect(expected.length).toBeGreaterThan(2);
@@ -441,7 +444,7 @@ describe("deals and orders", () => {
     expect((await get("lists/purchase-orders?status=open", role)).status).toBe(400);
   });
 
-  it.each(ROLES)("gives %s each purchase order whole, as the dashboard has it", async (role) => {
+  it.each(ROLES)("gives %s each purchase order whole, as the whole company has it", async (role) => {
     const first = await get(`records/purchase_order/${randomUUID()}`, role);
     if (!may(role, "purchase:read")) {
       expect(first.status).toBe(403);

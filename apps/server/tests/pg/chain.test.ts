@@ -91,8 +91,8 @@ beforeAll(async () => {
     cookies[role] = await signIn(app, `${role}@chain.test`, PASSWORD);
   }
   await ok("company.setup", { firstMonth: "2026-07", warehouseCode: "MAIN", warehouseName: "Main" });
-  const dashboard = (await (await call(app, "/api/v1/dashboard", scope("owner"))).json()) as { accounts: { id: string; code: string }[] };
-  for (const account of dashboard.accounts) {
+  const workspace = (await (await call(app, "/api/v1/workspace", scope("owner"))).json()) as { accounts: { id: string; code: string }[] };
+  for (const account of workspace.accounts) {
     accounts.set(account.code, account.id);
   }
   party = randomUUID();

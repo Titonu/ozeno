@@ -117,18 +117,18 @@ describe("openRecord: which page a record is on", () => {
     }
   });
 
-  it("goes to the record's page and starts no dashboard load for it", () => {
+  it("goes to the record's page, which starts again only when it was not on screen", () => {
     for (const [kind, page] of [
       ["sales_order", "sales"],
       ["purchase_order", "purchasing"],
       ["invoice", "accounting"],
       ["journal_entry", "accounting"],
     ] as const) {
-      expect(openingRecord(kind, "today")).toEqual({ page, startsAgain: true, readsDashboard: false });
-      expect(openingRecord(kind, page)).toEqual({ page, startsAgain: false, readsDashboard: false });
+      expect(openingRecord(kind, "today")).toEqual({ page, startsAgain: true });
+      expect(openingRecord(kind, page)).toEqual({ page, startsAgain: false });
     }
-    // Approvals still reads the dashboard, for the names in a proposal.
-    expect(openingRecord("proposal", "sales")).toEqual({ page: "approvals", startsAgain: true, readsDashboard: true });
+    expect(openingRecord("proposal", "sales")).toEqual({ page: "approvals", startsAgain: true });
+    expect(openingRecord("proposal", "approvals")).toEqual({ page: "approvals", startsAgain: false });
   });
 
   it("gives a screen its record only for its own kind", () => {

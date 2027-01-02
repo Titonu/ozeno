@@ -17,7 +17,7 @@ export interface ScreenProps {
   readonly target?: RecordTarget;
 }
 
-/** For the pages that load their own sections and never read the dashboard. */
+/** For the pages that load their own sections. */
 export interface MovedProps extends Pick<ScreenProps, "can" | "onSaved"> {
   readonly workspace: WorkspaceDto;
   /** Goes up after every save, so that the sections on screen load again. */

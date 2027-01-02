@@ -99,7 +99,7 @@ describe("admin create-demo", () => {
     const answers: Record<string, number> = {};
     for (const [who, action] of [["sari", "company.setup"], ["budi", "accounting.account.create"], ["dewi", "crm.contact.create"], ["agus", "inventory.product.create"], ["rina", "crm.contact.create"]] as const) {
       const cookie = await signIn(app, `${who}@kayuraya.example`, PASSWORD);
-      expect((await call(app, "/api/v1/dashboard", { cookie, tenant: "demo", company: "kayu-raya" })).status).toBe(200);
+      expect((await call(app, "/api/v1/workspace", { cookie, tenant: "demo", company: "kayu-raya" })).status).toBe(200);
       // An empty input is refused as bad input for those who may run the action, and with 403 for those who may not.
       answers[who] = (await call(app, `/api/v1/actions/${action}`, { method: "POST", body: {}, cookie, tenant: "demo", company: "kayu-raya" })).status;
     }

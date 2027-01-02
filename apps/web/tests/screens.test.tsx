@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
-import { ApiError, withDefaults, type BriefDto, type DashboardData, type EntryRecordDto, type FindingDto, type InvoiceRecordDto, type ListedEntryDto, type ListedInvoiceDto, type PartyDto, type ReportDto, type TrialBalanceDto, type WorkspaceDto } from "../src/api";
+import { ApiError, type BriefDto, type EntryRecordDto, type FindingDto, type InvoiceRecordDto, type JournalEntryDto, type ListedEntryDto, type ListedInvoiceDto, type PartyDto, type ReportDto, type TrialBalanceDto, type WorkspaceDto } from "../src/api";
 import type { CostLayerDto, DeliveryRowDto, ListedDealDto, ListedPurchaseOrderDto, ListedSalesOrderDto, PurchaseOrderRecordDto, SalesOrderRecordDto, StockLevelDto, StockRowDto } from "../src/api";
 import type { ReactElement } from "react";
 import { Accounting, AuditLogView, InvoicesView, JournalView, TrialBalanceSection } from "../src/screens/Accounting";
@@ -10,9 +10,7 @@ import { BillForm, EntryPage, InvoicePage, JournalForm } from "../src/screens/Ac
 import { Agents, NewAgent } from "../src/screens/Agents";
 import { Contacts, ContactsView } from "../src/screens/Contacts";
 import { emptyList, type ListState, type Loaded } from "../src/loading";
-import type { ContactsQuery } from "../src/api";
-import { needsDashboard } from "../src/shell";
-import { WORKSPACES } from "../src/Menu";
+import type { ContactsQuery, OpportunityDto, ProductDto, PurchaseOrderDto } from "../src/api";
 import { Inventory, ProductsView, StockValueView, StockView, ToDeliverView } from "../src/screens/Inventory";
 import { StockLevelForm, StockLevels } from "../src/screens/StockLevels";
 import { typedLevel } from "../src/typed";
@@ -32,18 +30,26 @@ import { DeliveryForm, inStock, withStock, WriteOffForm } from "../src/screens/S
 import { loadError, Today, TodayPage } from "../src/screens/Today";
 
 const money = { minorUnits: "1000", currency: "USD", scale: 2 };
+/** The records of one company, from which each page is handed its part. */
+interface Company extends Required<Pick<WorkspaceDto, "accounts" | "fiscalPeriods">>, Pick<WorkspaceDto, "tenantId" | "companyId" | "role" | "currency" | "scale" | "needsSetup" | "settingAccounts"> {
+  readonly products: readonly ProductDto[];
+  readonly parties: readonly PartyDto[];
+  readonly opportunities: readonly OpportunityDto[];
+  readonly purchaseOrders: readonly PurchaseOrderDto[];
+}
 /** What the server sends a role without `accounting:read`: no ledger, stock value or purchase prices. */
-const limited = withDefaults({
+const limited: Company = {
   tenantId: "t",
   companyId: "c",
+  role: "",
   currency: "USD",
   scale: 2,
-  inventory: { products: [{ id: "p", sku: "S-1", name: "Sensor", uom: "unit", costingMethod: "fifo", isActive: true }], locations: [] },
+  needsSetup: false,
+  accounts: [],
+  fiscalPeriods: [],
+  products: [{ id: "p", sku: "S-1", name: "Sensor", uom: "unit", costingMethod: "fifo", isActive: true }],
   parties: [{ id: "v", kind: "organization", name: "Apex Supply", isActive: true }],
   opportunities: [{ id: "o", partyId: "p", title: "Deal", stageId: "proposal", expectedRevenue: money, probabilityBps: 5000, probabilitySource: "manual" }],
-  inventoryAvailability: [
-    { productId: "p", sku: "S-1", name: "Sensor", costingMethod: "fifo", locationId: "l", locationCode: "WH", locationName: "Main", onHand: "5", reserved: "0", available: "5" },
-  ],
   purchaseOrders: [
     {
       id: "po-1",
@@ -56,9 +62,9 @@ const limited = withDefaults({
       lines: [{ lineId: "line-1", productId: "p", description: "Sensor", orderedQty: "5", receivedQty: "5", billedQty: "0", taxRateBps: 0 }],
     },
   ],
-});
-/** What the moved pages are handed in place of the dashboard. */
-const workspaceOf = ({ tenantId, companyId, role, currency, scale, needsSetup, accounts, fiscalPeriods, settingAccounts }: DashboardData): WorkspaceDto => ({
+};
+/** What every page is handed. */
+const workspaceOf = ({ tenantId, companyId, role, currency, scale, needsSetup, accounts, fiscalPeriods, settingAccounts }: Company): WorkspaceDto => ({
   tenantId,
   companyId,
   role,
@@ -71,7 +77,7 @@ const workspaceOf = ({ tenantId, companyId, role, currency, scale, needsSetup, a
   ...(settingAccounts === undefined ? {} : { settingAccounts }),
   tooLong: [],
 });
-const props = { data: limited, workspace: workspaceOf(limited), version: 0, busy: false, run: () => undefined, onSaved: async () => undefined, open: () => undefined, openRecord: () => undefined, mayOpenRecord: () => true };
+const props = { workspace: workspaceOf(limited), version: 0, busy: false, run: () => undefined, onSaved: async () => undefined, open: () => undefined, openRecord: () => undefined, mayOpenRecord: () => true };
 const contactList = (rows: readonly PartyDto[], more: Partial<ListState<PartyDto, ContactsQuery>> = {}): ListState<PartyDto, ContactsQuery> => ({ ...emptyList<PartyDto, ContactsQuery>({}, false), rows, loaded: true, ...more });
 const contactsView = (state: ListState<PartyDto, ContactsQuery>, area: string | null = "crm", search = "") => (
   <ContactsView state={state} search={search} area={area} onSearch={() => undefined} onNew={() => undefined} onEdit={() => undefined} onMore={() => undefined} onRetry={() => undefined} />
@@ -116,7 +122,7 @@ const purchasingLists = (can: (permission: string) => boolean) => (
 const inventoryLists = (can: (permission: string) => boolean, deliveries: readonly DeliveryRowDto[] = [toSend]) => (
   <>
     <ToDeliverView state={listOfRows(deliveries)} search="" mayDeliver={can("inventory:write")} onSearch={nothing} onDeliver={nothing} onMore={nothing} onRetry={nothing} />
-    <ProductsView state={listOfRows(limited.inventory.products)} search="" mayWrite={can("inventory:write")} onSearch={nothing} onNew={nothing} onEdit={nothing} onMore={nothing} onRetry={nothing} />
+    <ProductsView state={listOfRows(limited.products)} search="" mayWrite={can("inventory:write")} onSearch={nothing} onNew={nothing} onEdit={nothing} onMore={nothing} onRetry={nothing} />
     <StockLevels levels={ready({ rows: [levelRow], tooLong: false })} search="" onSearch={nothing} onRetry={nothing} can={can} busy={false} run={nothing} onSet={nothing} />
     <StockView state={listOfRows([stockRow])} search="" mayWrite={can("inventory:write")} onSearch={nothing} onWriteOff={nothing} onMore={nothing} onRetry={nothing} />
     {can("accounting:read") && <StockValueView state={listOfRows([layer])} currency="USD" search="" onSearch={nothing} onMore={nothing} onRetry={nothing} />}
@@ -284,22 +290,6 @@ describe("Settings with a list that is too long", () => {
     const periods = shown("fiscalPeriods");
     expect(periods).toContain("There are more than 2,000 periods, so they cannot be listed here.");
     expect(periods).not.toMatch(/No periods yet|Open next year|more than 2,000 accounts/);
-  });
-});
-
-it("I-LOAD-11: only the pages that have not moved ask for the dashboard", () => {
-  expect(Object.fromEntries(WORKSPACES.map(({ id }) => [id, needsDashboard(id)]))).toEqual({
-    today: false,
-    approvals: true,
-    accounting: false,
-    sales: false,
-    inventory: false,
-    purchasing: false,
-    contacts: false,
-    reports: false,
-    settings: false,
-    agents: false,
-    members: false,
   });
 });
 
@@ -520,7 +510,11 @@ const bill = {
   unpaid: money,
   isMatched: false,
 };
-const books = withDefaults({
+const journal: readonly JournalEntryDto[] = [
+  { id: "e-1", number: "1", sourceType: "invoice", sourceId: "i-1", currency: "USD", entryDate: "2026-07-10", postedAt: "2026-07-10T00:00:00Z", status: "posted", lines: [] },
+  { id: "e-pay", number: "2", sourceType: "payment", sourceId: "e-pay", currency: "USD", entryDate: "2026-07-20", postedAt: "2026-07-20T00:00:00Z", status: "posted", lines: [] },
+];
+const books: Company = {
   ...limited,
   accounts: [
     { id: "acc-1", code: "6000", name: "Rent", type: "expense", isActive: true, isCash: false },
@@ -529,12 +523,7 @@ const books = withDefaults({
     { id: "acc-old", code: "6900", name: "Old expense", type: "expense", isActive: false, isCash: false },
   ],
   settingAccounts: { arAccountId: "acc-ar", apAccountId: "x", taxReceivableAccountId: "x" },
-  invoices: [bill],
-  journalEntries: [
-    { id: "e-1", number: "1", sourceType: "invoice", sourceId: "i-1", currency: "USD", entryDate: "2026-07-10", postedAt: "2026-07-10T00:00:00Z", status: "posted", lines: [] },
-    { id: "e-pay", number: "2", sourceType: "payment", sourceId: "e-pay", currency: "USD", entryDate: "2026-07-20", postedAt: "2026-07-20T00:00:00Z", status: "posted", lines: [] },
-  ],
-});
+};
 const sale = {
   id: "s-1",
   number: "12",
@@ -552,7 +541,7 @@ const close = () => undefined;
 /** The same documents as the server now answers with them, one record at a time. */
 const billRecord: InvoiceRecordDto = { ...bill, contact: "Apex Supply", lines: bill.lines.map((line) => ({ ...line, account: "6000 Rent" })), settlements: [] };
 const recordedPayment = { ...settlement, isRecorded: true };
-const entryRecord: EntryRecordDto = { ...books.journalEntries[0]!, about: { kind: "invoice", direction: "vendor_bill", number: "4" }, lines: [] };
+const entryRecord: EntryRecordDto = { ...journal[0]!, about: { kind: "invoice", direction: "vendor_bill", number: "4" }, lines: [] };
 const listedBill: ListedInvoiceDto = { id: bill.id, number: bill.number, direction: "vendor_bill", partyId: bill.partyId, issueDate: bill.issueDate, status: bill.status, total: money, unpaid: money, contact: "Apex Supply" };
 const listedEntry: ListedEntryDto = { id: "e-pay", number: "2", entryDate: "2026-07-20", about: { kind: "payment", direction: "vendor_bill", number: "4" }, amount: money };
 const listOf = <Row, Query>(query: Query, rows: readonly Row[], more: Partial<ListState<Row, Query>> = {}): ListState<Row, Query> => ({ ...emptyList<Row, Query>(query, false), rows, loaded: true, ...more });
@@ -759,7 +748,7 @@ describe("buttons (specs/zenui-v2-1.spec.md, section 3)", () => {
     { id: "a", startDate: "2027-01-01", endDate: "2027-01-31", status: "open" },
     { id: "b", startDate: "2027-02-01", endDate: "2027-02-28", status: "open" },
   ];
-  const full = { ...books, fiscalPeriods: periods, invoices: [{ ...bill, status: "partially_paid", settlements: [settlement] }] };
+  const full = { ...books, fiscalPeriods: periods };
   const goods = saleRecord({ status: "confirmed", lines: [{ ...sale.lines[0]!, productId: "p", deliveredQty: "2" }], deliveries: [toSend] });
   const priced = purchaseRecord({ status: "partially_received", lines: limited.purchaseOrders[0]!.lines.map((line) => ({ ...line, receivedQty: "2", unitPrice: money })) });
   /** Every screen and form page, as a role sees it. */

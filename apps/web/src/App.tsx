@@ -2,17 +2,13 @@ import { useCallback, useEffect, useRef, useState, type ComponentType } from "re
 import type { GridDensity, ThemeMode } from "@ozeno/zenui";
 import {
   ApiError,
-  fetchDashboard,
   fetchMe,
   fetchProposals,
   fetchWorkspace,
   logout,
   setScope,
   setSignedOutHandler,
-  withDefaults,
-  type DashboardData,
   type MeResponse,
-  type ProposalsResponse,
   type Scope,
   type WorkspaceDto,
 } from "./api";
@@ -36,15 +32,13 @@ import { Settings } from "./screens/Settings";
 import { Setup } from "./screens/Setup";
 import type { ActionProps, Message, MovedProps, RecordLinks } from "./screens/shared";
 import { Today } from "./screens/Today";
-import { needsDashboard, openingRecord } from "./shell";
+import { NO_PROPOSALS, openingRecord, waitingCount } from "./shell";
 import { inWords } from "./status";
 import { Button } from "./ui/Button";
 import { Notice } from "./ui/Notice";
 
-/** The screens that load their own sections, from the workspace on. Approvals still reads the dashboard. */
+/** The screens that take the workspace and load their own sections. Approvals is handed the proposals instead. */
 const MOVED: Partial<Record<WorkspaceId, ComponentType<MovedProps & RecordLinks & ActionProps>>> = { accounting: Accounting, sales: Sales, inventory: Inventory, purchasing: Purchasing, contacts: Contacts, reports: Reports, settings: Settings };
-
-const NO_PROPOSALS: ProposalsResponse = { proposals: [], more: false };
 
 const stopped = (title: string): Message => ({ state: "stopped", title });
 
@@ -58,9 +52,6 @@ export function App() {
   const [company, setCompany] = useState<WorkspaceDto | null>(null);
   /** Goes up after every save. */
   const [version, setVersion] = useState(0);
-  /** The dashboard, for Approvals, which still reads it. Loaded when it is opened. */
-  const [data, setData] = useState<DashboardData | null>(null);
-  const [dashboardFailed, setDashboardFailed] = useState(false);
   const [proposals, setProposals] = useState(NO_PROPOSALS);
   const [busy, setBusy] = useState(false);
   /** Changes on every click in the menu, so choosing a page again leaves an open form. */
@@ -75,12 +66,8 @@ export function App() {
   const [message, setMessage] = useState<Message | null>(null);
   const [loadFailed, setLoadFailed] = useState(false);
   const latestLoad = useRef(0);
-  const latestDashboard = useRef(0);
-  /** The dashboard request on its way, so that it is not asked for twice. */
-  const dashboardAsked = useRef<Promise<boolean> | null>(null);
-  /** The page on screen now, for a save that ends after the person moved on. */
-  const shownPage = useRef(active);
-  shownPage.current = active;
+  /** The proposals are also read without the workspace, so they count their own loads. */
+  const latestProposals = useRef(0);
   /** The closed-menu bar of small screens, and of the top layout below 1280px. Where the menu is always there, this stays false. */
   const [menuOpen, setMenuOpen] = useState(false);
   const menuButton = useRef<HTMLButtonElement>(null);
@@ -102,7 +89,7 @@ export function App() {
   }, [menuOpen]);
 
   // A page chosen from the small-screen menu starts at its heading, not at the closed menu.
-  // A page that waits for its data has no heading yet, so this looks again when the data arrives.
+  // A page that waits for the workspace has no heading yet, so this looks again when it arrives.
   // A record that loads by itself calls this when it arrives.
   const focusHeading = useCallback(() => {
     if (headingNext.current) {
@@ -114,7 +101,7 @@ export function App() {
       }
     }
   }, []);
-  useEffect(focusHeading, [focusHeading, visit, data, company]);
+  useEffect(focusHeading, [focusHeading, visit, company]);
 
   useEffect(() => {
     const onHashChange = () => setLink(readLink(window.location.hash));
@@ -125,11 +112,8 @@ export function App() {
   const chooseScope = useCallback((next: Scope | undefined) => {
     // Never show one company's figures under another company's name, also when an answer comes late.
     latestLoad.current += 1;
-    latestDashboard.current += 1;
-    dashboardAsked.current = null;
     setCompany(null);
-    setData(null);
-    setDashboardFailed(false);
+    latestProposals.current += 1;
     setProposals(NO_PROPOSALS);
     // A record that was asked for belongs to the company it was asked in.
     setTarget(null);
@@ -146,24 +130,24 @@ export function App() {
     chooseScope(undefined);
   }, [chooseScope]);
 
-  /** What a failed load of the workspace or the dashboard has in common. True when nothing more is to be said. */
-  const refused = useCallback(
-    (err: unknown): boolean => {
-      if (err instanceof ApiError && err.status === 401) {
-        signOutLocally();
-        return true;
+  /** A failed load keeps the list of an earlier one, and says that it failed. Resolves to false then. */
+  const loadProposals = useCallback(async (): Promise<boolean> => {
+    latestProposals.current += 1;
+    const load = latestProposals.current;
+    try {
+      const list = await fetchProposals();
+      if (load === latestProposals.current) {
+        setProposals({ list, failure: null });
       }
-      if (err instanceof ApiError && err.status === 403) {
-        setCompany(null);
-        setData(null);
-        setAccessDenied(true);
-        return true;
+      return true;
+    } catch (error) {
+      // A 401 has signed the person out already, which makes this load an old one.
+      if (load === latestProposals.current) {
+        setProposals((held) => ({ list: held.list, failure: { error } }));
       }
-      setMessage(stopped(errorText(err, UNREACHABLE)));
       return false;
-    },
-    [signOutLocally],
-  );
+    }
+  }, []);
 
   /** Loads the workspace and the proposals. Resolves to false when they are not fresh afterwards. */
   const loadCompany = useCallback(async (): Promise<boolean> => {
@@ -172,51 +156,29 @@ export function App() {
     setLoadFailed(false);
     try {
       // The proposals are their own section: without them the pages still open, with the list as it was.
-      const [workspace, proposed] = await Promise.all([fetchWorkspace(), fetchProposals().catch((err: unknown) => (err instanceof ApiError && err.status === 401 ? Promise.reject(err) : null))]);
+      const [workspace, proposed] = await Promise.all([fetchWorkspace(), loadProposals()]);
       if (load !== latestLoad.current) {
         return false;
       }
       setCompany(workspace);
-      if (proposed !== null) {
-        setProposals(proposed);
-      }
       setAccessDenied(false);
-      return proposed !== null;
+      return proposed;
     } catch (err) {
-      if (load === latestLoad.current && !refused(err)) {
+      if (load !== latestLoad.current) {
+        return false;
+      }
+      if (err instanceof ApiError && err.status === 401) {
+        signOutLocally();
+      } else if (err instanceof ApiError && err.status === 403) {
+        setCompany(null);
+        setAccessDenied(true);
+      } else {
+        setMessage(stopped(errorText(err, UNREACHABLE)));
         setLoadFailed(true);
       }
       return false;
     }
-  }, [refused]);
-
-  /** Always asks anew, and overtakes a request on its way. Resolves to false when the data is not fresh afterwards. */
-  const loadDashboard = useCallback((): Promise<boolean> => {
-    latestDashboard.current += 1;
-    const load = latestDashboard.current;
-    setDashboardFailed(false);
-    const asked = fetchDashboard().then(
-      (dash) => {
-        if (load !== latestDashboard.current) {
-          return false;
-        }
-        dashboardAsked.current = null;
-        setData(withDefaults(dash));
-        return true;
-      },
-      (err: unknown) => {
-        if (load === latestDashboard.current) {
-          dashboardAsked.current = null;
-          if (!refused(err)) {
-            setDashboardFailed(true);
-          }
-        }
-        return false;
-      },
-    );
-    dashboardAsked.current = asked;
-    return asked;
-  }, [refused]);
+  }, [signOutLocally, loadProposals]);
 
   useEffect(() => {
     setSignedOutHandler(signOutLocally);
@@ -249,41 +211,20 @@ export function App() {
     }
   }, [me, scope, loadCompany]);
 
-  /** Agents submit at any time, so the list is read again when a person comes back to the page. */
-  const refreshProposals = useCallback(async () => {
-    const load = latestLoad.current;
-    try {
-      const latest = await fetchProposals();
-      if (load === latestLoad.current) {
-        setProposals(latest);
-      }
-    } catch {
-      // The list on screen stays. Opening or deciding a proposal reports its own errors.
-    }
-  }, []);
-
   useEffect(() => {
     if (me === null || scope === undefined) {
       return;
     }
-    const onFocus = () => void refreshProposals();
+    // Agents submit at any time, so the list is read again when a person comes back to the page.
+    const onFocus = () => void loadProposals();
     window.addEventListener("focus", onFocus);
     return () => window.removeEventListener("focus", onFocus);
-  }, [me, scope, refreshProposals]);
+  }, [me, scope, loadProposals]);
 
   /** Reloads the data after something was saved, then says what was done. */
   const showSaved = async (done: string, posts: boolean) => {
     setVersion((count) => count + 1);
-    const onScreen = needsDashboard(shownPage.current);
-    if (!onScreen) {
-      // No page shows it, and it is old now: it loads again when a page needs it.
-      latestDashboard.current += 1;
-      dashboardAsked.current = null;
-      setData(null);
-      setDashboardFailed(false);
-    }
-    const loaded = await Promise.all([loadCompany(), onScreen ? loadDashboard() : true]);
-    const fresh = loaded.every(Boolean);
+    const fresh = await loadCompany();
     setMessage({
       title: done,
       ...(posts ? { state: "posted" } : {}),
@@ -322,24 +263,14 @@ export function App() {
       ? -1
       : me.memberships.findIndex((m) => m.tenantId === scope.tenantId && m.companyId === scope.companyId);
 
-  // Only a page that still reads the dashboard asks for it.
-  const wantsDashboard = me !== null && scope !== undefined && needsDashboard(active) && visible(activeWorkspace) && data === null && !dashboardFailed && !accessDenied;
-  useEffect(() => {
-    if (wantsDashboard && dashboardAsked.current === null) {
-      void loadDashboard();
-    }
-  }, [wantsDashboard, scope, loadDashboard]);
-
   const openPage = (id: WorkspaceId) => {
-    // Choosing a page again after a failure tries again.
-    setDashboardFailed(false);
     setTarget(null);
     setActive(id);
     setVisit((count) => count + 1);
     setMessage(null);
     headingNext.current = menuOpen;
     setMenuOpen(false);
-    void refreshProposals();
+    void loadProposals();
   };
 
   const mayOpenRecord = (kind: RecordKind) => visible(WORKSPACES.find((w) => w.id === RECORD_WORKSPACE[kind])!);
@@ -351,10 +282,6 @@ export function App() {
     }
     const opening = openingRecord(kind, active);
     setTarget({ kind, id });
-    // As when a page is chosen from the menu: opening Approvals after a failure tries again.
-    if (opening.readsDashboard) {
-      setDashboardFailed(false);
-    }
     if (opening.startsAgain) {
       setVisit((count) => count + 1);
     }
@@ -362,7 +289,7 @@ export function App() {
     setMessage(null);
     headingNext.current = true;
     setMenuOpen(false);
-    void refreshProposals();
+    void loadProposals();
   };
 
   const handleSignOut = async () => {
@@ -399,8 +326,7 @@ export function App() {
   }
 
   const Moved = MOVED[active];
-  const waiting = proposals.proposals.filter((proposal) => proposal.status === "pending").length;
-  const waitingCount = `${waiting}${proposals.more && waiting === proposals.proposals.length ? "+" : ""}`;
+  const waiting = waitingCount(proposals.list);
   const companyKey = `${scope?.tenantId}|${scope?.companyId}`;
   const screenProps = { can, busy, run: (done: string, action: () => Promise<unknown>, posts = false) => void runAction(done, action, posts), onSaved: (done: string, posts = false) => showSaved(done, posts) };
 
@@ -432,17 +358,17 @@ export function App() {
           <div className="oz-logo" role="img" aria-label="Ozeno" />
           <button ref={menuButton} type="button" className="oz-btn oz-btn--plain oz-menu-toggle" aria-expanded={menuOpen} aria-controls="oz-side-body" onClick={() => setMenuOpen(!menuOpen)}>
             Menu
-            {waiting > 0 && (
+            {waiting !== "" && (
               <>
                 <span className="oz-sr">, </span>
-                <span className="tabular-nums">{waitingCount}</span>
+                <span className="tabular-nums">{waiting}</span>
                 <span className="oz-sr"> waiting</span>
               </>
             )}
           </button>
         </div>
         <div id="oz-side-body" className="oz-side-body">
-          <Menu can={can} active={active} waiting={waiting > 0 ? waitingCount : ""} onOpen={openPage} />
+          <Menu can={can} active={active} waiting={waiting} onOpen={openPage} />
           <div className="oz-side-foot">
             {!topBar && companyChoice}
             <Account
@@ -466,8 +392,8 @@ export function App() {
           {message !== null && <Notice {...message} onDismiss={() => setMessage(null)} />}
           {company !== null ? (
             <>
-              {active === "today" && waiting > 0 && (
-                <Notice state="proposed" title={waiting === 1 ? "1 proposal waits for your decision" : `${waitingCount} proposals wait for your decision`} detail="Open Approvals to check what would change." />
+              {active === "today" && waiting !== "" && (
+                <Notice state="proposed" title={waiting === "1" ? "1 proposal waits for your decision" : `${waiting} proposals wait for your decision`} detail="Open Approvals to check what would change." />
               )}
               {active === "today" && company.needsSetup ? (
                 <Setup key={companyKey} can={can} onSaved={screenProps.onSaved} />
@@ -478,23 +404,9 @@ export function App() {
                   <Moved key={`${companyKey}|${visit}`} workspace={company} version={version} {...screenProps} openRecord={openRecord} mayOpenRecord={mayOpenRecord} onRecordShown={focusHeading} {...(target === null ? {} : { target })} />
                 )
               )}
-              {needsDashboard(active) &&
-                (data !== null ? (
-                  active === "approvals" && <Approvals key={`${companyKey}|${target?.kind === "proposal" ? target.id : ""}`} {...(target?.kind === "proposal" ? { opened: target.id } : {})} data={data} list={proposals} onMessage={setMessage} onSaved={showSaved} onStale={refreshProposals} />
-                ) : dashboardFailed ? (
-                  <div>
-                    <Button
-                      onClick={() => {
-                        setMessage(null);
-                        void loadDashboard();
-                      }}
-                    >
-                      Try again
-                    </Button>
-                  </div>
-                ) : (
-                  <p className="oz-muted">Loading…</p>
-                ))}
+              {active === "approvals" && (
+                <Approvals key={`${companyKey}|${target?.kind === "proposal" ? target.id : ""}`} {...(target?.kind === "proposal" ? { opened: target.id } : {})} workspace={company} {...proposals} onMessage={setMessage} onSaved={showSaved} onStale={loadProposals} />
+              )}
               {active === "agents" && <Agents key={companyKey} onError={showError} onDone={showDone} />}
               {active === "members" && <Members key={companyKey} onError={showError} onDone={showDone} />}
             </>

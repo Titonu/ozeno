@@ -28,8 +28,12 @@ async function ok(action: string, input: unknown, scope: Scope = HQ): Promise<Re
   expect([action, res.status, body["error"]]).toEqual([action, 200, undefined]);
   return body;
 }
-const levels = async (role = "owner", scope: Scope = HQ) =>
-  ((await (await call(app, "/api/v1/dashboard", { cookie: cookies[role], ...scope })).json()) as { stockLevels?: Record<string, unknown>[] }).stockLevels;
+/** The stock levels of the list, or `undefined` for a role that is refused it. */
+async function levels(role = "owner", scope: Scope = HQ): Promise<Record<string, unknown>[] | undefined> {
+  const res = await call(app, `/api/v1/lists/stock-levels?today=${new Date().toISOString().slice(0, 10)}`, { cookie: cookies[role], ...scope });
+  expect([role, res.status]).toEqual([role, ROLE_PERMISSIONS[role as Role].has("inventory:read") ? 200 : 403]);
+  return ((await res.json()) as { rows?: Record<string, unknown>[] }).rows;
+}
 
 async function product(sku: string, scope: Scope = HQ): Promise<string> {
   return ((await ok("inventory.product.create", { id: randomUUID(), sku, name: `Part ${sku}`, uom: "unit", costingMethod: "fifo" }, scope))["product"] as { id: string }).id;
@@ -196,7 +200,7 @@ describe("I-REORD-10: the daily brief", () => {
     await ok("purchase.order.create", { id: order, vendorPartyId: supplier, orderDate: day(-3), expectedDate: day(0), lines: [{ productId: part, quantity: "10", unitPriceMinor: "100", taxRateBps: 0 }] });
     await ok("purchase.order.confirm", { orderId: order, confirmedDate: day(-2) });
     const late = async (today: string) => {
-      const rows = ((await (await call(app, `/api/v1/dashboard?today=${today}`, { cookie: cookies["owner"], ...HQ })).json()) as { stockLevels: { sku: string; lateSince?: string }[] }).stockLevels;
+      const rows = ((await (await call(app, `/api/v1/lists/stock-levels?today=${today}`, { cookie: cookies["owner"], ...HQ })).json()) as { rows: { sku: string; lateSince?: string }[] }).rows;
       const counted = ((await (await call(app, `/api/v1/brief?today=${today}`, { cookie: cookies["owner"], ...HQ })).json()) as { findings: { check: string; late?: number }[] }).findings.find(({ check }) => check === "stock_low")?.late;
       return [rows.find((row) => row.sku === "LATE")?.lateSince, counted];
     };

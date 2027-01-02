@@ -1,33 +1,24 @@
 import { formatAmount, formatBps } from "@ozeno/zenui";
-import type { DashboardData, PreviewChangeDto } from "./api";
-import { entryName, invoiceName, purchaseName, saleName } from "./documents";
+import type { PreviewChangeDto, ProposalNameKind, ProposalNamesDto } from "./api";
 import { inWords, statusOf, type DocumentKind } from "./status";
 
 /** The names the reader may see for recorded ids, by the kind of record. */
-export type Names = Readonly<Record<"account" | "party" | "product" | "location" | "stage" | "opportunity" | "purchaseLine" | "order" | "invoice" | "entry", ReadonlyMap<string, string>>>;
+export type Names = Readonly<Record<ProposalNameKind, ReadonlyMap<string, string>>>;
 
-/** A line's id is unique only within its order, so an id used twice with different words stays an id. */
-function purchaseLineNames(data: DashboardData): ReadonlyMap<string, string> {
-  const found = new Map<string, Set<string>>();
-  for (const line of data.purchaseOrders.flatMap((order) => order.lines)) {
-    found.set(line.lineId, (found.get(line.lineId) ?? new Set()).add(line.description));
-  }
-  return new Map([...found].flatMap(([id, [only, ...others]]) => (only === undefined || others.length > 0 ? [] : [[id, only] as const])));
-}
-
-export function namesIn(data: DashboardData): Names {
+/** What the server sent with a proposal. A kind the reader may not read is absent, and then none of it has a name. */
+export function namesOf(sent: ProposalNamesDto | undefined): Names {
+  const of = (kind: ProposalNameKind) => new Map(Object.entries(sent?.[kind] ?? {}));
   return {
-    account: new Map(data.accounts.map((account) => [account.id, `${account.code} ${account.name}`])),
-    party: new Map(data.parties.map((party) => [party.id, party.name])),
-    product: new Map(data.inventory.products.map((product) => [product.id, product.name])),
-    location: new Map(data.inventory.locations.map((location) => [location.id, location.name])),
-    stage: new Map(data.pipelineStages.map((stage) => [stage.id, stage.name])),
-    opportunity: new Map(data.opportunities.map((opportunity) => [opportunity.id, opportunity.title])),
-    purchaseLine: purchaseLineNames(data),
-    // Warehouse staff know a sales order only from its deliveries.
-    order: new Map([...data.deliveries.map((line) => [line.orderId, saleName({ number: line.orderNumber })] as const), ...data.salesOrders.map((order) => [order.id, saleName(order)] as const), ...data.purchaseOrders.map((order) => [order.id, purchaseName(order)] as const)]),
-    invoice: new Map(data.invoices.map((invoice) => [invoice.id, invoiceName(invoice)])),
-    entry: new Map(data.journalEntries.map((entry) => [entry.id, entryName(entry)])),
+    account: of("account"),
+    party: of("party"),
+    product: of("product"),
+    location: of("location"),
+    stage: of("stage"),
+    opportunity: of("opportunity"),
+    purchaseLine: of("purchaseLine"),
+    order: of("order"),
+    invoice: of("invoice"),
+    entry: of("entry"),
   };
 }
 

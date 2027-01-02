@@ -28,7 +28,7 @@ function advance(company: Company, targetStageId: string): Promise<Response> {
   return call(app, "/api/v1/actions/crm.opportunity.advance", { method: "POST", body: { opportunityId: "opp-demo-1", targetStageId }, cookie, ...company });
 }
 
-const read = (company: Company) => call(app, "/api/v1/dashboard", { cookie, ...company });
+const read = (company: Company) => call(app, "/api/v1/workspace", { cookie, ...company });
 
 async function state(company: Company): Promise<string> {
   const result = await test.owner.query(
