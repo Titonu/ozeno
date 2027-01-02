@@ -20,7 +20,7 @@
   "devDependencies": {
     "@fontsource-variable/hanken-grotesk": "^6.0.2",
     "@fontsource-variable/plus-jakarta-sans": "^6.0.2",
-    "@types/node": "^24.0.0",
+    "@types/node": "^26.6.12",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
     "@vitejs/plugin-react": "^4.3.4",
