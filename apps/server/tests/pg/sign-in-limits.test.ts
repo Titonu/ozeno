@@ -258,16 +258,10 @@ describe("I-ASR-09: a flood adds counts, not rows", () => {
 
   it("holds at most 1,000 addresses an hour and one shared entry, for counts and for waits", async () => {
     const address = "'198.' || (n / 62500) || '.' || (n / 250 % 250) || '.' || (n % 250)";
-    const flood = (from: number, to: number) =>
-      test.app.query(
-        `SELECT set_config('app.caller_address', ${address}, false), ozeno_auth.count_refused_token(), ozeno_auth.login('flood' || n || '@x.test', $1, $2, true) FROM generate_series($3::int, $4::int) n`,
-        [randomBytes(32), randomBytes(32), from, to],
-      );
-    await flood(1, 200);
-    // Until these tables have statistics, the clean-up in count_refusal reads the whole table again for every
-    // row, and the flood can take minutes. On a running server autovacuum gathers them.
-    await test.owner.query("ANALYZE ozeno_auth.login_addresses, ozeno_auth.login_failures, ozeno_auth.refusal_counts");
-    await flood(201, 2000);
+    await test.app.query(
+      `SELECT set_config('app.caller_address', ${address}, false), ozeno_auth.count_refused_token(), ozeno_auth.login('flood' || n || '@x.test', $1, $2, true) FROM generate_series(1, 2000) n`,
+      [randomBytes(32), randomBytes(32)],
+    );
     expect((await counts()).every(({ rows }) => rows <= 1001)).toBe(true);
     expect((await counts()).find(({ kind }) => kind === "agent_token")).toEqual({ kind: "agent_token", rows: 1001, count: 2000 });
     const stored = async (table: string) => (await test.owner.query<{ n: number }>(`SELECT count(DISTINCT address)::int AS n FROM ozeno_auth.${table}`)).rows[0]!.n;
@@ -284,5 +278,29 @@ describe("I-ASR-09: a flood adds counts, not rows", () => {
     await test.owner.query("INSERT INTO ozeno_auth.refusal_counts (hour, kind, address, count) VALUES (now() - interval '31 days', 'agent_token', 'old', 9), (now() - interval '29 days', 'agent_token', 'kept', 9)");
     await app.request("/mcp", { method: "POST", headers: { authorization: "Bearer made-up" } }, { incoming: { socket: { remoteAddress: "203.0.113.5" } } });
     expect((await test.owner.query("SELECT address FROM ozeno_auth.refusal_counts ORDER BY address")).rows).toEqual([{ address: "203.0.113.5" }, { address: "kept" }]);
+  });
+
+  it("removes what is older than a day with the next failure, and leaves a row that another attempt holds", async () => {
+    await test.owner.query(
+      `INSERT INTO ozeno_auth.login_addresses (address, first_at, last_at, recent)
+       SELECT a, now() - age, now() - age, ARRAY[now() - age] FROM (VALUES ('old', interval '25 hours'), ('held', interval '25 hours'), ('kept', interval '23 hours')) AS v (a, age)`,
+    );
+    await test.owner.query(
+      `INSERT INTO ozeno_auth.login_failures (email_hash, address, failures, last_at, wait_until)
+       SELECT sha256(convert_to(a, 'UTF8')), a, 1, now() - age, now() - age FROM (VALUES ('old', interval '25 hours'), ('held', interval '25 hours'), ('kept', interval '23 hours')) AS v (a, age)`,
+    );
+    const stored = async (table: string) => (await test.owner.query<{ address: string }>(`SELECT address FROM ozeno_auth.${table} ORDER BY address`)).rows.map(({ address }) => address);
+    const other = await test.owner.connect();
+    try {
+      await other.query("BEGIN");
+      await other.query("SELECT 1 FROM ozeno_auth.login_addresses WHERE address = 'held' FOR UPDATE");
+      await other.query("SELECT 1 FROM ozeno_auth.login_failures WHERE address = 'held' FOR UPDATE");
+      expect((await login("ana@c.test", WRONG)).status).toBe(401);
+    } finally {
+      await other.query("ROLLBACK");
+      other.release();
+    }
+    expect(await stored("login_addresses")).toEqual(["203.0.113.5", "held", "kept"]);
+    expect(await stored("login_failures")).toEqual(["203.0.113.5", "held", "kept"]);
   });
 });
