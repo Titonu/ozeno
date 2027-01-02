@@ -37,6 +37,9 @@ jobs:
             exit 1
           fi
 
+      - name: Test the secret guard for coding agents
+        run: bash .agents/hooks/block-secrets.test.sh
+
       - name: Enforce dual-license import boundaries
         run: |
           if git grep -nE "(from|import|require).*['\"](@ozeno/enterprise|\.\./.*enterprise/|enterprise/)" -- packages/kernel packages/cli modules packages/zenui; then
