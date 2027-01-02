@@ -3,6 +3,8 @@
 > **Status:** Frozen (Human Gate #1 — 2027-01-02) • **Packages:** `packages/zenui` (`MIT`), `apps/web` (`AGPLv3`)
 > **Depends On:** [web](./web.spec.md), which it amends (section 9). **Related:** [proposals](./proposals.spec.md), section 8
 
+> **Amended by:** [zenui-v2-1](./zenui-v2-1.spec.md) (2027-01-02), which replaces the `Button` row of section 6 and the "Menu" and "Small screens" lines of section 7.
+
 ## 1. Problem (checked in the code)
 
 - **Jade does not mean "posted".** It is also the main button, the sign-in button and every success message, including "Invitation created". Every invoice status has a Jade pill, even `draft` and `voided`.

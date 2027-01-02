@@ -18,12 +18,14 @@ interface RecordPageProps {
   readonly facts: Parameters<typeof Facts>[0]["facts"];
   /** What can be done with the record now. */
   readonly actions?: ReactNode;
+  /** A question an action asks before it runs, such as its date. */
+  readonly asking?: ReactNode;
   readonly onClose: () => void;
   readonly children: ReactNode;
 }
 
 /** One document as a whole page. */
-export function RecordPage({ title, from, facts, actions, onClose, children }: RecordPageProps) {
+export function RecordPage({ title, from, facts, actions, asking, onClose, children }: RecordPageProps) {
   return (
     <>
       <div>
@@ -33,6 +35,7 @@ export function RecordPage({ title, from, facts, actions, onClose, children }: R
         <h1 className="oz-title">{title}</h1>
         <div className="oz-actions oz-actions--wrap">{actions}</div>
       </div>
+      {asking}
       <Facts facts={facts} />
       {children}
     </>

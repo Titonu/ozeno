@@ -33,7 +33,7 @@ export function Purchasing(props: ScreenProps) {
         <div className="oz-section-head">
           <h2 className="oz-section">Purchase orders</h2>
           {can("purchase:write") && !data.needsSetup && (
-            <Button kind="main" onClick={() => setOpen("new")}>
+            <Button onClick={() => setOpen("new")}>
               New order
             </Button>
           )}
@@ -51,7 +51,7 @@ export function Purchasing(props: ScreenProps) {
             {
               head: "Order",
               cell: (row) => (
-                <Button aria-label={`Open ${purchaseName(row)}`} onClick={() => setOpen(row.id)}>
+                <Button kind="link" aria-label={`Open ${purchaseName(row)}`} onClick={() => setOpen(row.id)}>
                   {purchaseName(row)}
                 </Button>
               ),

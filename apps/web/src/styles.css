@@ -116,10 +116,33 @@ code,
   forced-color-adjust: none;
 }
 
-.oz-menu {
+.oz-side-body {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: var(--oz-space-5);
+  min-height: 0;
+}
+
+/* Only the small-screen bar has the button that opens the menu. */
+.oz-side-bar .oz-menu-toggle {
+  display: none;
+}
+
+.oz-menu,
+.oz-menu-group {
   display: flex;
   flex-direction: column;
   gap: 2px;
+}
+
+/* Between two kinds of work */
+.oz-menu-line {
+  width: auto;
+  height: 0;
+  margin: var(--oz-space-2) var(--oz-space-3);
+  border: 0;
+  border-top: 1px solid var(--oz-line);
 }
 
 .oz-nav {
@@ -158,22 +181,58 @@ code,
   flex-direction: column;
   gap: var(--oz-space-2);
   padding: 0 var(--oz-space-1) var(--oz-space-1);
+}
+
+.oz-side-foot select {
+  width: 100%;
+}
+
+/* Account: the button with the email, and the panel that floats above it */
+.oz-account .oz-account-toggle {
+  display: block;
+  width: 100%;
+  overflow: hidden;
+  font-weight: 500;
+  text-align: left;
+  text-overflow: ellipsis;
+}
+
+.oz-account-panel {
+  position: fixed;
+  left: var(--oz-space-3);
+  z-index: 2;
+  display: none;
+  flex-direction: column;
+  gap: var(--oz-space-4);
+  width: 320px;
+  max-width: calc(100vw - var(--oz-space-6));
+  padding: var(--oz-space-4);
+  border: 1px solid var(--oz-line);
+  border-radius: var(--oz-radius-sheet);
+  background: var(--oz-surface);
+  box-shadow: var(--oz-shadow-float);
+}
+
+.oz-account-panel.is-open {
+  display: flex;
+}
+
+.oz-account-email {
   overflow-wrap: anywhere;
+}
+
+.oz-pref {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  font-weight: 600;
 }
 
 .oz-main {
   min-width: 0;
   background: var(--oz-surface);
   border-left: 1px solid var(--oz-line);
-}
-
-.oz-topbar {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  gap: var(--oz-space-3);
-  padding: var(--oz-space-3) var(--oz-space-10);
-  border-bottom: 1px solid var(--oz-line);
 }
 
 .oz-content {
@@ -273,6 +332,63 @@ code,
 
 .oz-actions--wrap {
   flex-wrap: wrap;
+}
+
+/* An action on one row of a table: a word with a line under it, as high as the row */
+.oz-act {
+  display: inline-flex;
+  align-items: center;
+  height: calc(var(--oz-row) - 1px);
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--oz-ink);
+  font: inherit;
+  font-weight: 600;
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.oz-act:hover {
+  text-decoration-thickness: 2px;
+}
+
+.oz-act--stop {
+  color: var(--oz-stop);
+}
+
+.oz-act:disabled {
+  color: var(--oz-muted);
+  text-decoration-thickness: 1px;
+  cursor: not-allowed;
+}
+
+/* The line editor's rows follow their inputs, not the row height. */
+.oz-lines .oz-act {
+  height: 36px;
+}
+
+.oz-actions:has(> .oz-act) {
+  gap: var(--oz-space-4);
+}
+
+/* A question an action asks before it runs, such as its date */
+.oz-ask {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--oz-space-3);
+  padding: var(--oz-space-3) var(--oz-space-4);
+  border: 1px solid var(--oz-line);
+  border-radius: var(--oz-radius-sheet);
+  background: var(--oz-sunken);
+}
+
+.oz-ask strong {
+  margin-right: auto;
 }
 
 /* Fields */
@@ -841,33 +957,59 @@ select {
     grid-template-rows: auto 1fr;
   }
 
+  /* One bar: the logo and the button that opens the menu. */
   .oz-side {
     position: static;
     height: auto;
+    gap: 0;
+    padding: var(--oz-space-2) var(--oz-space-4);
+  }
+
+  .oz-side-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
     gap: var(--oz-space-3);
   }
 
-  .oz-menu {
-    flex-flow: row wrap;
+  .oz-side-bar .oz-menu-toggle {
+    display: inline-flex;
+    gap: var(--oz-space-2);
+    min-height: 44px;
   }
 
-  .oz-side-foot {
-    flex-flow: row wrap;
-    align-items: center;
+  .oz-side-body {
+    display: none;
+    padding-block: var(--oz-space-3) var(--oz-space-2);
+  }
+
+  .oz-side.is-open .oz-side-body {
+    display: flex;
+  }
+
+  .oz-nav {
+    min-height: 44px;
+  }
+
+  /* The account controls are part of the open menu, with no second panel. */
+  .oz-account .oz-account-toggle {
+    display: none;
+  }
+
+  .oz-account-panel {
+    position: static;
+    display: flex;
+    width: auto;
+    max-width: none;
+    padding: var(--oz-space-2) 0 0;
+    border: 0;
+    background: none;
+    box-shadow: none;
   }
 
   .oz-main {
     border-left: 0;
     border-top: 1px solid var(--oz-line);
-  }
-
-  .oz-topbar {
-    justify-content: flex-start;
-    padding-inline: var(--oz-space-4);
-  }
-
-  .oz-topbar .oz-choice label {
-    padding-inline: var(--oz-space-2);
   }
 
   .oz-content {

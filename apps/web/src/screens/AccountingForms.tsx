@@ -237,7 +237,7 @@ export function InvoicePage({ invoice, data, can, onSaved, onClose }: FormProps 
         mayWrite && (
           <>
             {isOpen && (
-              <Button kind="main" onClick={() => setPage("pay")}>
+              <Button onClick={() => setPage("pay")}>
                 Record payment
               </Button>
             )}
@@ -284,7 +284,7 @@ export function InvoicePage({ invoice, data, can, onSaved, onClose }: FormProps 
               cell: (payment) =>
                 // One that came from a bank line is undone there, together with the match.
                 mayWrite && payment.reversedOn === undefined && entries.get(payment.entryId)?.sourceType === "payment" ? (
-                  <Button aria-label={`Reverse payment of ${payment.date}`} onClick={() => setPage(payment)}>
+                  <Button kind="link" stop aria-label={`Reverse payment of ${payment.date}`} onClick={() => setPage(payment)}>
                     Reverse
                   </Button>
                 ) : null,

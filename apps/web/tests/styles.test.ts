@@ -41,3 +41,16 @@ describe("I-UI-06: Jade and Indigo each mean one thing", () => {
     }
   });
 });
+
+describe("I-UI-15: a row action is underlined text", () => {
+  const body = (selector: string) => rules.filter((rule) => rule.selector.split(/,\s*/).includes(selector)).map((rule) => rule.body).join(";");
+
+  it("has an underline at rest, and no box", () => {
+    expect(body(".oz-act")).toMatch(/text-decoration:\s*underline/);
+    expect(body(".oz-act")).toMatch(/border:\s*0\b/);
+    expect(body(".oz-act")).toMatch(/background:\s*(none|transparent)/);
+    for (const rule of rules.filter((rule) => /\.oz-act\b/.test(rule.selector))) {
+      expect(rule.body, rule.selector).not.toMatch(/text-decoration:\s*none|border(-\w+)?:\s*[1-9]/);
+    }
+  });
+});

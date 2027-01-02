@@ -78,6 +78,7 @@ export function Members({ onError, onDone }: { readonly onError: (text: string) 
             cell: (member) => (
               <div className="oz-actions">
                 <Button
+                  kind="link"
                   aria-label={`Create reset link for ${member.email}`}
                   onClick={() =>
                     void run(`Reset link created for ${member.email}`, async () => {
