@@ -32,6 +32,7 @@ import {
   briefDays,
   buildBrief,
   computeTotals,
+  stockLowOf,
   PulseError,
   runPulseQuery,
   type DailyBrief,
@@ -498,6 +499,7 @@ describe("brief totals: exact fixture values (specs/pulse-slice2.spec.md §3)", 
       // 1001 at 50% is 501; a won deal is not open.
       openDeals: [usd(501n)],
       openPurchaseOrders: 3,
+      stockLow: { low: 0, late: 0, first: [] },
     });
   });
 
@@ -1099,5 +1101,13 @@ describe("Pulse pivot default status filter", () => {
     expect(total("purchase_orders", ["cancelled"])).toBe(
       PURCHASE_ORDERS.filter((p) => p.status === "cancelled").length,
     );
+  });
+});
+
+describe("the brief keeps three stock levels by name (specs/reorder-rules.spec.md §6)", () => {
+  it("counts all of them, and names low ones first, then late ones, each by code", () => {
+    const level = (code: string, state: string, lateSince?: string) => ({ code, name: code, state, ...(lateSince === undefined ? {} : { lateSince }) });
+    const levels = [level("A", "waiting", "2026-04-01"), level("E", "low"), level("B", "enough"), level("D", "low"), level("C", "waiting"), level("F", "waiting", "2026-04-02")];
+    expect(stockLowOf(levels)).toEqual({ low: 2, late: 2, first: [{ code: "D", name: "D", state: "low" }, { code: "E", name: "E", state: "low" }, { code: "A", name: "A", state: "late" }] });
   });
 });

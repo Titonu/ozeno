@@ -50,7 +50,7 @@ export function TodayPage({ data, can, open, brief, failed }: TodayProps & { rea
   const { trialBalance: balance, currency, scale } = data;
   return (
     <>
-      <h1 className="oz-display">{brief === null ? "Today" : briefTitle(brief, can("accounting:read"))}</h1>
+      <h1 className="oz-display">{brief === null ? "Today" : briefTitle(brief, can("accounting:read") || can("inventory:read"))}</h1>
       {failed !== null && <Notice state="stopped" title="Today's figures could not be loaded" detail={failed} />}
       {brief === null && failed === null && <p className="oz-muted">Loading today's figures…</p>}
       {brief !== null && <Findings brief={brief} pageName={pageName} onOpen={open} />}

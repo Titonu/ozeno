@@ -1,3 +1,6 @@
+import { findDefaultLocation, loadReorderRules } from "@ozeno/inventory/pg";
+import { listSalesOrders } from "@ozeno/crm/pg";
+import type { DecimalString } from "@ozeno/kernel";
 import { randomBytes } from "node:crypto";
 import fc from "fast-check";
 import { computeInvoiceTotals, type Account } from "@ozeno/accounting";
@@ -61,11 +64,29 @@ export async function freshCompany(test: TestDatabase, options: { readonly cash?
   return ctx;
 }
 
+/** What the stock level calculation needs beyond the lists above. */
+async function loadReorder(db: OzenoDb, ctx: SecurityContext): Promise<NonNullable<PulseSource["reorder"]> | undefined> {
+  const locationId = await findDefaultLocation(db, ctx, "internal");
+  if (locationId === undefined) {
+    return undefined;
+  }
+  const voided = new Set((await listInvoices(db, ctx)).filter((invoice) => invoice.status === "voided").map((invoice) => invoice.id));
+  const sales = (await listSalesOrders(db, ctx)).flatMap((order) =>
+    order.lines.flatMap((line) =>
+      line.productId === undefined
+        ? []
+        : [{ productId: line.productId, quantity: line.quantity as DecimalString, deliveredQty: (line.deliveredQty ?? "0") as DecimalString, orderStatus: order.status, invoiceVoided: order.invoiceId !== undefined && voided.has(order.invoiceId) }],
+    ),
+  );
+  return { rules: await loadReorderRules(db, ctx), sales, locationId };
+}
+
 /** The whole company as lists, which the server never loads. */
 export async function loadSource(db: OzenoDb, ctx: SecurityContext): Promise<{ readonly source: PulseSource; readonly config: PulseConfig }> {
   const posting = await findPostingSettings(db, ctx);
   const stock = await loadValuationAccounts(db, ctx);
   const accounts = await loadAccounts(db, ctx);
+  const reorder = await loadReorder(db, ctx);
   return {
     source: {
       accounts: accounts.map((account) => ({ ...scopeOf(ctx), id: account.id, code: account.code, name: account.name, type: account.type as Account["type"], isActive: account.isActive })),
@@ -76,6 +97,7 @@ export async function loadSource(db: OzenoDb, ctx: SecurityContext): Promise<{ r
       pipelineStages: await loadStages(db, ctx),
       inventory: await loadInventoryState(db, ctx),
       purchaseOrders: await listPurchaseOrders(db, ctx),
+      ...(reorder === undefined ? {} : { reorder }),
     },
     config: {
       currency: "USD" as CurrencyCode,

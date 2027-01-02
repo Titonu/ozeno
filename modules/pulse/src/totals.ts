@@ -7,6 +7,7 @@
 
 import { openAmountAsOf, type DocumentDirection } from "@ozeno/accounting";
 import { computeWeightedPipeline, type Opportunity } from "@ozeno/crm";
+import { evaluateReorderRules } from "@ozeno/inventory";
 import { createMoney, isValidIsoCalendarDate, type CurrencyCode, type Money, type SecurityContext } from "@ozeno/kernel";
 import { assertSourceScope, compareText, currencyKey, layerValue, ledgerNet, PulseError, sumByCurrency, type PulseSource } from "./source.js";
 
@@ -79,6 +80,24 @@ export interface LedgerTotals {
   readonly priceVariance?: readonly Money[];
 }
 
+/** How many products need ordering or chasing (specs/reorder-rules.spec.md §6). */
+export interface StockLow {
+  readonly low: number;
+  /** Waiting for an order that is late. */
+  readonly late: number;
+  /** The first three by code, low ones first. */
+  readonly first: readonly { readonly code: string; readonly name: string; readonly state: "low" | "late" }[];
+}
+
+/** What the brief keeps of the stock levels, wherever they were worked out. */
+export function stockLowOf(levels: readonly { readonly code: string; readonly name: string; readonly state: string; readonly lateSince?: string }[]): StockLow {
+  const byCode = [...levels].sort((a, b) => compareText(a.code, b.code));
+  const low = byCode.filter((level) => level.state === "low");
+  const late = byCode.filter((level) => level.lateSince !== undefined);
+  const named = (state: "low" | "late", rows: typeof byCode) => rows.map(({ code, name }) => ({ code, name, state }));
+  return { low: low.length, late: late.length, first: [...named("low", low), ...named("late", late)].slice(0, 3) };
+}
+
 /** A part is absent when the reader may not see it. */
 export interface BriefTotals {
   readonly days: BriefDays;
@@ -88,6 +107,7 @@ export interface BriefTotals {
   readonly stockValue?: readonly Money[];
   readonly openDeals?: readonly Money[];
   readonly openPurchaseOrders?: number;
+  readonly stockLow?: StockLow;
 }
 
 /** The accounts the company's settings name. */
@@ -168,6 +188,30 @@ function largestDebtors(source: PulseSource, items: readonly OpenItem[]): readon
   });
 }
 
+function lowStock(ctx: SecurityContext, source: PulseSource, today: string): StockLow {
+  const { reorder, inventory } = source;
+  if (reorder === undefined) {
+    return stockLowOf([]);
+  }
+  const purchases = source.purchaseOrders.flatMap((order) =>
+    order.lines.map((line) => ({
+      productId: line.productId,
+      orderedQty: line.orderedQty,
+      receivedQty: line.receivedQty,
+      orderStatus: order.status,
+      orderDate: order.orderDate,
+      ...(order.expectedDate === undefined ? {} : { expectedDate: order.expectedDate }),
+    })),
+  );
+  const levels = evaluateReorderRules(inventory, reorder.rules, { sales: reorder.sales, purchases, locationId: reorder.locationId, today }, ctx.tenantId, ctx.companyId);
+  return stockLowOf(
+    levels.map((level) => {
+      const product = inventory.products.find((candidate) => candidate.id === level.productId);
+      return { ...level, code: product?.sku ?? level.productId, name: product?.name ?? level.productId };
+    }),
+  );
+}
+
 function weightedDeals(source: PulseSource): readonly Money[] {
   const groups = new Map<string, Opportunity[]>();
   for (const opp of source.opportunities) {
@@ -205,5 +249,6 @@ export function computeTotals(ctx: SecurityContext, source: PulseSource, config:
     stockValue: sumByCurrency(source.inventory.valuationLayers.map(layerValue)),
     openDeals: weightedDeals(source),
     openPurchaseOrders: source.purchaseOrders.filter((po) => po.status === "confirmed" || po.status === "partially_received" || po.status === "received").length,
+    stockLow: lowStock(ctx, source, today),
   };
 }

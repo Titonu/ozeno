@@ -8,8 +8,9 @@ import { cancelSalesOrderCommand, confirmSalesOrderCommand, createSalesOrder, de
 import { evaluateReorderRules } from "@ozeno/inventory";
 import { createLocation, createProduct, loadInventoryState, loadReorderRules, postStockMove, reserveCommand, saveInventorySettings, setReorderRule, updateProduct } from "@ozeno/inventory/pg";
 import { cancelPurchaseOrderCommand, confirmPurchaseOrderCommand, createPurchaseOrder, listPurchaseOrders, receiveLineCommand } from "@ozeno/purchase/pg";
-import { readStockLevels } from "../../src/pg/index.js";
-import { dayOf, freshCompany, reader, TODAY, usd } from "./fixtures.js";
+import { computeTotals } from "../../src/index.js";
+import { readBriefTotals, readStockLevels } from "../../src/pg/index.js";
+import { dayOf, freshCompany, loadSource, reader, TODAY, usd } from "./fixtures.js";
 
 /** specs/reorder-rules.spec.md I-REORD-01, 05: what PostgreSQL adds up equals the calculation over the records. */
 
@@ -175,6 +176,13 @@ describe("I-REORD-01: SQL equals the calculation over the records", () => {
           const expected = await inMemory(db, ctx);
           const { rows } = await readStockLevels(db, reader(ctx), { today: TODAY });
           expect(rows.map(({ sku: _sku, name: _name, unit: _unit, ...row }) => row)).toEqual([...expected].sort((a, b) => a.productId.localeCompare(b.productId)));
+          // I-REORD-10: the brief counts the rows the list shows as low and as late, from SQL and from memory.
+          const low = rows.filter((row) => row.state === "low");
+          const late = rows.filter((row) => row.lateSince !== undefined);
+          const { source, config } = await loadSource(db, ctx);
+          const brief = await readBriefTotals(db, reader(ctx), TODAY);
+          expect(brief.stockLow).toEqual(computeTotals(ctx, source, config, TODAY).stockLow);
+          expect(brief.stockLow).toEqual({ low: low.length, late: late.length, first: [...low, ...late].slice(0, 3).map((row) => ({ code: row.sku, name: row.name, state: row.state === "low" ? "low" : "late" })) });
           for (const row of rows) seen.add(row.lateSince === undefined ? row.state : "late");
         });
       }),

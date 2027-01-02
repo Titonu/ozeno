@@ -14,7 +14,7 @@
 | Demo seed | Built (`apps/server/src/seed.ts`) |
 | Typed RPC and OpenAPI (`oRPC`) | Planned |
 | MCP server at `/mcp`: paged reads, one tool per action an agent may propose, and its own proposals | Built (`apps/server/src/mcp.ts`, `apps/server/src/reads.ts`, `specs/mcp-server.spec.md`) |
-| Daily brief: figures and checks added up in PostgreSQL on each request, for the Today page and over MCP | Built (`modules/pulse`, `apps/server/src/brief.ts`, `specs/pulse-slice2.spec.md`) |
+| Daily brief: figures and checks added up in PostgreSQL on each request, for the Today page and over MCP | Built (`modules/pulse`, `apps/server/src/brief.ts`, `specs/pulse-slice2.spec.md`, low stock from `specs/reorder-rules.spec.md`) |
 | Stock levels: one minimum and target per product, what is low worked out in SQL, on the Inventory page and over MCP | Built (`modules/pulse/src/pg/reorder.ts`, `apps/server/src/reorder.ts`, `specs/reorder-rules.spec.md`) |
 | Reports: questions from fixed lists, each name mapped to fixed SQL, for the Reports page and over MCP | Built (`modules/pulse/src/pg/report.ts`, `apps/server/src/reports.ts`, `specs/pulse-slice2.spec.md`) |
 | OAuth for AI apps | Planned |
