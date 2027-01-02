@@ -1,30 +1,47 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { GridDensity, ThemeMode } from "@ozeno/zenui";
+import type { LayoutMode } from "./preferences";
 import { Button } from "./ui/Button";
 import { Choice } from "./ui/Choice";
 
 const DENSITIES: Readonly<Record<GridDensity, string>> = { compact: "Compact", default: "Default", comfortable: "Comfortable" };
 const THEMES: Readonly<Record<ThemeMode, string>> = { light: "Light", dark: "Dark" };
+const LAYOUTS: Readonly<Record<LayoutMode, string>> = { side: "Menu at the side", top: "Menu at the top" };
 
 interface AccountProps {
   readonly email: string;
+  /** What the button says: the email beside the menu, the company's name in the top bar. */
+  readonly label: string;
+  /** The company choice, when the top bar has no room for it. */
+  readonly company?: ReactNode;
   readonly density: GridDensity;
   readonly theme: ThemeMode;
+  readonly layout: LayoutMode;
   readonly onDensity: (next: GridDensity) => void;
   readonly onTheme: (next: ThemeMode) => void;
+  readonly onLayout: (next: LayoutMode) => void;
   readonly onSignOut: () => void;
 }
 
 /**
- * What a person sets once: row height and theme, and the way out. Beside the menu it is a panel that floats
- * above the button with the email. Inside the small-screen menu the stylesheet shows it in line, always open.
+ * What a person sets once: row height, theme and where the menu is, and the way out. It is a panel that floats
+ * above its button beside the menu, and under it in the top bar. Inside the closed-menu bar the stylesheet shows
+ * it in line, always open.
  */
-export function Account({ email, density, theme, onDensity, onTheme, onSignOut }: AccountProps) {
+export function Account({ email, label, company, density, theme, layout, onDensity, onTheme, onLayout, onSignOut }: AccountProps) {
   const [open, setOpen] = useState(false);
-  /** How far above the window's bottom edge the panel ends: just over its button. */
-  const [bottom, setBottom] = useState(0);
+  /** Where the panel is: just over its button, or just under it when the button is in the top half. */
+  const [place, setPlace] = useState<{ readonly top?: number; readonly bottom?: number }>({});
   const root = useRef<HTMLDivElement>(null);
   const toggle = useRef<HTMLButtonElement>(null);
+
+  // The panel follows its button: choosing a layout inside the open panel moves the button.
+  useLayoutEffect(() => {
+    const button = toggle.current?.getBoundingClientRect();
+    if (open && button !== undefined) {
+      setPlace(button.top < window.innerHeight / 2 ? { top: button.bottom + 6 } : { bottom: window.innerHeight - button.top + 6 });
+    }
+  }, [open, layout, label]);
 
   useEffect(() => {
     if (!open) {
@@ -63,15 +80,18 @@ export function Account({ email, density, theme, onDensity, onTheme, onSignOut }
         className="oz-btn oz-btn--plain oz-account-toggle"
         aria-expanded={open}
         aria-controls="oz-account-panel"
-        onClick={(event) => {
-          setBottom(window.innerHeight - event.currentTarget.getBoundingClientRect().top + 6);
-          setOpen(!open);
-        }}
+        onClick={() => setOpen(!open)}
       >
-        {email}
+        {label}
       </button>
-      <div id="oz-account-panel" className={open ? "oz-account-panel is-open" : "oz-account-panel"} style={{ bottom }}>
+      <div id="oz-account-panel" className={open ? "oz-account-panel is-open" : "oz-account-panel"} style={place}>
         <span className="oz-muted oz-account-email">{email}</span>
+        {company !== undefined && (
+          <div className="oz-pref">
+            <span aria-hidden="true">Company</span>
+            {company}
+          </div>
+        )}
         <div className="oz-pref">
           <span aria-hidden="true">Row height</span>
           <Choice label="Row height" options={DENSITIES} value={density} onChange={onDensity} />
@@ -79,6 +99,10 @@ export function Account({ email, density, theme, onDensity, onTheme, onSignOut }
         <div className="oz-pref">
           <span aria-hidden="true">Theme</span>
           <Choice label="Theme" options={THEMES} value={theme} onChange={onTheme} />
+        </div>
+        <div className="oz-pref">
+          <span aria-hidden="true">Layout</span>
+          <Choice label="Layout" options={LAYOUTS} value={layout} onChange={onLayout} />
         </div>
         <div>
           <Button onClick={onSignOut}>Sign out</Button>
