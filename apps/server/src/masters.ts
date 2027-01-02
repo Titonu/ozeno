@@ -11,10 +11,12 @@ import {
   updateAccount,
   updateParty,
   type AuthorizedContext,
+  type KindActions,
   type OzenoDb,
-  type Permission,
 } from "@ozeno/kernel/db";
 import { dateOf, idOf, newId, text } from "./inputs.js";
+import { inputsOf } from "./kind-inputs.js";
+import { LISTED } from "./kinds.js";
 import { needsSetup } from "./setup.js";
 
 /** Contacts, products, accounts and periods (specs/setup.spec.md §4). Records are made inactive, never deleted. */
@@ -24,27 +26,35 @@ const name = text(200).describe("The name people see.");
 const CHANGES_NOTHING = "Change at least one field";
 /** True when a field besides the record's own id is present. */
 const changesSomething = (input: object): boolean => Object.values(input).filter((value) => value !== undefined).length > 1;
-
-/* ---- Contacts: sales and purchasing each have their own action because their permissions differ ---- */
-
-const email = z.email().max(254).describe("Email address.");
-const phone = text(40).describe("Phone number.");
-const kind = z.enum(["person", "organization"]).describe("Whether the contact is a person or a company.");
 const isActive = z.boolean().describe("False takes it out of use without deleting it. True brings it back.");
-const barcode = text(64).describe("Barcode printed on the product.");
 /** Shown with the whole input, because the schema alone cannot say it. */
 const ONE_CHANGE = "Give the id and at least one field to change. Fields left out stay as they are.";
 
-/** What an agent may propose: a name, which the approver must see, and no other personal detail. */
-export const agentContactInput = z.object({ id: newId, kind, name }).strict();
+/*
+ * ---- Contacts and products: their inputs come from the declared kinds (specs/declared-records.spec.md §2) ----
+ * What each command does with its input stays written here.
+ */
 
-function contactCommands(area: "crm" | "purchase", permission: Permission) {
-  const privateFields = ["name", "email", "phone"];
+const contactInputs = inputsOf(LISTED.contact);
+
+/** For `defineAction`: the smaller input an agent may send, where the kind has one. */
+const agentPart = (agentInput: z.ZodType<unknown, unknown> | undefined) => (agentInput === undefined ? {} : { agentInput });
+/** For `defineCommand`: the fields the audit log records as set and never by value, where the kind has any. */
+const privatePart = ({ privateFields }: { readonly privateFields?: readonly string[] }) => (privateFields === undefined ? {} : { privateFields });
+
+/**
+ * What an agent may propose: a name, which the approver must see, and no other personal detail. An agent
+ * proposes no change to a contact at all (specs/setup.spec.md §5), so there is no such part for an update.
+ */
+export const agentContact = agentPart(contactInputs.agentCreate);
+
+/** Sales and purchasing each have their own actions because their permissions differ. */
+function contactCommands(actions: KindActions) {
   const create = defineCommand({
-    name: `${area}.contact.create`,
-    permissions: [permission],
-    input: agentContactInput.extend({ email: email.optional(), phone: phone.optional() }).strict(),
-    privateFields,
+    name: actions.create.name,
+    permissions: actions.create.permissions,
+    input: contactInputs.create,
+    ...privatePart(contactInputs),
     async run(db, ctx, input) {
       const id = input.id ?? randomUUID();
       await createParty(db, ctx, {
@@ -58,14 +68,10 @@ function contactCommands(area: "crm" | "purchase", permission: Permission) {
     },
   });
   const update = defineCommand({
-    name: `${area}.contact.update`,
-    permissions: [permission],
-    input: z
-      .object({ contactId: idOf("the contact", "contact.list"), name: name.optional(), email: email.nullable().optional(), phone: phone.nullable().optional(), isActive: isActive.optional() })
-      .strict()
-      .refine(changesSomething, CHANGES_NOTHING)
-      .describe(ONE_CHANGE),
-    privateFields,
+    name: actions.update.name,
+    permissions: actions.update.permissions,
+    input: contactInputs.update,
+    ...privatePart(contactInputs),
     async run(db, ctx, { contactId, ...changes }) {
       await updateParty(db, ctx, contactId, changes);
       return { id: contactId };
@@ -74,8 +80,9 @@ function contactCommands(area: "crm" | "purchase", permission: Permission) {
   return { create, update };
 }
 
-export const salesContact = contactCommands("crm", "crm:write");
-export const purchaseContact = contactCommands("purchase", "purchase:write");
+const [salesActions, purchaseActions] = LISTED.contact.actions;
+export const salesContact = contactCommands(salesActions);
+export const purchaseContact = contactCommands(purchaseActions);
 
 /* ---- Products ---- */
 
@@ -84,12 +91,16 @@ const visibleProduct = (ctx: AuthorizedContext, { standardCost, ...product }: Pr
   product: ctx.permissions.has("accounting:read") && standardCost !== undefined ? { ...product, standardCost } : product,
 });
 
+const productInputs = inputsOf(LISTED.product);
+const [productActions] = LISTED.product.actions;
+/** An agent may send every field of a product today, so both are empty. */
+export const agentProduct = { create: agentPart(productInputs.agentCreate), update: agentPart(productInputs.agentUpdate) };
+
 export const addProduct = defineCommand({
-  name: "inventory.product.create",
-  permissions: ["inventory:write"],
-  input: z
-    .object({ id: newId, sku: text(64).describe("The product code, unique in the company."), name, uom: text(32).describe("The unit it is counted in, such as unit, kg or box."), costingMethod: z.enum(["fifo", "avco"]).describe("How its cost is worked out: fifo is first in, first out; avco is average cost."), barcode: barcode.optional() })
-    .strict(),
+  name: productActions.create.name,
+  permissions: productActions.create.permissions,
+  input: productInputs.create,
+  ...privatePart(productInputs),
   async run(db, ctx, { id, barcode, ...input }) {
     return visibleProduct(
       ctx,
@@ -99,13 +110,10 @@ export const addProduct = defineCommand({
 });
 
 export const changeProduct = defineCommand({
-  name: "inventory.product.update",
-  permissions: ["inventory:write"],
-  input: z
-    .object({ productId: idOf("the product", "inventory.product.list"), name: name.optional(), barcode: text(64).nullable().describe("Barcode printed on the product. Null removes it.").optional(), isActive: isActive.optional() })
-    .strict()
-    .refine(changesSomething, CHANGES_NOTHING)
-      .describe(ONE_CHANGE),
+  name: productActions.update.name,
+  permissions: productActions.update.permissions,
+  input: productInputs.update,
+  ...privatePart(productInputs),
   run: async (db, ctx, { productId, ...changes }) => visibleProduct(ctx, await updateProduct(db, ctx, productId, changes)),
 });
 

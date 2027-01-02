@@ -35,6 +35,7 @@ import {
 import { sessionHash, acceptAsNewUser, acceptAsSignedIn, changeOwnPassword, createInvitation, createPasswordReset, inspectInvitation, listInvitations, listMembers, logoutSession, permissionsOf, redeemPasswordReset, revokeInvitation, sessionUser, setMemberRole, signIn, type SessionMembership, type SessionUser } from "./auth.js";
 import { proposalEngine, runAction } from "./actions.js";
 import { CHAIN_KINDS, CHAIN_PERMISSION, chainRecords, readChain, withProposed } from "./chain.js";
+import { describeKind, KINDS } from "./kinds.js";
 import { NOTE_COMMANDS } from "./notes.js";
 import { readTrail, TRAIL_FILTERS } from "./trail.js";
 import { AGENT_PERMISSIONS, agentByToken, createAgent, listAgents, revokeAgent, type KnownAgent } from "./agents.js";
@@ -754,6 +755,18 @@ const trailQuery = z
         return c.json({ error: "There is no such kind of record" }, 404);
       }
       return c.json(toJsonSafe(await authorizedRead(pool, ctx, record.permissions, "all", (db) => record.run(db, ctx, c.req.param("id")))));
+    }),
+  );
+
+  /** What a form needs to know about a declared kind of record (specs/declared-records.spec.md §5). */
+  app.get("/api/v1/kinds/:kind", (c) =>
+    inCompany(c, (ctx) => {
+      const kind = KINDS.get(c.req.param("kind"));
+      if (kind === undefined) {
+        return c.json({ error: "There is no such kind of record" }, 404);
+      }
+      assertPermitted(ctx, kind.readable, "any");
+      return c.json(describeKind(kind, ctx));
     }),
   );
 
