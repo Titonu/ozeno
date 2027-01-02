@@ -1,5 +1,27 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ApiError, checkAuditLog, fetchAuditLog, fetchContacts, fetchEntry, fetchInvoice, fetchInvoices, fetchJournal, fetchProducts, newId, runAction, setScope } from "../src/api";
+import {
+  ApiError,
+  checkAuditLog,
+  fetchAuditLog,
+  fetchContacts,
+  fetchCostLayers,
+  fetchDeals,
+  fetchDeliveries,
+  fetchEntry,
+  fetchInvoice,
+  fetchInvoices,
+  fetchJournal,
+  fetchProducts,
+  fetchPurchaseOrder,
+  fetchPurchaseOrders,
+  fetchSalesOrder,
+  fetchSalesOrders,
+  fetchStock,
+  fetchStockLevels,
+  newId,
+  runAction,
+  setScope,
+} from "../src/api";
 
 const fetchMock = vi.fn<typeof fetch>();
 
@@ -108,5 +130,36 @@ describe("the address of each read", () => {
       expect(await address(() => read({ isActive: false }, { limit: 20 }))).toBe(`${path}?limit=20&isActive=false`);
       expect(await address(() => read({ search: "" }, { limit: 50 }))).toBe(`${path}?limit=50`);
     }
+  });
+
+  it("of the products in stock", async () => {
+    expect(await address(() => fetchProducts({ search: "bolt", isActive: true, inStock: true }, { limit: 20 }))).toBe("/api/v1/lists/products?limit=20&search=bolt&isActive=true&inStock=true");
+  });
+
+  it("of the deals and the orders", async () => {
+    expect(await address(() => fetchDeals({ search: " a&b ", partyId: "p/1", notLost: true }, { limit: 100, cursor: "c" }))).toBe("/api/v1/lists/opportunities?limit=100&cursor=c&search=a%26b&partyId=p%2F1&notLost=true");
+    expect(await address(() => fetchDeals({}, { limit: 50 }))).toBe("/api/v1/lists/opportunities?limit=50");
+    for (const [read, path] of [
+      [fetchSalesOrders, "/api/v1/lists/sales-orders"],
+      [fetchPurchaseOrders, "/api/v1/lists/purchase-orders"],
+    ] as const) {
+      expect(await address(() => read({ search: " 12 ", status: "confirmed" }, { limit: 50, cursor: "c" }))).toBe(`${path}?limit=50&cursor=c&search=12&status=confirmed`);
+      expect(await address(() => read({ search: "  ", status: "" }, { limit: 50 }))).toBe(`${path}?limit=50`);
+    }
+  });
+
+  it("of the stock lists", async () => {
+    expect(await address(() => fetchStock({ productId: "p" }, { limit: 100 }))).toBe("/api/v1/lists/stock?limit=100&productId=p");
+    expect(await address(() => fetchStock({ search: " main " }, { limit: 50, cursor: "c" }))).toBe("/api/v1/lists/stock?limit=50&cursor=c&search=main");
+    expect(await address(() => fetchStockLevels({ search: " bolt " }, "2027-01-02"))).toBe("/api/v1/lists/stock-levels?today=2027-01-02&search=bolt");
+    expect(await address(() => fetchStockLevels({}, "2027-01-02"))).toBe("/api/v1/lists/stock-levels?today=2027-01-02");
+    expect(await address(() => fetchStockLevels({ productId: "p/1" }, "2027-01-02"))).toBe("/api/v1/lists/stock-levels?today=2027-01-02&productId=p%2F1");
+    expect(await address(() => fetchCostLayers({ search: "bolt" }, { limit: 50 }))).toBe("/api/v1/lists/cost-layers?limit=50&search=bolt");
+    expect(await address(() => fetchDeliveries({ search: "acme", productId: "p" }, { limit: 50, cursor: "c" }))).toBe("/api/v1/lists/deliveries?limit=50&cursor=c&search=acme&productId=p");
+  });
+
+  it("of one order, with the id made safe for a path", async () => {
+    expect(await address(() => fetchSalesOrder("a/b"))).toBe("/api/v1/records/sales_order/a%2Fb");
+    expect(await address(() => fetchPurchaseOrder("a?b"))).toBe("/api/v1/records/purchase_order/a%3Fb");
   });
 });

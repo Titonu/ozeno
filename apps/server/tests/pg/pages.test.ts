@@ -249,45 +249,7 @@ describe("the contacts list", () => {
   });
 });
 
-describe("the products list", () => {
-  interface Product {
-    readonly id: string;
-    readonly sku: string;
-  }
-  it.each(["owner", "accountant", "sales", "warehouse", "viewer"])("gives %s the dashboard's products by code, without a cost (I-LOAD-01, I-LOAD-04)", async (role) => {
-    const { inventory } = await read<{ inventory: { products: readonly (Product & Json)[] } }>("dashboard", role);
-    const expected = inventory.products.map(({ id, sku, name, uom, isActive }) => ({ id, sku, name, uom, isActive })).sort((a, b) => (a.sku < b.sku ? -1 : 1));
-    expect(expected.map((product) => product.sku)).toEqual(["BOLT", "NUT", "WASHER"]);
-    const rows: unknown[] = [];
-    let cursor: string | undefined;
-    do {
-      const res = await get(`lists/products?limit=1${cursor === undefined ? "" : `&cursor=${encodeURIComponent(cursor)}`}`, role);
-      const page = (await res.json()) as { rows: readonly unknown[]; nextCursor?: string };
-      expect(withoutIds(page)).not.toMatch(SECRETS);
-      rows.push(...page.rows);
-      cursor = page.nextCursor;
-    } while (cursor !== undefined);
-    expect(rows).toEqual(expected);
-  });
-
-  it("searches code and name, keeps to the state asked for, and matches the agent's read (I-LOAD-03)", async () => {
-    const skus = async (query: string) => (await read<{ rows: readonly Product[] }>(`lists/products?${query}`)).rows.map((product) => product.sku);
-    expect(await skus("search=wash")).toEqual(["WASHER"]);
-    expect(await skus("search=a%20nut")).toEqual(["NUT"]);
-    expect(await skus("isActive=false")).toEqual(["NUT"]);
-    expect(await skus("isActive=true")).toEqual(["BOLT", "WASHER"]);
-    const theirs = await callTool(agent, "inventory.product.list", { limit: 2 });
-    const mine = await read<{ rows: readonly Product[]; nextCursor?: string }>("lists/products?limit=2");
-    const page = ("value" in theirs ? theirs.value : undefined) as { rows: readonly { id: string }[]; nextCursor?: string };
-    expect([page.rows.map((row) => row.id), page.nextCursor]).toEqual([mine.rows.map((row) => row.id), mine.nextCursor]);
-    expect((await get("lists/products?inStock=true")).status).toBe(400);
-  });
-
-  it("is refused to someone of another company, and shows that company nothing of this one (I-LOAD-05)", async () => {
-    expect((await get("lists/products", "outsider", HQ)).status).toBe(403);
-    expect((await read<{ rows: readonly unknown[] }>("lists/products", "outsider", OTHER)).rows).toEqual([]);
-  });
-});
+// The products list is tested with the other lists of Inventory, in trade-pages.test.ts.
 
 describe("every route here", () => {
   const PATHS = ["workspace", "trial-balance", "lists/contacts", "lists/products"];

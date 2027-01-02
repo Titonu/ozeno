@@ -18,10 +18,10 @@ import { checkAt, createAuditCheck, type AuditCheck, type HeldCheck } from "../s
 import { aboutWords } from "../src/documents";
 import { emptyList, type ListState, type Loaded } from "../src/loading";
 import { WORKSPACES } from "../src/Menu";
-import { loadsItself } from "../src/records";
-import { Accounting, AuditLogView, InvoicesView, JournalView, RecordView, TrialBalanceSection, invoicesQuery } from "../src/screens/Accounting";
+import { Accounting, AuditLogView, InvoicesView, JournalView, TrialBalanceSection, invoicesQuery } from "../src/screens/Accounting";
+import { RecordView } from "../src/screens/LoadedRecord";
 import { BillForm, EntryPage, InvoicePage, JournalForm } from "../src/screens/AccountingForms";
-import { needsDashboard } from "../src/shell";
+import { needsDashboard, openingRecord } from "../src/shell";
 
 const none = () => undefined;
 const saved = async () => undefined;
@@ -313,7 +313,7 @@ describe("I-LOAD-12: checking the log", () => {
 });
 
 describe("one record", () => {
-  const view = (state: Loaded<string>) => html(<RecordView state={state} onRetry={none} onClose={none}>{(value) => <p>{value}</p>}</RecordView>);
+  const view = (state: Loaded<string>) => html(<RecordView page="Accounting" state={state} onRetry={none} onClose={none}>{(value) => <p>{value}</p>}</RecordView>);
 
   it("loads, shows the record, and says when it is gone", () => {
     expect(view({ status: "loading" })).toMatch(/Back to accounting.*Loading…/s);
@@ -379,6 +379,10 @@ describe("the forms", () => {
 });
 
 it("I-LOAD-11: Accounting asks for no dashboard, on its list or on a record", () => {
-  expect(WORKSPACES.filter(({ id }) => needsDashboard(id)).map(({ id }) => id)).toEqual(["approvals", "sales", "inventory", "purchasing"]);
-  expect((["sales_order", "purchase_order", "invoice", "journal_entry", "proposal"] as const).filter(loadsItself)).toEqual(["invoice", "journal_entry"]);
+  expect(WORKSPACES.filter(({ id }) => needsDashboard(id)).map(({ id }) => id)).toEqual(["approvals"]);
+  for (const kind of ["invoice", "journal_entry"] as const) {
+    expect(openingRecord(kind, "today")).toEqual({ page: "accounting", startsAgain: true, readsDashboard: false });
+    // From a record on the same page, the page is not started again.
+    expect(openingRecord(kind, "accounting")).toEqual({ page: "accounting", startsAgain: false, readsDashboard: false });
+  }
 });

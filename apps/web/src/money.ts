@@ -12,3 +12,7 @@ export function moneyColumn(head: string, amounts: readonly (MoneyDto | undefine
     ? { head: `${head}, ${only}`, show: (amount) => formatAmount(amount.minorUnits, amount.scale) }
     : { head, show: (amount) => formatMinorUnits(amount.minorUnits, amount.currency, amount.scale) };
 }
+
+/** An amount under a heading that names the company's currency. One in another currency shows its own. */
+export const amountUnder = (currency: string, amount: MoneyDto): string =>
+  amount.currency === currency ? formatAmount(amount.minorUnits, amount.scale) : formatMinorUnits(amount.minorUnits, amount.currency, amount.scale);

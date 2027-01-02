@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { formatMinorUnits } from "@ozeno/zenui";
-import { newId, runAction, type DashboardData, type PurchaseOrderDto, type PurchaseOrderLineDto } from "../api";
-import { contactOptions, productOptions } from "../choices";
+import { newId, runAction, type PurchaseOrderDto, type PurchaseOrderLineDto, type PurchaseOrderRecordDto, type WorkspaceDto } from "../api";
+import type { Option } from "../choices";
 import { useDated } from "../DatedAction";
 import { localToday } from "../dates";
 import { purchaseName } from "../documents";
@@ -10,30 +10,31 @@ import { remainingQty } from "../quantity";
 import { Typed } from "../typed";
 import { Button } from "../ui/Button";
 import { FormPage } from "../ui/FormPage";
-import { DateInput, SelectInput } from "../ui/inputs";
+import { DateInput } from "../ui/inputs";
 import { LedgerTable } from "../ui/LedgerTable";
 import { LinesInput } from "../ui/LinesInput";
+import { SearchInput } from "../ui/SearchInput";
 import { pricedFigures, readPricedLine, useLines } from "./documentLines";
+import { searchContacts, useProductSearch } from "./OpeningForms";
 import { DocumentStatus, RecordPage } from "./RecordPage";
 import { Trail } from "./Trail";
 import { WhereItStands } from "./WhereItStands";
-import { contactHelp } from "./SalesForms";
-import type { ScreenProps } from "./shared";
+import type { ActionProps, MovedProps, RecordLinks } from "./shared";
 
-export function PurchaseOrderForm({ data, onSaved, onClose }: { readonly data: DashboardData; readonly onClose: () => void } & Pick<ScreenProps, "onSaved">) {
+export function PurchaseOrderForm({ workspace, onSaved, onClose }: { readonly workspace: WorkspaceDto; readonly onClose: () => void } & Pick<MovedProps, "onSaved">) {
   const [id] = useState(newId);
-  const [vendorPartyId, setVendorPartyId] = useState("");
+  const [supplier, setSupplier] = useState<Option | null>(null);
   const [orderDate, setOrderDate] = useState(localToday);
   const [expectedDate, setExpectedDate] = useState("");
   const input = useLines({ productId: "", quantity: "1", unitPriceMinor: "", taxRateBps: "0" });
-  const figures = pricedFigures(input.lines, data.scale);
-  const products = productOptions(data);
+  const figures = pricedFigures(input.lines, workspace.scale);
+  const products = useProductSearch();
 
   const save = async () => {
-    const typed = new Typed(data.scale);
+    const typed = new Typed(workspace.scale);
     const lines = input.lines.map((line, index) => ({ productId: line["productId"] ?? "", ...readPricedLine(typed, line, index) }));
     typed.check();
-    const saved = await runAction("purchase.order.create", { id, vendorPartyId, orderDate, ...(expectedDate === "" ? {} : { expectedDate }), lines });
+    const saved = await runAction("purchase.order.create", { id, vendorPartyId: supplier?.value ?? "", orderDate, ...(expectedDate === "" ? {} : { expectedDate }), lines });
     return (saved as { order: PurchaseOrderDto }).order;
   };
   return (
@@ -47,21 +48,20 @@ export function PurchaseOrderForm({ data, onSaved, onClose }: { readonly data: D
     >
       {(error) => (
         <>
-          <SelectInput label="Supplier" choose="Choose a contact" autoFocus options={contactOptions(data)} {...contactHelp(data)} value={vendorPartyId} onChange={setVendorPartyId} {...error("vendorPartyId")} />
+          <SearchInput label="Supplier" autoFocus value={supplier} onChange={setSupplier} search={searchContacts} {...error("vendorPartyId")} />
           <DateInput label="Order date" value={orderDate} onChange={setOrderDate} {...error("orderDate")} />
           <DateInput label="Expected on" optional value={expectedDate} onChange={setExpectedDate} {...error("expectedDate")} />
-          {products.length === 0 && <p>There are no products yet. Someone who manages stock adds them on the Inventory page first.</p>}
           <LinesInput
             label="Lines"
             {...input}
             error={error}
             columns={[
-              { key: "productId", head: "Product", options: products },
+              { key: "productId", head: "Product", search: products.search },
               { key: "quantity", head: "Quantity", num: true },
-              { key: "unitPriceMinor", head: `Price, ${data.currency}`, num: true },
+              { key: "unitPriceMinor", head: `Price, ${workspace.currency}`, num: true },
               { key: "taxRateBps", head: "Tax, %", num: true },
             ]}
-            result={{ head: `Amount, ${data.currency}`, of: figures.ofLine }}
+            result={{ head: `Amount, ${workspace.currency}`, of: figures.ofLine }}
             totals={figures.totals}
           />
         </>
@@ -70,12 +70,17 @@ export function PurchaseOrderForm({ data, onSaved, onClose }: { readonly data: D
   );
 }
 
+interface PurchaseOrderPageProps extends Pick<MovedProps, "can" | "version" | "onSaved">, Pick<RecordLinks, "openRecord" | "mayOpenRecord">, ActionProps {
+  readonly order: PurchaseOrderRecordDto;
+  readonly onClose: () => void;
+}
+
 /** One purchase order with the progress of each line, and what can be done with it now. */
-export function PurchaseOrderPage({ order, data, can, busy, run, onSaved, onClose, openRecord, mayOpenRecord }: { readonly order: PurchaseOrderDto; readonly onClose: () => void } & ScreenProps) {
+export function PurchaseOrderPage({ order, version, can, busy, run, onSaved, onClose, openRecord, mayOpenRecord }: PurchaseOrderPageProps) {
   const [cancelling, setCancelling] = useState(false);
   const dated = useDated(busy);
   const name = purchaseName(order);
-  const supplier = data.parties.find((party) => party.id === order.vendorPartyId)?.name ?? "Unknown contact";
+  const { supplier } = order;
   const price = moneyColumn("Price", order.lines.map((line) => line.unitPrice));
   if (cancelling) {
     return (
@@ -140,8 +145,8 @@ export function PurchaseOrderPage({ order, data, can, busy, run, onSaved, onClos
       from="purchasing"
       onClose={onClose}
       asking={dated.form}
-      strip={<WhereItStands kind="purchase_order" id={order.id} version={data} openRecord={openRecord} mayOpenRecord={mayOpenRecord} />}
-      trail={<Trail kind="purchase_order" id={order.id} noun="order" version={data} openRecord={openRecord} mayOpenRecord={mayOpenRecord} />}
+      strip={<WhereItStands kind="purchase_order" id={order.id} version={version} openRecord={openRecord} mayOpenRecord={mayOpenRecord} />}
+      trail={<Trail kind="purchase_order" id={order.id} noun="order" version={version} openRecord={openRecord} mayOpenRecord={mayOpenRecord} />}
       facts={[
         ["Status", <DocumentStatus key="status" kind="purchaseOrder" status={order.status} />],
         ["Order date", order.orderDate],

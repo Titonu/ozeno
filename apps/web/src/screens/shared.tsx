@@ -1,9 +1,8 @@
 import { Field } from "../ui/Field";
-import type { DashboardData, WorkspaceDto } from "../api";
+import type { WorkspaceDto } from "../api";
 import type { RecordKind, RecordTarget } from "../records";
 
 export interface ScreenProps {
-  readonly data: DashboardData;
   readonly can: (permission: string) => boolean;
   readonly busy: boolean;
   /** Runs an action, reloads the data, then shows `done`. `posts` adds the Posted seal to that message. */
@@ -24,6 +23,9 @@ export interface MovedProps extends Pick<ScreenProps, "can" | "onSaved"> {
   /** Goes up after every save, so that the sections on screen load again. */
   readonly version: number;
 }
+
+/** What a page with actions on its rows or records is also handed. */
+export type ActionProps = Pick<ScreenProps, "busy" | "run">;
 
 /** What a moved page with records of its own is also handed. */
 export type RecordLinks = Pick<ScreenProps, "openRecord" | "mayOpenRecord" | "target"> & {

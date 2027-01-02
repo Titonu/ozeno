@@ -68,6 +68,18 @@ export interface Page<Row, Total = never> {
 
 export type ReadPage<Row, Query, Total = never> = (query: Query, page: PageRequest) => Promise<Page<Row, Total>>;
 
+/** Every row of a list, page after page, for a choice that must not leave one out. One failed page fails the whole read. */
+export async function readEveryPage<Row, Total = never>(readPage: (page: PageRequest) => Promise<Page<Row, Total>>): Promise<readonly Row[]> {
+  const rows: Row[] = [];
+  let cursor: string | undefined;
+  do {
+    const page = await readPage({ limit: MOST_RELOADED, ...(cursor === undefined ? {} : { cursor }) });
+    rows.push(...page.rows);
+    cursor = page.nextCursor;
+  } while (cursor !== undefined);
+  return rows;
+}
+
 export interface ListState<Row, Query, Total = never> {
   readonly rows: readonly Row[];
   readonly total: Total | undefined;

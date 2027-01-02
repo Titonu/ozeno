@@ -12,6 +12,7 @@ import { DateInput, NumberInput, SelectInput, TextInput } from "../ui/inputs";
 import { LedgerTable } from "../ui/LedgerTable";
 import { LinesInput } from "../ui/LinesInput";
 import { SearchInput } from "../ui/SearchInput";
+import { CannotList } from "../ui/Sections";
 import { pricedFigures, readPricedLine, useLines } from "./documentLines";
 import { searchContacts } from "./OpeningForms";
 import { DocumentStatus, RecordPage } from "./RecordPage";
@@ -28,18 +29,6 @@ interface FormProps extends Pick<ScreenProps, "onSaved"> {
 const tooManyAccounts = (workspace: WorkspaceDto): boolean => workspace.tooLong.includes("accounts");
 const accountsOf = ({ accounts = [], settingAccounts }: WorkspaceDto) => ({ accounts, ...(settingAccounts === undefined ? {} : { settingAccounts }) });
 
-function CannotList({ title, onClose }: { readonly title: string; readonly onClose: () => void }) {
-  return (
-    <>
-      <h1 className="oz-title">{title}</h1>
-      <p className="oz-muted">There are more than 2,000 accounts, so they cannot be listed here, and this cannot be saved on this page.</p>
-      <div className="oz-actions">
-        <Button onClick={onClose}>Cancel</Button>
-      </div>
-    </>
-  );
-}
-
 export function BillForm({ workspace, onSaved, onClose }: FormProps) {
   const [id] = useState(newId);
   const [party, setParty] = useState<Option | null>(null);
@@ -55,7 +44,7 @@ export function BillForm({ workspace, onSaved, onClose }: FormProps) {
     await runAction("accounting.bill.post", { id, partyId: party?.value ?? "", issueDate, ...(dueDate === "" ? {} : { dueDate }), lines });
   };
   if (tooManyAccounts(workspace)) {
-    return <CannotList title="New bill" onClose={onClose} />;
+    return <CannotList title="New bill" what="accounts" onClose={onClose} />;
   }
   return (
     <FormPage
@@ -113,7 +102,7 @@ export function JournalForm({ workspace, onSaved, onClose }: FormProps) {
     await runAction("accounting.journal.post", { id, entryDate, memo, lines });
   };
   if (tooManyAccounts(workspace)) {
-    return <CannotList title="New journal entry" onClose={onClose} />;
+    return <CannotList title="New journal entry" what="accounts" onClose={onClose} />;
   }
   return (
     <FormPage
@@ -166,7 +155,7 @@ function PaymentForm({ invoice, workspace, onSaved, onClose }: FormProps & { rea
     await runAction("accounting.payment.record", { id, invoiceId: invoice.id, amountMinor, paymentDate, accountId });
   };
   if (tooManyAccounts(workspace)) {
-    return <CannotList title={`Record a payment of ${name.toLowerCase()}`} onClose={onClose} />;
+    return <CannotList title={`Record a payment of ${name.toLowerCase()}`} what="accounts" onClose={onClose} />;
   }
   return (
     <FormPage

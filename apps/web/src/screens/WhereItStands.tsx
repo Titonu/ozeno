@@ -170,10 +170,9 @@ export function Strip({ chain, ...links }: { readonly chain: ChainDto } & Links)
 }
 
 /**
- * Loads the steps for one record, and again whenever `version` changes: the page passes the loaded
- * company data, which is replaced after every save.
+ * Loads the steps for one record, and again whenever `version` changes: the page passes the count of saves.
  */
-export function WhereItStands({ kind, id, version, ...links }: { readonly kind: ChainKind; readonly id: string; readonly version: unknown } & Links) {
+export function WhereItStands({ kind, id, version, ...links }: { readonly kind: ChainKind; readonly id: string; readonly version: number } & Links) {
   const [chain, setChain] = useState<ChainDto | null>(null);
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);

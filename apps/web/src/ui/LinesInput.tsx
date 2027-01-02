@@ -1,6 +1,7 @@
 import { useId, type ReactNode } from "react";
 import type { Option } from "../choices";
 import { Button } from "./Button";
+import { SearchBox } from "./SearchInput";
 
 export type Line = Readonly<Record<string, string>>;
 
@@ -12,6 +13,8 @@ export interface LineColumn {
   readonly optional?: boolean;
   /** Chosen from a list instead of typed. */
   readonly options?: readonly Option[];
+  /** Chosen by typing part of its name. The line keeps the id under `key`, and the name under `labelKey(key)`. */
+  readonly search?: (text: string) => Promise<readonly Option[]>;
   readonly maxLength?: number;
 }
 
@@ -30,10 +33,14 @@ interface LinesInputProps {
   readonly totals: readonly (readonly [name: string, figure: ReactNode])[];
 }
 
+/** Where a line keeps the name of what was chosen by typing, so that the field can show it. */
+export const labelKey = (key: string): string => `${key}Label`;
+
 /** The lines of one document, typed in a table. */
 export function LinesInput({ label, columns, lines, onChange, newLine, min = 1, error, result, totals }: LinesInputProps) {
   const id = useId();
-  const set = (index: number, key: string, value: string) => onChange(lines.map((line, at) => (at === index ? { ...line, [key]: value } : line)));
+  const patch = (index: number, changes: Line) => onChange(lines.map((line, at) => (at === index ? { ...line, ...changes } : line)));
+  const set = (index: number, key: string, value: string) => patch(index, { [key]: value });
   return (
     <section>
       <h2 className="oz-section">{label}</h2>
@@ -62,16 +69,25 @@ export function LinesInput({ label, columns, lines, onChange, newLine, min = 1, 
                 {columns.map((column) => {
                   const wrong = error(`lines.${index}.${column.key}`).error;
                   const note = `${id}-${index}-${column.key}`;
-                  const control = {
+                  const named = {
                     "aria-label": `${column.head}, line ${index + 1}`,
                     "aria-invalid": wrong === undefined ? undefined : (true as const),
                     "aria-describedby": wrong === undefined ? undefined : note,
                     required: column.optional !== true,
-                    value: line[column.key] ?? "",
                   };
+                  const chosen = line[column.key] ?? "";
+                  const control = { ...named, value: chosen };
                   return (
                     <td key={column.key} className={[column.num === true ? "oz-num" : "oz-text", ...(wrong === undefined ? [] : ["oz-cell-error"])].join(" ")}>
-                      {column.options === undefined ? (
+                      {column.search !== undefined ? (
+                        <SearchBox
+                          label={named["aria-label"]}
+                          value={chosen === "" ? null : { value: chosen, label: line[labelKey(column.key)] ?? "" }}
+                          onChange={(next) => patch(index, { [column.key]: next?.value ?? "", [labelKey(column.key)]: next?.label ?? "" })}
+                          search={column.search}
+                          control={named}
+                        />
+                      ) : column.options === undefined ? (
                         <input {...control} {...(column.num === true ? { inputMode: "decimal" as const } : {})} autoComplete="off" maxLength={column.maxLength ?? 40} onChange={(e) => set(index, column.key, e.target.value)} />
                       ) : (
                         <select {...control} onChange={(e) => set(index, column.key, e.target.value)}>
