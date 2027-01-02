@@ -31,6 +31,8 @@ export interface Page {
   readonly open: (url: string) => Promise<void>;
   /** Runs an expression in the page and returns its value. */
   readonly run: <T>(expression: string) => Promise<T>;
+  /** Calls a function, given as its source, in the page. The values travel beside the code and never become code. */
+  readonly call: <T>(source: string, ...values: readonly string[]) => Promise<T>;
   /** Registers a script that runs in every page before its own scripts. */
   readonly before: (script: string) => Promise<void>;
   /** What the browser itself reported: refused files, script errors. */
@@ -85,14 +87,19 @@ export async function openChrome(program: string): Promise<Page> {
     });
 
     let next = 0;
-    const waiting = new Map<number, (message: Message) => void>();
+    const waiting = new Map<number, { readonly answered: (result: Record<string, unknown>) => void; readonly failed: (error: Error) => void }>();
     const errors: string[] = [];
     let loaded = () => undefined as void;
     socket.addEventListener("message", (event) => {
       const message = JSON.parse(String(event.data)) as Message;
       if (message.id !== undefined) {
-        waiting.get(message.id)?.(message);
+        const request = waiting.get(message.id);
         waiting.delete(message.id);
+        if (request !== undefined && message.error !== undefined) {
+          request.failed(new Error(`Chrome: ${message.error.message}`));
+        } else if (request !== undefined) {
+          request.answered(message.result ?? {});
+        }
       } else if (message.method === "Page.loadEventFired") {
         loaded();
       } else if (message.method === "Log.entryAdded") {
@@ -107,10 +114,18 @@ export async function openChrome(program: string): Promise<Page> {
     const send = (method: string, params: Record<string, unknown> = {}): Promise<Record<string, unknown>> =>
       new Promise((resolve, reject) => {
         const id = ++next;
-        waiting.set(id, ({ result, error }) => (error === undefined ? resolve(result ?? {}) : reject(new Error(`${method}: ${error.message}`))));
+        waiting.set(id, { answered: resolve, failed: reject });
         socket.send(JSON.stringify({ id, method, params }));
       });
     await Promise.all(["Page.enable", "Runtime.enable", "Log.enable"].map((method) => send(method)));
+
+    const valueOf = <T,>(answer: Record<string, unknown>): T => {
+      const { result, exceptionDetails } = answer as { result: { value: T }; exceptionDetails?: unknown };
+      if (exceptionDetails !== undefined) {
+        throw new Error(`In the page: ${JSON.stringify(exceptionDetails)}`);
+      }
+      return result.value;
+    };
 
     return {
       errors,
@@ -125,12 +140,10 @@ export async function openChrome(program: string): Promise<Page> {
       before: async (source) => {
         await send("Page.addScriptToEvaluateOnNewDocument", { source });
       },
-      run: async <T,>(expression: string): Promise<T> => {
-        const { result, exceptionDetails } = (await send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true })) as { result: { value: T }; exceptionDetails?: unknown };
-        if (exceptionDetails !== undefined) {
-          throw new Error(`In the page: ${JSON.stringify(exceptionDetails)}`);
-        }
-        return result.value;
+      run: async <T,>(expression: string): Promise<T> => valueOf<T>(await send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true })),
+      call: async <T,>(source: string, ...values: readonly string[]): Promise<T> => {
+        const { result } = (await send("Runtime.evaluate", { expression: "globalThis" })) as { result: { objectId: string } };
+        return valueOf<T>(await send("Runtime.callFunctionOn", { functionDeclaration: source, objectId: result.objectId, arguments: values.map((value) => ({ value })), awaitPromise: true, returnByValue: true }));
       },
     };
   } catch (error) {

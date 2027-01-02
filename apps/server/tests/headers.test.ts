@@ -54,7 +54,7 @@ describe("I-ASR-03: every answer carries the security headers", () => {
     expect(routes.length).toBeGreaterThan(40);
     for (const route of routes) {
       const [method, pattern] = route.split(" ") as [string, string];
-      const res = await app.request(pattern.replace(/:[A-Za-z]+(\{[^}]*\})?/g, "x").replace("*", "none"), { method });
+      const res = await app.request(pattern.replace(/:[A-Za-z]+(\{[^}]*\})?/g, "x").replaceAll("*", "none"), { method });
       expectHeaders(res, route);
       expect(res.headers.get("cache-control"), route).toBe("no-store");
     }

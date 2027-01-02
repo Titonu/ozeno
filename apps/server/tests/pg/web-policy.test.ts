@@ -20,6 +20,21 @@ import { DEMO_COMPANY_ID, DEMO_TENANT_ID, seedDemoWorkspace } from "./seed-fixtu
 const WEB = fileURLToPath(new URL("../../../web", import.meta.url));
 const PASSWORD = "correct horse battery";
 const PUBLIC = "https://erp.example.test";
+/** Functions that run in the page. */
+const OPEN_PAGE = `(name) => [...document.querySelectorAll("button")].find((one) => one.textContent.trim() === name).click()`;
+const IN_MENU = `(name) => [...document.querySelectorAll("button")].some((one) => one.textContent.trim() === name)`;
+const IS_OPEN = `(name) =>
+  [...document.querySelectorAll("button")].find((one) => one.textContent.trim() === name)?.getAttribute("aria-current") === "page" &&
+  document.querySelector("h1") !== null && !document.body.innerText.includes("Loading…")`;
+const SIGN_IN = `(email, password) => {
+  const fill = (type, text) => {
+    const field = document.querySelector('input[type="' + type + '"]');
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(field, text);
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+  };
+  fill("email", email);
+  fill("password", password);
+}`;
 /** Every page of the menu. An owner sees them all. */
 const PAGES = ["Approvals", "Accounting", "Sales", "Inventory", "Purchasing", "Contacts", "Reports", "Settings", "Agents", "Members", "Today"];
 
@@ -83,30 +98,21 @@ describe("I-ASR-03: the built web app under the content policy", () => {
     }
     const page: Page = await openChrome(chrome);
     const violations = () => page.run<string[]>("window.refusedByPolicy");
-    const until = (condition: string, what: string) => expect.poll(() => page.run<boolean>(`Boolean(${condition})`), { timeout: 15_000, interval: 50, message: what }).toBe(true);
-    const button = (text: string) => `[...document.querySelectorAll("button")].find((one) => one.textContent.trim() === ${JSON.stringify(text)})`;
+    const until = (look: () => Promise<boolean>, what: string) => expect.poll(look, { timeout: 15_000, interval: 50, message: what }).toBe(true);
     try {
       await page.before(`
         window.refusedByPolicy = [];
         document.addEventListener("securitypolicyviolation", (event) => window.refusedByPolicy.push(event.effectiveDirective + " " + event.blockedURI));
       `);
       await page.open(base);
-      await until(`document.querySelector('input[type="email"]')`, "the sign-in page");
+      await until(() => page.run(`document.querySelector('input[type="email"]') !== null`), "the sign-in page");
       // Through the real form, so that the browser adds the Origin itself under "no-referrer".
-      await page.run(`{
-        const fill = (type, text) => {
-          const field = document.querySelector('input[type="' + type + '"]');
-          Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(field, text);
-          field.dispatchEvent(new Event("input", { bubbles: true }));
-        };
-        fill("email", "owner@hq.test");
-        fill("password", ${JSON.stringify(PASSWORD)});
-      }`);
+      await page.call(SIGN_IN, "owner@hq.test", PASSWORD);
       await page.run(`document.querySelector('form button[type="submit"]').click()`);
       for (const name of PAGES) {
-        await until(button(name), `${name} in the menu`);
-        await page.run(`${button(name)}.click()`);
-        await until(`${button(name)}.getAttribute("aria-current") === "page" && document.querySelector("h1") && !document.body.innerText.includes("Loading…")`, `the page ${name} with its data`);
+        await until(() => page.call(IN_MENU, name), `${name} in the menu`);
+        await page.call(OPEN_PAGE, name);
+        await until(() => page.call(IS_OPEN, name), `the page ${name} with its data`);
       }
       // Every font is a file of our own, and each one loads.
       const fonts = await page.run<string[]>(`Promise.all([...document.fonts].map((font) => font.load().then(() => "loaded", () => font.family + " refused")))`);
