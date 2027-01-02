@@ -258,10 +258,16 @@ describe("I-ASR-09: a flood adds counts, not rows", () => {
 
   it("holds at most 1,000 addresses an hour and one shared entry, for counts and for waits", async () => {
     const address = "'198.' || (n / 62500) || '.' || (n / 250 % 250) || '.' || (n % 250)";
-    await test.app.query(
-      `SELECT set_config('app.caller_address', ${address}, false), ozeno_auth.count_refused_token(), ozeno_auth.login('flood' || n || '@x.test', $1, $2, true) FROM generate_series(1, 2000) n`,
-      [randomBytes(32), randomBytes(32)],
-    );
+    const flood = (from: number, to: number) =>
+      test.app.query(
+        `SELECT set_config('app.caller_address', ${address}, false), ozeno_auth.count_refused_token(), ozeno_auth.login('flood' || n || '@x.test', $1, $2, true) FROM generate_series($3::int, $4::int) n`,
+        [randomBytes(32), randomBytes(32), from, to],
+      );
+    await flood(1, 200);
+    // Until these tables have statistics, the clean-up in count_refusal reads the whole table again for every
+    // row, and the flood can take minutes. On a running server autovacuum gathers them.
+    await test.owner.query("ANALYZE ozeno_auth.login_addresses, ozeno_auth.login_failures, ozeno_auth.refusal_counts");
+    await flood(201, 2000);
     expect((await counts()).every(({ rows }) => rows <= 1001)).toBe(true);
     expect((await counts()).find(({ kind }) => kind === "agent_token")).toEqual({ kind: "agent_token", rows: 1001, count: 2000 });
     const stored = async (table: string) => (await test.owner.query<{ n: number }>(`SELECT count(DISTINCT address)::int AS n FROM ozeno_auth.${table}`)).rows[0]!.n;
