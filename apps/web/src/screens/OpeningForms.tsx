@@ -15,7 +15,7 @@ interface FormProps<Data = DashboardData> extends Pick<ScreenProps, "onSaved"> {
 /** Opening balances usually go on the first open day. */
 const firstOpenDay = (data: Pick<DashboardData, "fiscalPeriods">) => data.fiscalPeriods.find((period) => period.status === "open")?.startDate ?? "";
 
-const searchContacts = async (search: string): Promise<readonly Option[]> =>
+export const searchContacts = async (search: string): Promise<readonly Option[]> =>
   (await fetchContacts({ search, isActive: true }, { limit: MOST_MATCHES })).rows.map((contact) => ({ value: contact.id, label: contact.name }));
 
 export function OpeningInvoiceForm({ data, onSaved, onClose }: FormProps<Pick<DashboardData, "currency" | "scale" | "fiscalPeriods">>) {

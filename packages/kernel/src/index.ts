@@ -613,26 +613,35 @@ function hasConsistentFormat(event: AuditEvent): boolean {
   );
 }
 
-export function verifyAuditChain(chain: readonly AuditEvent[]): boolean {
-  let expectedPrevHash = GENESIS_HASH;
-  for (let i = 0; i < chain.length; i++) {
-    const event = chain[i];
-    if (!event) {
-      return false;
-    }
-    if (event.seq !== i + 1 || event.prevHash !== expectedPrevHash) {
-      return false;
-    }
-    if (!hasConsistentFormat(event)) {
-      return false;
+/** Where a check of the chain stands: the last event that held, and its hash. */
+export interface AuditChainPosition {
+  readonly seq: number;
+  readonly hash: string;
+}
+
+export const AUDIT_CHAIN_START: AuditChainPosition = Object.freeze({ seq: 0, hash: GENESIS_HASH });
+
+/**
+ * Checks the events that follow `after`, in order, so a long chain can be checked a part at a time.
+ * `position` is the last event that held; `valid` is false when the one after it does not.
+ */
+export function verifyAuditEvents(events: readonly AuditEvent[], after: AuditChainPosition = AUDIT_CHAIN_START): { readonly valid: boolean; readonly position: AuditChainPosition } {
+  let position = after;
+  for (const event of events) {
+    if (!event || event.seq !== position.seq + 1 || event.prevHash !== position.hash || !hasConsistentFormat(event)) {
+      return { valid: false, position };
     }
     const { hash, ...unsigned } = event;
     if (computeAuditEventHash(unsigned) !== hash) {
-      return false;
+      return { valid: false, position };
     }
-    expectedPrevHash = hash;
+    position = { seq: event.seq, hash };
   }
-  return true;
+  return { valid: true, position };
+}
+
+export function verifyAuditChain(chain: readonly AuditEvent[]): boolean {
+  return verifyAuditEvents(chain).valid;
 }
 
 /* -------------------------------------------------------------------------- */

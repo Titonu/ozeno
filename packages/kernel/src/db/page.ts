@@ -1,5 +1,5 @@
 import { and, asc, desc, eq, or, sql, type SQL } from "drizzle-orm";
-import type { AnyPgColumn } from "drizzle-orm/pg-core";
+import { getTableConfig, type AnyPgColumn } from "drizzle-orm/pg-core";
 import type { SecurityContext } from "../index.js";
 import { FieldConflictError } from "./errors.js";
 
@@ -28,8 +28,8 @@ const KEYS = {
   date: (value: string) => /^(?!0000)\d{4}-\d{2}-\d{2}$/.test(value) && new Date(`${value}T00:00:00Z`).toJSON()?.startsWith(value) === true,
 } as const;
 
-/** One column of the order. Together the keys of a list must name one row. */
-export type PageKey = readonly [column: AnyPgColumn, type: keyof typeof KEYS];
+/** One column of the order, or an expression an index holds. Together the keys of a list must name one row. */
+export type PageKey = readonly [column: AnyPgColumn | SQL, type: keyof typeof KEYS];
 
 function readCursor(cursor: string, list: string, keys: readonly PageKey[]): readonly string[] {
   let parsed: unknown;
@@ -82,8 +82,28 @@ export function inCompany(table: { readonly tenantId: AnyPgColumn; readonly comp
   return and(eq(table.tenantId, ctx.tenantId), eq(table.companyId, ctx.companyId));
 }
 
+type Keyed = { readonly tenantId: AnyPgColumn; readonly companyId: AnyPgColumn; readonly id: AnyPgColumn };
+
+/**
+ * One column of the record of `table` that `id` points to, read by its key for each row, or null when there
+ * is none. A join would give the same, but PostgreSQL plans a join badly while a table has no statistics yet,
+ * and reads the other table whole for every row. This is read the same way with or without them.
+ */
+export function valueOf<T extends AnyPgColumn>(column: T, table: Keyed, ctx: Pick<SecurityContext, "tenantId" | "companyId">, id: AnyPgColumn): SQL<T["_"]["data"] | null> {
+  // Drizzle leaves the table's name off a column in some places. Then `id` would be looked for in `table` first,
+  // and could be found there. So both sides are named in full: `v` is the record looked up, and `id` keeps its table.
+  const v = (of: AnyPgColumn) => sql`v.${sql.identifier(of.name)}`;
+  return sql`(SELECT ${v(column)} FROM ${table} v WHERE ${v(table.tenantId)} = ${ctx.tenantId} AND ${v(table.companyId)} = ${ctx.companyId} AND ${v(table.id)} = ${outer(id)})`.mapWith(column);
+}
+
+/** A column with its schema and table, wherever it is written. */
+export function outer(column: AnyPgColumn): SQL {
+  const { schema, name } = getTableConfig(column.table);
+  return sql`${schema === undefined ? sql`` : sql`${sql.identifier(schema)}.`}${sql.identifier(name)}.${sql.identifier(column.name)}`;
+}
+
 /** The text appears in one of the columns, in any case. `%` and `_` have no special meaning. */
-export function containsText(columns: readonly AnyPgColumn[], text: string | undefined): SQL | undefined {
+export function containsText(columns: readonly (AnyPgColumn | SQL)[], text: string | undefined): SQL | undefined {
   return text === undefined ? undefined : or(...columns.map((column) => sql`position(lower(${text}) in lower(${column})) > 0`));
 }
 

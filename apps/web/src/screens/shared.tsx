@@ -25,6 +25,12 @@ export interface MovedProps extends Pick<ScreenProps, "can" | "onSaved"> {
   readonly version: number;
 }
 
+/** What a moved page with records of its own is also handed. */
+export type RecordLinks = Pick<ScreenProps, "openRecord" | "mayOpenRecord" | "target"> & {
+  /** A record that was opened has arrived, so its heading can take the focus. */
+  readonly onRecordShown?: () => void;
+};
+
 export interface Message {
   readonly state?: "posted" | "stopped" | "attention";
   readonly title: string;

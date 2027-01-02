@@ -1,11 +1,20 @@
-import { asc, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import { z } from "zod";
-import { findPostingSettings } from "@ozeno/accounting/pg";
-import { loadStages, pipelineStages } from "@ozeno/crm/pg";
-import { loadValuationAccounts, locations, pageProducts } from "@ozeno/inventory/pg";
+import { subtractMoney, type AuditEvent, type JournalEntry } from "@ozeno/kernel";
+import { computeInvoiceTotals, type Invoice } from "@ozeno/accounting";
+import { findEntryDocuments, findListedInvoice, findPostingSettings, invoices, listPayments, pageInvoices, type EntryDocument } from "@ozeno/accounting/pg";
+import { loadStages, opportunities, pipelineStages, salesOrders } from "@ozeno/crm/pg";
+import { loadValuationAccounts, locations, pageProducts, products } from "@ozeno/inventory/pg";
+import { isMatchedBill, purchaseOrders } from "@ozeno/purchase/pg";
 import {
   accounts,
+  journalEntries,
+  loadJournalEntry,
+  pageAuditEvents,
+  pageJournalEntries,
+  parties,
+  RecordNotFoundError,
   fiscalPeriods,
   getCompany,
   inCompany,
@@ -138,4 +147,186 @@ export const LISTS: Readonly<Record<string, ListRead>> = {
     permissions: ["inventory:read"],
     run: (db, ctx, query) => pageProducts(db, ctx, z.object({ ...paged, ...search, ...isActive }).strict().parse(query)),
   },
+  /** By date, then number, newest first. Without lines: the whole document is a record. */
+  invoices: {
+    permissions: ["accounting:read"],
+    async run(db, ctx, query) {
+      const filter = z
+        .object({ ...paged, ...search, direction: z.enum(["customer_invoice", "vendor_bill"]).optional(), status: z.enum(["draft", "posted", "partially_paid", "paid", "voided"]).optional() })
+        .strict()
+        .parse(query);
+      const { rows, ...rest } = await pageInvoices(db, ctx, filter);
+      return {
+        ...rest,
+        rows: rows.map(({ invoice, number, contact }) => {
+          const { id, direction, partyId, issueDate, dueDate, status, total, unpaid } = shownInvoice(invoice, number, false);
+          return { id, ...(number === null ? {} : { number }), direction, partyId, contact, issueDate, dueDate, status, total, unpaid };
+        }),
+      };
+    },
+  },
+  /** By number, newest first, each with what it is about. */
+  journal: {
+    permissions: ["accounting:read"],
+    async run(db, ctx, query) {
+      const { rows, ...rest } = await pageJournalEntries(db, ctx, z.object({ ...paged, ...search }).strict().parse(query));
+      const documents = await findEntryDocuments(db, ctx, rows);
+      return {
+        ...rest,
+        rows: rows.map((row) => ({
+          id: row.id,
+          number: row.number,
+          entryDate: row.entryDate,
+          about: entryAbout({ reverses: row.reversalOf, memo: row.memo, sourceType: row.sourceType }, documents.get(row.id)),
+          // The debit side, which equals the credit side.
+          amount: row.lines.filter((line) => line.side === "debit").reduce((sum, line) => addMoney(sum, line.amount), zeroLike(row.lines[0]?.amount)),
+        })),
+      };
+    },
+  },
 };
+
+/* ---- Accounting: documents, entries and the audit log ---- */
+
+/** An invoice as people see it: with its number, each line's net amount, the total and what is left to pay. */
+export function shownInvoice(invoice: Invoice, number: string | null | undefined, isMatched: boolean) {
+  const { grandTotal: total, lineSubtotals } = computeInvoiceTotals(invoice.lines, invoice.currency, invoice.scale);
+  return {
+    ...invoice,
+    /** `net` is after the discount and before tax. */
+    lines: invoice.lines.map((line, index) => ({ ...line, net: lineSubtotals[index]! })),
+    ...(number === undefined || number === null ? {} : { number }),
+    total,
+    unpaid: subtractMoney(total, invoice.amountPaid),
+    /** Its purchase order counts on it, so it cannot be voided. */
+    isMatched,
+  };
+}
+
+type Money = Invoice["amountPaid"];
+const addMoney = (a: Money | undefined, b: Money): Money => (a === undefined ? b : { ...b, minorUnits: a.minorUnits + b.minorUnits });
+const zeroLike = (money: Money | undefined): Money | undefined => (money === undefined ? undefined : { ...money, minorUnits: 0n });
+
+/** What a journal entry is about, in the order the page has always decided it. The page puts it into words. */
+function entryAbout(entry: { readonly reverses: string | null | undefined; readonly memo: string | null | undefined; readonly sourceType: string }, document: EntryDocument | undefined) {
+  if (entry.reverses !== null && entry.reverses !== undefined) {
+    return { kind: "reverses", number: entry.reverses };
+  }
+  if (entry.memo !== null && entry.memo !== undefined) {
+    return { kind: "memo", text: entry.memo };
+  }
+  return document === undefined
+    ? { kind: "source", sourceType: entry.sourceType }
+    : { kind: document.kind, direction: document.direction, ...(document.number === null ? {} : { number: document.number }) };
+}
+
+/** "1000 Cash", by account id. */
+async function accountLabels(db: OzenoDb, ctx: AuthorizedContext, ids: readonly string[]): Promise<ReadonlyMap<string, string>> {
+  const rows = ids.length === 0 ? [] : await db.select({ id: accounts.id, code: accounts.code, name: accounts.name }).from(accounts).where(and(inCompany(accounts, ctx), inArray(accounts.id, [...new Set(ids)])));
+  return new Map(rows.map((row) => [row.id, `${row.code} ${row.name}`]));
+}
+
+const UNKNOWN_ACCOUNT = "Unknown account";
+
+/** One whole invoice or bill, as the dashboard gave it, with the names its page shows. */
+async function readInvoiceRecord(db: OzenoDb, ctx: AuthorizedContext, id: string) {
+  const found = await findListedInvoice(db, ctx, id);
+  if (found === undefined) {
+    throw new RecordNotFoundError("Invoice not found");
+  }
+  const shown = shownInvoice(found.invoice, found.number, await isMatchedBill(db, ctx, id));
+  const labels = await accountLabels(db, ctx, shown.lines.map((line) => line.revenueOrExpenseAccountId));
+  const recorded = new Map((await listPayments(db, ctx, found.invoice)).map((payment) => [payment.id, payment.isRecorded]));
+  return {
+    ...shown,
+    contact: found.contact,
+    lines: shown.lines.map((line) => ({ ...line, account: labels.get(line.revenueOrExpenseAccountId) ?? UNKNOWN_ACCOUNT })),
+    /** One that came from a bank statement is undone there, together with the match. */
+    settlements: (shown.settlements ?? []).map((settlement) => ({ ...settlement, isRecorded: recorded.get(settlement.entryId) ?? false })),
+  };
+}
+
+/** One journal entry with its lines, as the dashboard gave it, with the names its page shows. */
+async function readEntryRecord(db: OzenoDb, ctx: AuthorizedContext, id: string) {
+  const entry: JournalEntry | undefined = await loadJournalEntry(db, ctx, id);
+  const [head] = await db
+    .select({ number: journalEntries.number, memo: journalEntries.memo, sourceType: journalEntries.sourceType, sourceId: journalEntries.sourceId, reversalOfId: journalEntries.reversalOfId })
+    .from(journalEntries)
+    .where(and(inCompany(journalEntries, ctx), eq(journalEntries.id, id)));
+  if (entry === undefined || head === undefined) {
+    throw new RecordNotFoundError("Journal entry not found");
+  }
+  const numberOf = async (where: ReturnType<typeof eq>) => (await db.select({ number: journalEntries.number }).from(journalEntries).where(and(inCompany(journalEntries, ctx), where)))[0]?.number.toString();
+  const reverses = head.reversalOfId === null ? undefined : await numberOf(eq(journalEntries.id, head.reversalOfId));
+  const reversedBy = await numberOf(eq(journalEntries.reversalOfId, id));
+  const labels = await accountLabels(db, ctx, entry.lines.map((line) => line.accountId));
+  const document = (await findEntryDocuments(db, ctx, [{ id, sourceId: head.sourceId }])).get(id);
+  return {
+    ...entry,
+    number: head.number.toString(),
+    ...(head.memo === null ? {} : { memo: head.memo }),
+    sourceType: head.sourceType,
+    sourceId: head.sourceId,
+    about: entryAbout({ reverses, memo: head.memo, sourceType: head.sourceType }, document),
+    ...(reversedBy === undefined ? {} : { reversedBy }),
+    lines: entry.lines.map((line) => ({ ...line, account: labels.get(line.accountId) ?? UNKNOWN_ACCOUNT })),
+  };
+}
+
+interface RecordRead {
+  readonly permissions: readonly Permission[];
+  readonly run: (db: OzenoDb, ctx: AuthorizedContext, id: string) => Promise<unknown>;
+}
+
+/** One whole record by its kind. Who may read it is who may read its list. */
+export const RECORDS: Readonly<Record<string, RecordRead>> = {
+  invoice: { permissions: ["accounting:read"], run: readInvoiceRecord },
+  journal_entry: { permissions: ["accounting:read"], run: readEntryRecord },
+};
+
+/**
+ * The names of the records a page of events is about, by record id. Each kind is looked up only when the
+ * reader may read it, so no name is sent that the dashboard would not have sent.
+ */
+async function recordNames(db: OzenoDb, ctx: AuthorizedContext, ids: readonly string[]): Promise<ReadonlyMap<string, string>> {
+  const names = new Map<string, string>();
+  if (ids.length === 0) {
+    return names;
+  }
+  const can = (permission: Permission): boolean => ctx.permissions.has(permission);
+  type Named = { readonly tenantId: AnyPgColumn; readonly companyId: AnyPgColumn; readonly id: AnyPgColumn };
+  async function add(may: boolean, table: Named, name: ReturnType<typeof sql<string>>): Promise<void> {
+    if (!may) {
+      return;
+    }
+    const rows = await db.select({ id: sql<string>`${table.id}`, name }).from(table as typeof accounts).where(and(inCompany(table, ctx), inArray(table.id, ids)));
+    for (const row of rows) {
+      names.set(row.id, row.name);
+    }
+  }
+  // A later kind wins an id that two kinds share, in the order the page has always used.
+  await add(can("accounting:read"), accounts, sql<string>`${accounts.code} || ' ' || ${accounts.name}`);
+  await add(can("accounting:read") || can("crm:read") || can("purchase:read"), parties, sql<string>`${parties.name}`);
+  await add(can("inventory:read"), products, sql<string>`${products.name}`);
+  await add(can("inventory:read"), locations, sql<string>`${locations.name}`);
+  await add(can("crm:read"), pipelineStages, sql<string>`${pipelineStages.name}`);
+  await add(can("crm:read"), opportunities, sql<string>`${opportunities.title}`);
+  await add(can("crm:read"), salesOrders, sql<string>`'SO ' || ${salesOrders.number}`);
+  await add(can("purchase:read"), purchaseOrders, sql<string>`'PO ' || ${purchaseOrders.number}`);
+  await add(can("accounting:read"), invoices, sql<string>`CASE WHEN ${invoices.direction} = 'vendor_bill' THEN 'Bill ' ELSE 'Invoice ' END || COALESCE(${invoices.number}::text, 'draft')`);
+  await add(can("accounting:read"), journalEntries, sql<string>`'Entry ' || ${journalEntries.number}`);
+  return names;
+}
+
+/** One page of the audit log, newest first, without what each event recorded. */
+export async function readAuditLog(db: OzenoDb, ctx: AuthorizedContext, query: Readonly<Record<string, string>>) {
+  const { rows, ...rest } = await pageAuditEvents(db, ctx, z.object(paged).strict().parse(query));
+  const names = await recordNames(db, ctx, [...new Set(rows.map((event) => event.recordId))]);
+  return {
+    ...rest,
+    rows: rows.map(({ payload: _payload, tenantId: _tenant, companyId: _company, ...event }: AuditEvent) => {
+      const name = names.get(event.recordId);
+      return { ...event, ...(name === undefined ? {} : { name }) };
+    }),
+  };
+}

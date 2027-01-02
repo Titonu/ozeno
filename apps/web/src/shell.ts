@@ -4,7 +4,7 @@ import type { WorkspaceId } from "./Menu";
 const NEEDS_DASHBOARD: Readonly<Record<WorkspaceId, boolean>> = {
   today: false,
   approvals: true,
-  accounting: true,
+  accounting: false,
   sales: true,
   inventory: true,
   purchasing: true,

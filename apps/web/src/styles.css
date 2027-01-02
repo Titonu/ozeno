@@ -900,7 +900,8 @@ textarea {
   border: 2px solid var(--oz-stop);
 }
 
-.oz-trail > .oz-choice {
+.oz-trail > .oz-choice,
+section > .oz-choice {
   align-self: flex-start;
 }
 

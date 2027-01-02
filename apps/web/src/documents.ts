@@ -1,4 +1,4 @@
-import type { DashboardData, InvoiceDto, JournalEntryDto } from "./api";
+import type { EntryAboutDto, InvoiceDto, JournalEntryDto } from "./api";
 import { inWords } from "./status";
 
 /** What people call each record. An id is never shown. */
@@ -20,19 +20,18 @@ const SOURCES: ReadonlyMap<string, string> = new Map([
   ["opening_stock", "Opening stock"],
 ]);
 
-/** What a journal entry is about, for a list. */
-export function entryAbout(entry: JournalEntryDto, data: Pick<DashboardData, "invoices" | "journalEntries">): string {
-  const reversed = entry.reversalOfId === undefined ? undefined : data.journalEntries.find((candidate) => candidate.id === entry.reversalOfId);
-  if (reversed !== undefined) {
-    return `Reverses entry ${reversed.number}`;
+/** What a journal entry is about, for a list and for the title of its page. */
+export function aboutWords(about: EntryAboutDto): string {
+  switch (about.kind) {
+    case "reverses":
+      return `Reverses entry ${about.number}`;
+    case "memo":
+      return about.text;
+    case "invoice":
+      return invoiceName(about);
+    case "payment":
+      return `Payment of ${invoiceName(about).toLowerCase()}`;
+    case "source":
+      return SOURCES.get(about.sourceType) ?? inWords(about.sourceType);
   }
-  if (entry.memo !== undefined) {
-    return entry.memo;
-  }
-  const invoice = data.invoices.find((candidate) => candidate.id === entry.sourceId);
-  if (invoice !== undefined) {
-    return invoiceName(invoice);
-  }
-  const paid = data.invoices.find((candidate) => candidate.settlements?.some((settlement) => settlement.entryId === entry.id));
-  return paid === undefined ? (SOURCES.get(entry.sourceType) ?? inWords(entry.sourceType)) : `Payment of ${invoiceName(paid).toLowerCase()}`;
 }

@@ -21,14 +21,14 @@ const accountOptions = (data: Pick<DashboardData, "accounts">, fits: (account: A
 export const accountsOfType = (data: Pick<DashboardData, "accounts">, type: string): readonly Option[] => accountOptions(data, (account) => account.type === type);
 
 /** Bank and cash: where money can come in or go out. */
-export function moneyAccounts(data: DashboardData): readonly Option[] {
+export function moneyAccounts(data: Pick<DashboardData, "accounts" | "settingAccounts">): readonly Option[] {
   const kept = data.settingAccounts;
   const others = new Set([kept?.arAccountId, kept?.taxReceivableAccountId, kept?.inventoryAssetAccountId]);
   return accountOptions(data, (account) => account.type === "asset" && !others.has(account.id));
 }
 
 /** Every account that documents do not keep by themselves. The server refuses the others too. */
-export function freeAccounts(data: DashboardData): readonly Option[] {
+export function freeAccounts(data: Pick<DashboardData, "accounts" | "settingAccounts">): readonly Option[] {
   const kept = data.settingAccounts;
   const others = new Set([kept?.arAccountId, kept?.apAccountId, kept?.inventoryAssetAccountId, kept?.stockInterimAccountId]);
   return accountOptions(data, (account) => !others.has(account.id));

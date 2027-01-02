@@ -1,5 +1,4 @@
-import { subtractMoney } from "@ozeno/kernel";
-import { computeInvoiceTotals, computeTrialBalance } from "@ozeno/accounting";
+import { computeTrialBalance } from "@ozeno/accounting";
 import { listInvoices, loadInvoiceNumbers } from "@ozeno/accounting/pg";
 import { computeStockAvailability } from "@ozeno/inventory";
 import { computeSalesOrderTotals, computeWeightedPipeline } from "@ozeno/crm";
@@ -10,7 +9,7 @@ import { listMatchedBills, listPurchaseOrders } from "@ozeno/purchase/pg";
 import { loadInventoryState } from "@ozeno/inventory/pg";
 import { verifyAuditChain } from "@ozeno/kernel";
 import { withoutInventoryCosts, withoutPurchaseCost } from "./costs.js";
-import { readSettingAccounts } from "./pages.js";
+import { readSettingAccounts, shownInvoice } from "./pages.js";
 import { needsSetup } from "./setup.js";
 import {
   getCompany,
@@ -71,20 +70,7 @@ export async function readDashboard(db: OzenoDb, ctx: AuthorizedContext, today: 
     out["accounts"] = await loadAccounts(db, ctx);
     out["fiscalPeriods"] = await listFiscalPeriods(db, ctx);
     const matched = await listMatchedBills(db, ctx);
-    out["invoices"] = invoices.map((invoice) => {
-      const number = numbers.get(invoice.id);
-      const { grandTotal: total, lineSubtotals } = computeInvoiceTotals(invoice.lines, invoice.currency, invoice.scale);
-      return {
-        ...invoice,
-        /** `net` is after the discount and before tax. */
-        lines: invoice.lines.map((line, index) => ({ ...line, net: lineSubtotals[index]! })),
-        ...(number === undefined ? {} : { number: number.toString() }),
-        total,
-        unpaid: subtractMoney(total, invoice.amountPaid),
-        /** Its purchase order counts on it, so it cannot be voided. */
-        isMatched: matched.has(invoice.id),
-      };
-    });
+    out["invoices"] = invoices.map((invoice) => shownInvoice(invoice, numbers.get(invoice.id)?.toString(), matched.has(invoice.id)));
     const headers = await loadEntryHeaders(db, ctx);
     out["journalEntries"] = journalEntries.map((entry) => ({ ...entry, ...headers.get(entry.id) }));
     Object.assign(out, await readSettingAccounts(db, ctx));

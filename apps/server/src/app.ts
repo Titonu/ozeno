@@ -28,6 +28,7 @@ import { type ZenblockDefinition } from "@ozeno/kernel";
 import {
   assertPermitted,
   authorizedRead,
+  checkAuditChain,
   executeCommand,
   getCompany,
   type AuthorizedContext,
@@ -42,7 +43,7 @@ import { BRIEF_PERMISSIONS, briefQuery, readBrief, serverToday } from "./brief.j
 import { ANY_REPORT, reportQuestion, runReport } from "./reports.js";
 import { savePurchasingSettings } from "./commands.js";
 import { DASHBOARD_READ_PERMISSIONS, readDashboard } from "./dashboard.js";
-import { LISTS, readTrialBalance, readWorkspace } from "./pages.js";
+import { LISTS, readAuditLog, readTrialBalance, readWorkspace, RECORDS } from "./pages.js";
 import { answerMcp, SERVER_VERSION, submission } from "./mcp.js";
 import { InvalidTextError, mapDomainError } from "./errors.js";
 import { logFailure, type Log } from "./log.js";
@@ -601,6 +602,26 @@ const trailQuery = z
       assertNoNul(query);
       return c.json(toJsonSafe(await authorizedRead(pool, ctx, list.permissions, "any", (db) => list.run(db, ctx, query))));
     }),
+  );
+
+  app.get("/api/v1/records/:kind/:id", (c) =>
+    inCompany(c, async (ctx) => {
+      const record = Object.hasOwn(RECORDS, c.req.param("kind")) ? RECORDS[c.req.param("kind")] : undefined;
+      if (record === undefined) {
+        return c.json({ error: "There is no such kind of record" }, 404);
+      }
+      return c.json(toJsonSafe(await authorizedRead(pool, ctx, record.permissions, "all", (db) => record.run(db, ctx, c.req.param("id")))));
+    }),
+  );
+
+  /** One page of the audit log, newest first. */
+  app.get("/api/v1/audit-log", (c) =>
+    inCompany(c, async (ctx) => c.json(toJsonSafe(await authorizedRead(pool, ctx, ["accounting:read"], "all", (db) => readAuditLog(db, ctx, c.req.query()))))),
+  );
+
+  /** Whether the log's chain holds, checked a batch at a time in one snapshot. */
+  app.get("/api/v1/audit-log/check", (c) =>
+    inCompany(c, async (ctx) => c.json(await authorizedRead(pool, ctx, ["accounting:read"], "all", (db) => checkAuditChain(db, ctx)))),
   );
 
   /** The figures and what needs a look, holding only what the reader may see. */
