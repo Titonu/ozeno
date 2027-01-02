@@ -131,7 +131,7 @@ export async function readStockLevels(db: OzenoDb, ctx: SecurityContext, filter:
         FROM ${salesOrderLines} l
         JOIN ${salesOrders} o ON o.tenant_id = l.tenant_id AND o.company_id = l.company_id AND o.id = l.order_id
         LEFT JOIN ${invoices} i ON i.tenant_id = o.tenant_id AND i.company_id = o.company_id AND i.id = o.invoice_id
-       WHERE (l.tenant_id, l.company_id) = ${company} AND o.status IN ('confirmed', 'invoiced') AND i.status IS DISTINCT FROM 'voided'
+       WHERE (l.tenant_id, l.company_id) = ${company} AND l.quantity > l.delivered_qty AND o.status IN ('confirmed', 'invoiced') AND i.status IS DISTINCT FROM 'voided'
          AND l.product_id IS NOT NULL
        GROUP BY l.product_id
     )

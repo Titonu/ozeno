@@ -6,7 +6,7 @@
 
 import { createMoney, type Money } from "@ozeno/kernel";
 import { compareText, currencyKey, Decimal, roundHalfUp, sumByCurrency } from "./source.js";
-import type { BriefDays, BriefTotals, LedgerTotals, Named, Owed } from "./totals.js";
+import type { BriefDays, BriefTotals, LedgerTotals, Named, Owed, StockLow } from "./totals.js";
 
 const LIMITS = {
   /** One customer's share of what all customers owe. */
@@ -25,6 +25,7 @@ export type Finding = { readonly state: "stopped" | "attention" } & (
   | { readonly check: "margin_fell"; readonly currency: string; readonly beforeBps: number; readonly nowBps: number }
   | { readonly check: "purchase_prices_drifted"; readonly variance: Money; readonly costOfGoodsSold: Money }
   | { readonly check: "payment_account_unmarked"; readonly account: Named }
+  | ({ readonly check: "stock_low" } & StockLow)
 );
 
 export interface NotChecked {
@@ -163,10 +164,13 @@ function check(ledger: LedgerTotals): Pick<DailyBrief, "findings" | "notChecked"
 
 /** Findings come in a fixed order, with the one that means the books are wrong first. */
 export function buildBrief(totals: BriefTotals): DailyBrief {
-  const { days, ledger, stockValue, openDeals, openPurchaseOrders } = totals;
+  const { days, ledger, stockValue, openDeals, openPurchaseOrders, stockLow } = totals;
+  const { findings, notChecked } = ledger === undefined ? { findings: [], notChecked: [] } : check(ledger);
+  const low: readonly Finding[] = stockLow === undefined || stockLow.low + stockLow.late === 0 ? [] : [{ check: "stock_low", state: "attention", ...stockLow }];
   return {
     ...days,
-    ...(ledger === undefined ? { findings: [], notChecked: [] } : check(ledger)),
+    findings: [...findings, ...low],
+    notChecked,
     figures: {
       ...(ledger === undefined ? {} : ledgerFigures(totals, ledger)),
       ...(stockValue === undefined ? {} : { stockValue: withZero(totals, stockValue) }),

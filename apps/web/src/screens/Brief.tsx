@@ -18,6 +18,22 @@ interface Wording {
   readonly page: WorkspaceId;
 }
 
+function lowStock({ low, late, first }: Extract<FindingDto, { check: "stock_low" }>): Pick<Wording, "title" | "detail"> {
+  const products = (count: number) => (count === 1 ? "1 product" : `${count} products`);
+  const verb = (count: number) => (count === 1 ? "is" : "are");
+  const waits = `${verb(late)} waiting for a late order`;
+  const title = low === 0 ? `${products(late)} ${waits}` : `${products(low)} ${verb(low)} low${late === 0 ? "" : ` and ${late} ${waits}`}`;
+  const more = low + late - first.length;
+  // Each state is named once, before its products.
+  const named = (["low", "late"] as const)
+    .flatMap((state) => {
+      const products = first.filter((product) => product.state === state).map(({ code, name }) => `${code} ${name}`);
+      return products.length === 0 ? [] : [`${state === "low" ? "Low" : "Late"}: ${products.join(", ")}.`];
+    })
+    .join(" ");
+  return { title, detail: more > 0 ? `${named} ${more} more not named.` : named };
+}
+
 function wording(finding: FindingDto): Wording {
   switch (finding.check) {
     case "ledger_unbalanced":
@@ -34,6 +50,8 @@ function wording(finding: FindingDto): Wording {
       return { title: `Purchase prices differ from standard cost by ${amount(finding.variance)}`, detail: `Goods sold in the last 30 days cost ${amount(finding.costOfGoodsSold)}.`, page: "purchasing" };
     case "payment_account_unmarked":
       return { title: `A payment used ${finding.account.name}, which is not marked as bank or cash`, detail: "The cash figure leaves that account out. Mark it in Settings if it holds money.", page: "settings" };
+    case "stock_low":
+      return { ...lowStock(finding), page: "inventory" };
   }
 }
 
@@ -45,6 +63,7 @@ const NOT_CHECKED: Readonly<Record<FindingDto["check"], string>> = {
   margin_fell: "Change in gross margin",
   purchase_prices_drifted: "Purchase prices",
   payment_account_unmarked: "Accounts used for payments",
+  stock_low: "Low stock",
 };
 
 /** Says "nothing" only to someone for whom something was checked. */

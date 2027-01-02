@@ -169,3 +169,38 @@ describe("stock levels", () => {
     expect(await proposals()).toBe(count);
   });
 });
+
+describe("I-REORD-10: the daily brief", () => {
+  const finding = (brief: unknown) => (brief as { findings: { check: string }[]; notChecked: { check: string }[] });
+  const ofStock = (brief: unknown) => [...finding(brief).findings, ...finding(brief).notChecked].filter(({ check }) => check === "stock_low");
+  const brief = async (role: string) => (await call(app, "/api/v1/brief?today=" + new Date().toISOString().slice(0, 10), { cookie: cookies[role], ...HQ })).json() as Promise<unknown>;
+
+  it("names low products to everyone who reads inventory, and says nothing when none is low", async () => {
+    await ok("inventory.reorder_rule.set", { productId: bolt, minQty: "0", targetQty: "5" });
+    expect(ofStock(await brief("warehouse"))).toEqual([]);
+    await ok("inventory.reorder_rule.set", { productId: bolt, minQty: "3", targetQty: "5" });
+    const expected = { check: "stock_low", state: "attention", low: 1, late: 0, first: [{ code: "BOLT", name: "Part BOLT", state: "low" }] };
+    for (const role of ROLES) {
+      expect([role, ofStock(await brief(role))]).toEqual([role, ROLE_PERMISSIONS[role].has("inventory:read") ? [expected] : []]);
+    }
+    const asked = (await callTool(agent, "pulse.brief.get")) as { value: unknown };
+    expect(ofStock(asked.value)).toEqual([expected]);
+  });
+
+  it("is late on the same day for the page as for the brief, whatever the server's date", async () => {
+    const day = (offset: number) => new Date(Date.now() + offset * 86_400_000).toISOString().slice(0, 10);
+    const part = await product("LATE");
+    await ok("inventory.reorder_rule.set", { productId: part, minQty: "3", targetQty: "5" });
+    const [supplier, order] = [randomUUID(), randomUUID()];
+    await ok("purchase.contact.create", { id: supplier, kind: "organization", name: "Supplier" });
+    await ok("purchase.order.create", { id: order, vendorPartyId: supplier, orderDate: day(-3), expectedDate: day(0), lines: [{ productId: part, quantity: "10", unitPriceMinor: "100", taxRateBps: 0 }] });
+    await ok("purchase.order.confirm", { orderId: order, confirmedDate: day(-2) });
+    const late = async (today: string) => {
+      const rows = ((await (await call(app, `/api/v1/dashboard?today=${today}`, { cookie: cookies["owner"], ...HQ })).json()) as { stockLevels: { sku: string; lateSince?: string }[] }).stockLevels;
+      const counted = ((await (await call(app, `/api/v1/brief?today=${today}`, { cookie: cookies["owner"], ...HQ })).json()) as { findings: { check: string; late?: number }[] }).findings.find(({ check }) => check === "stock_low")?.late;
+      return [rows.find((row) => row.sku === "LATE")?.lateSince, counted];
+    };
+    expect(await late(day(0))).toEqual([undefined, 0]);
+    expect(await late(day(1))).toEqual([day(0), 1]);
+  });
+});

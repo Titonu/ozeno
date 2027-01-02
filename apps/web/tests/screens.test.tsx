@@ -10,6 +10,7 @@ import { Contacts } from "../src/screens/Contacts";
 import { Inventory } from "../src/screens/Inventory";
 import { StockLevels } from "../src/screens/StockLevels";
 import { typedLevel } from "../src/typed";
+import { Findings } from "../src/screens/Brief";
 import { Login } from "../src/screens/Login";
 import { Members } from "../src/screens/Members";
 import { PurchaseOrderForm, PurchaseOrderPage } from "../src/screens/PurchaseForms";
@@ -609,5 +610,19 @@ describe("stock levels (I-REORD-11)", () => {
 
   it("reads zero as a level and nothing else odd", () => {
     expect([typedLevel("0"), typedLevel("1,200.5"), typedLevel("-1"), typedLevel("")]).toEqual(["0", "1200.5", null, null]);
+  });
+});
+
+describe("low stock in the brief", () => {
+  const first = [{ code: "C-1", name: "Gear", state: "low" as const }, { code: "A-1", name: "Bolt", state: "late" as const }, { code: "B-1", name: "Nut", state: "late" as const }];
+  const said = (low: number, late: number) =>
+    html(<Findings brief={{ ...brief, findings: [{ check: "stock_low", state: "attention", low, late, first: first.slice(0, low + late) }], notChecked: [] }} pageName={() => "Inventory"} onOpen={() => undefined} />).replaceAll(/<[^>]*>/g, " ");
+
+  it("counts low and late, names the first three and links to Inventory", () => {
+    expect(said(1, 0)).toContain("1 product is low");
+    expect(said(0, 2)).toContain("2 products are waiting for a late order");
+    expect(said(4, 1)).toContain("4 products are low and 1 is waiting for a late order");
+    expect(said(4, 1)).toContain("Low: C-1 Gear. Late: A-1 Bolt, B-1 Nut. 2 more not named.");
+    expect(said(1, 0)).toContain("Open Inventory");
   });
 });

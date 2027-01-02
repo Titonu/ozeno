@@ -35,7 +35,7 @@ import {
 import { acceptAsNewUser, acceptAsSignedIn, changeOwnPassword, createInvitation, createPasswordReset, inspectInvitation, listInvitations, listMembers, loginUser, logoutSession, permissionsOf, redeemPasswordReset, revokeInvitation, sessionUser, setMemberRole, type SessionMembership, type SessionUser } from "./auth.js";
 import { proposalEngine, runAction } from "./actions.js";
 import { AGENT_PERMISSIONS, agentByToken, createAgent, listAgents, revokeAgent, type AgentIdentity } from "./agents.js";
-import { BRIEF_PERMISSIONS, briefQuery, readBrief } from "./brief.js";
+import { BRIEF_PERMISSIONS, briefQuery, readBrief, serverToday } from "./brief.js";
 import { ANY_REPORT, reportQuestion, runReport } from "./reports.js";
 import { savePurchasingSettings } from "./commands.js";
 import { DASHBOARD_READ_PERMISSIONS, readDashboard } from "./dashboard.js";
@@ -558,8 +558,10 @@ export function createOzenoApp(options: OzenoAppOptions): { readonly app: Hono<{
       if (ctx instanceof Response) {
         return ctx;
       }
+      // The reader's own date, as for the brief, so both call the same orders late.
+      const { today = serverToday() } = briefQuery.partial().parse(c.req.query());
       const section = await authorizedRead(pool, ctx, DASHBOARD_READ_PERMISSIONS, "any", (db) =>
-        readDashboard(db, ctx),
+        readDashboard(db, ctx, today),
       );
       const role = c.get("session").memberships.find((m) => m.tenantId === ctx.tenantId && m.companyId === ctx.companyId)?.role;
       return c.json(toJsonSafe({ ...section, role }));

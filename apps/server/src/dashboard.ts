@@ -33,7 +33,8 @@ const PARTY_READ_PERMISSIONS: readonly Permission[] = ["crm:read", "accounting:r
  * One read-only snapshot of the company's workspace, restricted to the sections the caller may read.
  * A section the caller may not read is absent from the result, not empty.
  */
-export async function readDashboard(db: OzenoDb, ctx: AuthorizedContext): Promise<Record<string, unknown>> {
+/** `today` says which waits are late. */
+export async function readDashboard(db: OzenoDb, ctx: AuthorizedContext, today: string): Promise<Record<string, unknown>> {
   const can = (...required: readonly Permission[]): boolean => required.some((p) => ctx.permissions.has(p));
   const company = await getCompany(db, ctx);
   const out: Record<string, unknown> = {
@@ -107,7 +108,7 @@ export async function readDashboard(db: OzenoDb, ctx: AuthorizedContext): Promis
     const activeInternalLocations = inventory.locations.filter((loc) => loc.type === "internal" && loc.isActive);
     out["inventory"] = can("accounting:read") ? inventory : withoutInventoryCosts(inventory);
     out["deliveries"] = await listDeliveries(db, ctx);
-    out["stockLevels"] = (await readStockLevels(db, ctx, { today: new Date().toISOString().slice(0, 10) })).rows;
+    out["stockLevels"] = (await readStockLevels(db, ctx, { today })).rows;
     out["inventoryAvailability"] = inventory.products
       .flatMap((product) =>
         activeInternalLocations.map((loc) => ({

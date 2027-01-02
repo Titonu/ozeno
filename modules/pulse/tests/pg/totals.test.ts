@@ -150,8 +150,9 @@ describe("what the SQL reads", () => {
     const parts = (...permissions: Permission[]) =>
       tx(test, ctx, async (db) => Object.keys(await readBriefTotals(db, reader(ctx, permissions), TODAY)).filter((key) => !["days", "currency", "scale"].includes(key)).sort());
     expect(await parts("accounting:read")).toEqual(["ledger"]);
-    expect(await parts("inventory:read")).toEqual([]);
-    expect(await parts("accounting:read", "inventory:read")).toEqual(["ledger", "stockValue"]);
+    // The stock levels need inventory alone (specs/reorder-rules.spec.md §6).
+    expect(await parts("inventory:read")).toEqual(["stockLow"]);
+    expect(await parts("accounting:read", "inventory:read")).toEqual(["ledger", "stockLow", "stockValue"]);
     expect(await parts("crm:read")).toEqual(["openDeals"]);
     expect(await parts("purchase:read")).toEqual(["openPurchaseOrders"]);
   });

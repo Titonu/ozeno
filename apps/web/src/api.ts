@@ -1,4 +1,6 @@
 
+import { localToday } from "./dates";
+
 export interface MoneyDto {
   readonly minorUnits: string;
   readonly currency: string;
@@ -428,6 +430,7 @@ export type FindingDto = { readonly state: "stopped" | "attention" } & (
   | { readonly check: "margin_fell"; readonly currency: string; readonly beforeBps: number; readonly nowBps: number }
   | { readonly check: "purchase_prices_drifted"; readonly variance: MoneyDto; readonly costOfGoodsSold: MoneyDto }
   | { readonly check: "payment_account_unmarked"; readonly account: NamedDto }
+  | { readonly check: "stock_low"; readonly low: number; readonly late: number; readonly first: readonly { readonly code: string; readonly name: string; readonly state: "low" | "late" }[] }
 );
 
 /** The daily brief. A figure the role may not see is absent. */
@@ -527,7 +530,7 @@ async function apiRequest<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export function fetchDashboard(): Promise<DashboardData> {
-  return apiRequest<DashboardData>("/api/v1/dashboard");
+  return apiRequest<DashboardData>(`/api/v1/dashboard?today=${encodeURIComponent(localToday())}`);
 }
 
 /** A report question. The names come from the fixed lists in `Reports.tsx`; the server refuses any other. */

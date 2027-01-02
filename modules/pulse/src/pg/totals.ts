@@ -6,7 +6,8 @@ import { createMoney, type CurrencyCode, type Money } from "@ozeno/kernel";
 import { accounts, getCompany, journalEntries, journalLines, parties, type AuthorizedContext, type OzenoDb } from "@ozeno/kernel/db";
 import { purchaseOrders } from "@ozeno/purchase/pg";
 import { sumByCurrency } from "../source.js";
-import { briefDays, type BriefDays, type BriefTotals, type LedgerTotals, type Owed } from "../totals.js";
+import { briefDays, stockLowOf, type BriefDays, type BriefTotals, type LedgerTotals, type Owed } from "../totals.js";
+import { readStockLevels } from "./reorder.js";
 import { companyOf, moneyOf, readWholeCompany, signed, type Unit } from "./sql.js";
 
 /**
@@ -175,6 +176,10 @@ export async function readBriefTotals(db: OzenoDb, ctx: AuthorizedContext, today
     ? (await db.execute<{ n: number }>(sql`SELECT count(*)::int AS n FROM ${purchaseOrders} o WHERE (o.tenant_id, o.company_id) = ${company} AND o.status IN ('confirmed', 'partially_received', 'received')`)).rows[0]
     : undefined;
 
+  const stockLow = can("inventory:read")
+    ? stockLowOf((await readStockLevels(db, ctx, { today })).rows.map((row) => ({ ...row, code: row.sku })))
+    : undefined;
+
   return {
     days,
     currency: currency as CurrencyCode,
@@ -183,5 +188,6 @@ export async function readBriefTotals(db: OzenoDb, ctx: AuthorizedContext, today
     ...(stock === undefined ? {} : { stockValue: sumByCurrency([moneyOf(stock.value, unit)]) }),
     ...(deals === undefined ? {} : { openDeals: deals }),
     ...(orders === undefined ? {} : { openPurchaseOrders: orders.n }),
+    ...(stockLow === undefined ? {} : { stockLow }),
   };
 }

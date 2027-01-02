@@ -3,6 +3,8 @@
 > **Status:** Frozen (Human Gate #1 — 2027-01-02) • **Packages:** `modules/pulse`, `modules/accounting`, `packages/kernel` (one column), `apps/server`, `apps/web` (`AGPLv3`)
 > **Depends On:** [pulse](./pulse.spec.md), [setup](./setup.spec.md), [mcp-server](./mcp-server.spec.md), [zenui-v2](./zenui-v2.spec.md)
 > **Amends:** [pulse](./pulse.spec.md) §3.2 to §3.5, as listed in section 8
+>
+> **Amended by [reorder-rules](./reorder-rules.spec.md)** (2027-01-02): low stock returns to the brief as the check `stock_low`, which needs `inventory:read` alone.
 
 ## 1. Problem
 

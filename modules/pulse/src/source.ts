@@ -6,7 +6,7 @@
 
 import { computeInvoiceTotals, type Account, type Invoice } from "@ozeno/accounting";
 import type { Opportunity, PipelineStageDefinition } from "@ozeno/crm";
-import type { InventoryState, ValuationLayer } from "@ozeno/inventory";
+import type { InventoryState, ReorderRule, SaleLineToDeliver, ValuationLayer } from "@ozeno/inventory";
 import {
   assertTenantScope,
   createMoney,
@@ -37,6 +37,8 @@ export interface PulseSource {
   readonly pipelineStages: readonly PipelineStageDefinition[];
   readonly inventory: InventoryState;
   readonly purchaseOrders: readonly PurchaseOrder[];
+  /** For the stock levels. Absent: none are worked out. */
+  readonly reorder?: { readonly rules: readonly ReorderRule[]; readonly sales: readonly SaleLineToDeliver[]; readonly locationId: string };
 }
 
 /** Fail closed: every input row must belong to the caller's `(tenantId, companyId)`. */
@@ -54,6 +56,7 @@ export function assertSourceScope(ctx: SecurityContext, source: PulseSource): vo
     source.inventory.reservations,
     source.inventory.valuationLayers,
     source.purchaseOrders,
+    source.reorder?.rules ?? [],
   ];
   for (const rows of collections) {
     for (const row of rows) {
