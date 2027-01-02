@@ -3,7 +3,7 @@ import { computeInvoiceTotals, computeTrialBalance } from "@ozeno/accounting";
 import { findPostingSettings, listInvoices, loadInvoiceNumbers } from "@ozeno/accounting/pg";
 import { computeStockAvailability } from "@ozeno/inventory";
 import { computeSalesOrderTotals, computeWeightedPipeline } from "@ozeno/crm";
-import { listOpportunities, listSalesOrders, listStageEvents, loadStages } from "@ozeno/crm/pg";
+import { listDeliveries, listOpportunities, listSalesOrders, listStageEvents, loadStages } from "@ozeno/crm/pg";
 import { computePurchaseOrderTotals } from "@ozeno/purchase";
 import { listMatchedBills, listPurchaseOrders } from "@ozeno/purchase/pg";
 import { loadInventoryState, loadValuationAccounts } from "@ozeno/inventory/pg";
@@ -110,6 +110,7 @@ export async function readDashboard(
     const holders = new Set(inventory.locations.map((loc) => loc.parentLocationId));
     const activeInternalLocations = inventory.locations.filter((loc) => loc.type === "internal" && loc.isActive);
     out["inventory"] = can("accounting:read") ? inventory : withoutInventoryCosts(inventory);
+    out["deliveries"] = await listDeliveries(db, ctx);
     out["inventoryAvailability"] = inventory.products
       .flatMap((product) =>
         activeInternalLocations.map((loc) => ({

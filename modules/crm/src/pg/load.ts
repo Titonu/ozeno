@@ -1,7 +1,8 @@
-import { and, asc, desc, eq } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, lt, sql } from "drizzle-orm";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import { createMoney, trimDecimalZeros, type CurrencyCode, type SecurityContext } from "@ozeno/kernel";
-import { toMinorUnits, type OzenoDb } from "@ozeno/kernel/db";
+import { parties, toMinorUnits, type OzenoDb } from "@ozeno/kernel/db";
+import { products } from "@ozeno/inventory/pg";
 import type { Opportunity, PipelineStageDefinition, SalesOrder, SalesOrderLine, StageTransitionEvent } from "../index.js";
 import { opportunities, pipelineStages, salesOrderLines, salesOrders, stageEvents } from "./tables.js";
 import { RecordNotFoundError } from "@ozeno/kernel/db";
@@ -66,6 +67,7 @@ export async function loadSalesOrder(db: OzenoDb, ctx: Scope, id: string): Promi
     discountBps: line.discountBps,
     taxRateBps: line.taxRateBps,
     revenueAccountId: line.revenueAccountId,
+    ...(line.productId === null ? {} : { productId: line.productId, deliveredQty: trimDecimalZeros(line.deliveredQty) }),
   }));
   return {
     id: header.id,
@@ -124,5 +126,54 @@ export async function listStageEvents(db: OzenoDb, ctx: Scope): Promise<readonly
     fromCategory: row.fromCategory as StageTransitionEvent["fromCategory"],
     toCategory: row.toCategory as StageTransitionEvent["toCategory"],
     occurredAt: row.occurredAt,
+  }));
+}
+
+/** One sales line that still has goods to send. It says nothing about prices: warehouse staff read it. */
+export interface DeliveryLine {
+  readonly orderId: string;
+  readonly orderNumber: string;
+  readonly lineNo: number;
+  readonly orderDate: string;
+  readonly customer: string;
+  readonly productId: string;
+  readonly sku: string;
+  readonly product: string;
+  readonly uom: string;
+  readonly ordered: string;
+  readonly delivered: string;
+  readonly remaining: string;
+}
+
+/** What is left to deliver, oldest order first. */
+export async function listDeliveries(db: OzenoDb, ctx: Scope): Promise<readonly DeliveryLine[]> {
+  const line = salesOrderLines;
+  const rows = await db
+    .select({
+      orderId: line.orderId,
+      orderNumber: salesOrders.number,
+      lineNo: line.lineNo,
+      orderDate: salesOrders.orderDate,
+      customer: parties.name,
+      productId: products.id,
+      sku: products.sku,
+      product: products.name,
+      uom: products.uom,
+      ordered: line.quantity,
+      delivered: line.deliveredQty,
+      remaining: sql<string>`(${line.quantity} - ${line.deliveredQty})::text`,
+    })
+    .from(line)
+    .innerJoin(salesOrders, and(scoped(salesOrders, ctx), eq(salesOrders.id, line.orderId), inArray(salesOrders.status, ["confirmed", "invoiced"])))
+    .innerJoin(parties, and(scoped(parties, ctx), eq(parties.id, salesOrders.partyId)))
+    .innerJoin(products, and(scoped(products, ctx), eq(products.id, line.productId)))
+    .where(and(scoped(line, ctx), lt(line.deliveredQty, line.quantity)))
+    .orderBy(asc(salesOrders.number), asc(line.lineNo));
+  return rows.map((row) => ({
+    ...row,
+    orderNumber: row.orderNumber.toString(),
+    ordered: trimDecimalZeros(row.ordered),
+    delivered: trimDecimalZeros(row.delivered),
+    remaining: trimDecimalZeros(row.remaining),
   }));
 }

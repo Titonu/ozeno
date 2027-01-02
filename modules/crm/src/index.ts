@@ -13,11 +13,13 @@ import {
   CurrencyMismatchError,
   subtractMoney,
   type CurrencyCode,
+  type DecimalString,
   type Money,
   type ZenblockDefinition,
 } from "@ozeno/kernel";
 import type { Invoice, InvoiceLine } from "@ozeno/accounting";
 import { lineAmounts } from "@ozeno/accounting/line-amounts";
+import { postStockMoveWithValuation, type InventoryState, type PostStockMoveOptions, type PostStockMoveResult } from "@ozeno/inventory";
 import { Decimal } from "decimal.js";
 import { z } from "zod";
 
@@ -43,6 +45,13 @@ export class InvalidSalesOrderStateError extends Error {
   constructor(message = "Invalid sales order state transition") {
     super(message);
     this.name = "InvalidSalesOrderStateError";
+  }
+}
+
+export class OverDeliveryError extends Error {
+  constructor(message = "More than the order asks for") {
+    super(message);
+    this.name = "OverDeliveryError";
   }
 }
 
@@ -128,6 +137,10 @@ export interface SalesOrderLine {
   /** Integer basis points (0..10_000). Example: 1100 = 11.00% tax. */
   readonly taxRateBps: number;
   readonly revenueAccountId: string;
+  /** What leaves the stock. A line without a product, such as a service, needs no delivery. */
+  readonly productId?: string;
+  /** How much of the product has left. Nothing when absent. */
+  readonly deliveredQty?: string;
 }
 
 export interface SalesOrder {
@@ -697,11 +710,78 @@ export function cancelSalesOrder(order: SalesOrder): SalesOrder {
       order.status === "cancelled" ? "This order is already cancelled" : "An invoiced order cannot be cancelled",
     );
   }
+  if (order.lines.some((line) => new HighPrecisionDecimal(line.deliveredQty ?? "0").gt(0))) {
+    throw new InvalidSalesOrderStateError("Goods were delivered on this order, so it cannot be cancelled");
+  }
   return Object.freeze({
     ...order,
     status: "cancelled",
   });
 }
+export interface DeliverLineInput {
+  /** The line's place in the order, from 1. */
+  readonly lineNo: number;
+  readonly quantity: DecimalString;
+  readonly deliveryDate: string;
+  readonly moveId: string;
+  readonly sourceLocationId: string;
+  readonly customerLocationId: string;
+  readonly valuation: Pick<PostStockMoveOptions, "accounts" | "periods" | "entryId">;
+}
+
+/** Moves a line's product out to the customer, in full or in part. The invoice may come before or after. */
+export function deliverOrderLine(
+  order: SalesOrder,
+  inventory: InventoryState,
+  input: DeliverLineInput,
+): { readonly order: SalesOrder; readonly stock: PostStockMoveResult } {
+  validateOrderMetadata(order);
+  if (order.status !== "confirmed" && order.status !== "invoiced") {
+    throw new InvalidSalesOrderStateError(
+      order.status === "cancelled" ? "A cancelled order cannot be delivered" : "Confirm this order before you deliver it",
+    );
+  }
+  if (!isValidIsoDate(input.deliveryDate) || input.deliveryDate < order.orderDate) {
+    throw new SalesOrderError(`The order is dated ${order.orderDate}, so it cannot be delivered on ${input.deliveryDate}`);
+  }
+  const line = order.lines[input.lineNo - 1];
+  if (line === undefined) {
+    throw new SalesOrderError(`This order has no line ${input.lineNo}`);
+  }
+  if (line.productId === undefined) {
+    throw new SalesOrderError(`Line ${input.lineNo} names no product, so there is nothing to deliver`);
+  }
+  const delivered = new HighPrecisionDecimal(line.deliveredQty ?? "0");
+  const left = new HighPrecisionDecimal(line.quantity).minus(delivered);
+  if (left.lt(input.quantity)) {
+    throw new OverDeliveryError(left.isZero() ? "This line is already delivered" : `Only ${left.toFixed()} left to deliver on this line`);
+  }
+  const typeOf = (id: string) => inventory.locations.find((location) => location.id === id)?.type;
+  if (typeOf(input.sourceLocationId) !== "internal" || typeOf(input.customerLocationId) !== "customer") {
+    throw new SalesOrderError("A delivery goes from a place in stock to the customer");
+  }
+  const stock = postStockMoveWithValuation(
+    inventory,
+    {
+      id: input.moveId,
+      tenantId: order.tenantId,
+      companyId: order.companyId,
+      productId: line.productId,
+      sourceLocationId: input.sourceLocationId,
+      destLocationId: input.customerLocationId,
+      quantity: input.quantity,
+      moveDate: input.deliveryDate,
+      ...(order.number === undefined ? {} : { reference: `SO ${order.number}` }),
+    },
+    input.valuation,
+  );
+  const deliveredQty = delivered.plus(input.quantity).toFixed();
+  return Object.freeze({
+    order: Object.freeze({ ...order, lines: order.lines.map((other, index) => (index === input.lineNo - 1 ? Object.freeze({ ...other, deliveredQty }) : other)) }),
+    stock,
+  });
+}
+
 
 /* -------------------------------------------------------------------------- */
 /* Zero-Drift Order-to-Invoice Bridge (@ozeno/accounting)                     */

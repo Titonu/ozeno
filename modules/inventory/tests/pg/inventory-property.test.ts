@@ -17,6 +17,7 @@ import {
   disposeTestDatabase,
   type TestDatabase,
 } from "./helpers.js";
+import { InsufficientStockError } from "../../src/index.js";
 
 let test: TestDatabase;
 
@@ -91,7 +92,7 @@ async function runSequence(ctx: SecurityContext, method: Method, ops: readonly O
         );
       }
     } catch (error) {
-      if (error instanceof Error && /Insufficient|InsufficientStock|not found|at least|exceeds/i.test(error.message)) {
+      if (error instanceof InsufficientStockError || (error instanceof Error && /not found|at least|exceeds/i.test(error.message))) {
         continue;
       }
       throw error;

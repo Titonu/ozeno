@@ -11,6 +11,7 @@ import { moment } from "./shared";
 /** Actions that write to the ledger. Only these get the Posted seal once approved. */
 const POSTING: ReadonlySet<string> = new Set([
   "crm.order.invoice_and_post",
+  "crm.order.deliver_line",
   "purchase.order.receive_line",
   "purchase.order.bill_and_post",
   "accounting.bill.post",
@@ -20,6 +21,7 @@ const POSTING: ReadonlySet<string> = new Set([
   "accounting.journal.post",
   "accounting.opening_invoice.post",
   "inventory.opening_stock.post",
+  "inventory.stock.write_off",
 ]);
 
 export function posts(proposal: ProposalDto): boolean {

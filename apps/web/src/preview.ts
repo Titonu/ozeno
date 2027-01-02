@@ -24,7 +24,8 @@ export function namesIn(data: DashboardData): Names {
     stage: new Map(data.pipelineStages.map((stage) => [stage.id, stage.name])),
     opportunity: new Map(data.opportunities.map((opportunity) => [opportunity.id, opportunity.title])),
     purchaseLine: purchaseLineNames(data),
-    order: new Map([...data.salesOrders.map((order) => [order.id, saleName(order)] as const), ...data.purchaseOrders.map((order) => [order.id, purchaseName(order)] as const)]),
+    // Warehouse staff know a sales order only from its deliveries.
+    order: new Map([...data.deliveries.map((line) => [line.orderId, saleName({ number: line.orderNumber })] as const), ...data.salesOrders.map((order) => [order.id, saleName(order)] as const), ...data.purchaseOrders.map((order) => [order.id, purchaseName(order)] as const)]),
     invoice: new Map(data.invoices.map((invoice) => [invoice.id, invoiceName(invoice)])),
     entry: new Map(data.journalEntries.map((entry) => [entry.id, entryName(entry)])),
   };
@@ -45,6 +46,7 @@ const NAMED: Readonly<Record<string, keyof Names>> = {
   purchase_line_id: "purchaseLine",
   order_id: "order",
   purchase_order_id: "order",
+  sales_order_id: "order",
   invoice_id: "invoice",
   entry_id: "entry",
   posted_entry_id: "entry",
@@ -65,7 +67,7 @@ const AMOUNTS: ReadonlySet<string> = new Set([
   "functional_total",
 ]);
 
-const NUMBERS: ReadonlySet<string> = new Set(["quantity", "ordered_qty", "received_qty", "billed_qty", "remaining_qty", "fx_rate", "booking_rate"]);
+const NUMBERS: ReadonlySet<string> = new Set(["quantity", "ordered_qty", "received_qty", "billed_qty", "delivered_qty", "remaining_qty", "fx_rate", "booking_rate"]);
 
 const CODES: ReadonlySet<string> = new Set(["status", "direction", "probability_source", "source_type", "from_category", "to_category", "kind", "type"]);
 
@@ -95,6 +97,8 @@ const FIELD_NAMES: Readonly<Record<string, string>> = {
   ordered_qty: "Ordered quantity",
   received_qty: "Received quantity",
   billed_qty: "Billed quantity",
+  delivered_qty: "Delivered quantity",
+  sales_line_no: "Order line",
   remaining_qty: "Remaining quantity",
   amount_currency: "Amount in its currency",
   functional_total: "Total in the company's currency",

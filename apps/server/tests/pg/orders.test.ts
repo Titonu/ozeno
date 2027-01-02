@@ -3,7 +3,11 @@ import fc from "fast-check";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createTestDatabase, disposeTestDatabase, tx, type TestDatabase } from "@ozeno/kernel/db/testing";
 import type { Role } from "@ozeno/kernel/db";
-import { voidInvoiceCommand } from "@ozeno/accounting/pg";
+import { toDecimalString } from "@ozeno/kernel";
+import { loadPeriods, voidInvoiceCommand } from "@ozeno/accounting/pg";
+import { postStockMoveWithValuation } from "@ozeno/inventory";
+import { createLocation, loadInventoryState, persistStockResult, postStockMove, requireValuationAccounts } from "@ozeno/inventory/pg";
+import { sql } from "drizzle-orm";
 import { createOzenoApp } from "../../src/app.js";
 import { AGENT_PERMISSIONS } from "../../src/agents.js";
 import { call, createUser, grant, provisionCompany, signIn, type AppHandle } from "./fixtures.js";
@@ -12,7 +16,7 @@ import { call, createUser, grant, provisionCompany, signIn, type AppHandle } fro
 
 const PASSWORD = "correct horse battery";
 const TENANT = "tenant-orders";
-const ROLES: readonly Role[] = ["owner", "accountant", "sales"];
+const ROLES: readonly Role[] = ["owner", "accountant", "sales", "warehouse"];
 
 interface Money {
   readonly minorUnits: string;
@@ -43,7 +47,8 @@ interface Dashboard {
   readonly invoices: readonly Invoice[];
   readonly journalEntries: readonly Entry[];
   readonly trialBalance: { readonly isBalanced: boolean; readonly accounts: readonly { readonly accountId: string; readonly netDebitMinusCredit: string }[] };
-  readonly salesOrders: readonly { readonly id: string; readonly number: string; readonly status: string; readonly total: Money }[];
+  readonly salesOrders: readonly { readonly id: string; readonly number: string; readonly status: string; readonly total: Money; readonly lines: readonly { readonly productId?: string; readonly quantity: string; readonly deliveredQty?: string }[] }[];
+  readonly deliveries: readonly Record<string, unknown>[];
   readonly purchaseOrders: readonly { readonly id: string; readonly number: string; readonly status: string; readonly lines: readonly { readonly lineId: string; readonly unitPrice: Money }[] }[];
   readonly inventory: { readonly valuationLayers: readonly { readonly remainingQty: string; readonly unitCost: Money; readonly remainingValue?: Money }[] };
   readonly inventoryAvailability: readonly { readonly productId: string; readonly onHand: string }[];
@@ -94,7 +99,7 @@ class Company {
   }
   async state(): Promise<string> {
     const out: string[] = [];
-    for (const table of ["audit_events", "invoices", "journal_entries", "journal_lines", "number_counters", "parties", "posting_settings", "purchase_orders", "sales_orders", "settlements", "stock_moves"]) {
+    for (const table of ["audit_events", "invoices", "journal_entries", "journal_lines", "number_counters", "parties", "posting_settings", "purchase_orders", "sales_order_lines", "sales_orders", "settlements", "stock_moves", "valuation_layers"]) {
       const found = await test.owner.query<{ row: string }>(`SELECT to_jsonb(t)::text AS row FROM ozeno.${table} t WHERE company_id = $1 ORDER BY 1`, [this.id]);
       out.push(table, ...found.rows.map((row) => row.row));
     }
@@ -102,10 +107,22 @@ class Company {
   }
 
   /* ---- Shorthands that return the id ---- */
-  async sale(lines = [{ description: "Work", quantity: "1", unitPriceMinor: "10000", taxRateBps: 0 }]): Promise<string> {
+  async sale(lines: readonly object[] = [{ description: "Work", quantity: "1", unitPriceMinor: "10000", taxRateBps: 0 }]): Promise<string> {
     const id = randomUUID();
     await this.ok("crm.order.create", { id, partyId: this.party, orderDate: "2026-07-10", lines });
     return id;
+  }
+  /** A confirmed order for the product. */
+  async goodsSale(quantity = "3"): Promise<string> {
+    const orderId = await this.sale([{ productId: this.product, description: "Bolt", quantity, unitPriceMinor: "900", taxRateBps: 0 }]);
+    await this.ok("crm.order.confirm", { orderId, confirmedDate: "2026-07-10" });
+    return orderId;
+  }
+  async stock(quantity = "10", unitCostMinor = "500"): Promise<void> {
+    await this.ok("inventory.opening_stock.post", { productId: this.product, quantity, unitCostMinor, postingDate: "2026-07-01" });
+  }
+  deliver(orderId: string, quantity: string, rest: object = {}, role?: string): Promise<Response> {
+    return this.run("crm.order.deliver_line", { orderId, lineNo: 1, quantity, deliveryDate: "2026-07-12", ...rest }, role);
   }
   async purchase(quantity = "10", unitPriceMinor = "500"): Promise<string> {
     const id = randomUUID();
@@ -191,14 +208,15 @@ describe("I-SET-02: an empty company can do a whole month", () => {
 
     await it.ok("crm.opportunity.create", { partyId: it.party, title: "First sale", expectedRevenueMinor: "20000" }, "sales");
     const sale = randomUUID();
-    await it.ok("crm.order.create", { id: sale, partyId: it.party, orderDate: "2026-07-15", lines: [{ description: "Work", quantity: "2", unitPriceMinor: "10000", discountBps: 1000, taxRateBps: 1100 }] }, "sales");
+    await it.ok("crm.order.create", { id: sale, partyId: it.party, orderDate: "2026-07-15", lines: [{ productId: it.product, description: "Bolt", quantity: "2", unitPriceMinor: "10000", discountBps: 1000, taxRateBps: 1100 }] }, "sales");
     await it.ok("crm.order.confirm", { orderId: sale, confirmedDate: "2026-07-15" }, "sales");
+    await it.ok("crm.order.deliver_line", { orderId: sale, lineNo: 1, quantity: "2", deliveryDate: "2026-07-15" }, "warehouse");
     await it.ok("crm.order.invoice_and_post", { orderId: sale, issueDate: "2026-07-16", dueDate: "2026-08-15" }, "sales");
     const invoice = (await it.dashboard()).invoices.find((candidate) => candidate.direction === "customer_invoice")!;
     expect(invoice).toMatchObject({ total: { minorUnits: "19980" }, unpaid: { minorUnits: "19980" }, dueDate: "2026-08-15", isMatched: false });
     await it.pay(invoice.id, "19980");
 
-    expect(await it.balances()).toEqual({ "1000": "14980", "1300": "5000", "2200": "-1980", "4000": "-18000" });
+    expect(await it.balances()).toEqual({ "1000": "14980", "1300": "4000", "2200": "-1980", "4000": "-18000", "5000": "1000" });
     await expectSound(it);
     const { salesOrders, purchaseOrders, invoices } = await it.dashboard();
     expect([salesOrders, purchaseOrders, invoices].map((list) => list.map((row) => row.status))).toEqual([["invoiced"], ["billed"], ["paid", "paid"]]);
@@ -210,13 +228,14 @@ describe("I-SET-03: any sequence keeps the books sound", () => {
   const day = fc.integer({ min: 10, max: 31 }).map((n) => `2026-07-${n}`);
   const pick = fc.nat(50);
   const follow = fc.record({
-    do: fc.constantFrom("confirm" as const, "cancel" as const, "invoice" as const, "receive" as const, "bill order" as const, "pay" as const, "pay all" as const, "reverse" as const, "void" as const),
+    do: fc.constantFrom("confirm" as const, "cancel" as const, "invoice" as const, "receive" as const, "bill order" as const, "pay" as const, "pay all" as const, "reverse" as const, "void" as const, "deliver" as const, "write off" as const),
     pick,
     amount,
     day,
   });
   const step = fc.oneof(
     fc.record({ do: fc.constant("sale" as const), amount, tax: fc.constantFrom(0, 1100), off: fc.constantFrom(0, 1250) }),
+    fc.record({ do: fc.constant("goods sale" as const), amount, quantity: fc.integer({ min: 1, max: 9 }).map(String) }),
     fc.record({ do: fc.constant("purchase" as const), amount, quantity: fc.integer({ min: 1, max: 20 }).map(String) }),
     fc.record({ do: fc.constant("bill" as const), amount, tax: fc.constantFrom(0, 1000) }),
     fc.record({ do: fc.constant("opening invoice" as const), amount, mine: fc.boolean() }),
@@ -243,12 +262,22 @@ describe("I-SET-03: any sequence keeps the books sound", () => {
           const settlements = data.invoices.flatMap((invoice) => invoice.settlements ?? []);
           const begun = now.do === "confirm" ? ["draft", "rfq"] : now.do === "receive" ? ["confirmed", "partially_received"] : now.do === "bill order" ? ["partially_received", "received"] : ["confirmed"];
           const sale = one(data.salesOrders, (order) => begun.includes(order.status));
+          const goods = one(data.salesOrders, (order) => order.lines[0]!.productId !== undefined && ["confirmed", "invoiced"].includes(order.status));
           const purchase = one(data.purchaseOrders, (order) => begun.includes(order.status));
           const invoice = one(data.invoices, (candidate) => now.do === "void" || candidate.unpaid.minorUnits !== "0");
           let sent: [string, unknown] | undefined;
           switch (now.do) {
             case "sale":
               sent = ["crm.order.create", { partyId: it.party, orderDate: "2026-07-10", lines: [{ description: "Work", quantity: "1.5", unitPriceMinor: now.amount, taxRateBps: now.tax, discountBps: now.off }] }];
+              break;
+            case "goods sale":
+              sent = ["crm.order.create", { partyId: it.party, orderDate: "2026-07-10", lines: [{ productId: it.product, description: "Bolt", quantity: now.quantity, unitPriceMinor: now.amount, taxRateBps: 0 }] }];
+              break;
+            case "deliver":
+              sent = goods && ["crm.order.deliver_line", { orderId: goods.id, lineNo: 1, quantity: String(1 + (now.pick % 4)), deliveryDate: now.day }];
+              break;
+            case "write off":
+              sent = ["inventory.stock.write_off", { productId: it.product, quantity: String(1 + (now.pick % 3)), writeOffDate: now.day, reason: "Broken" }];
               break;
             case "purchase":
               sent = ["purchase.order.create", { vendorPartyId: it.party, orderDate: "2026-07-10", lines: [{ productId: it.product, quantity: now.quantity, unitPriceMinor: now.amount, taxRateBps: 0 }] }];
@@ -306,7 +335,7 @@ describe("I-SET-03: any sequence keeps the books sound", () => {
       { numRuns: 20, seed: 20270102 },
     );
     // A sequence that only ever got refusals would prove nothing.
-    expect([...seen].sort()).toEqual(["bill", "bill order", "cancel", "confirm", "invoice", "journal", "opening invoice", "opening stock", "pay", "pay all", "purchase", "receive", "reverse", "sale", "void"].sort());
+    expect([...seen].sort()).toEqual(["bill", "bill order", "cancel", "confirm", "deliver", "goods sale", "invoice", "journal", "opening invoice", "opening stock", "pay", "pay all", "purchase", "receive", "reverse", "sale", "void", "write off"].sort());
   }, 180_000);
 });
 
@@ -335,6 +364,9 @@ describe("I-SET-09: inactive records", () => {
     await it.refused("crm.opportunity.create", { partyId: it.party, title: "T", expectedRevenueMinor: "1" }, 409, /inactive/);
     await it.refused("crm.order.create", { partyId: it.party, orderDate: "2026-07-10", lines: [line] }, 409, /inactive/);
     await it.refused("purchase.order.create", { vendorPartyId: it.party, orderDate: "2026-07-10", lines: [{ productId: it.product, quantity: "1", unitPriceMinor: "1", taxRateBps: 0 }] }, 409, /inactive/);
+    const buyer = randomUUID();
+    await it.ok("crm.contact.create", { id: buyer, kind: "person", name: "Buyer" });
+    await it.refused("crm.order.create", { partyId: buyer, orderDate: "2026-07-10", lines: [{ ...line, productId: it.product }] }, 409, /BOLT Bolt.*inactive/);
     await it.refused("accounting.bill.post", { partyId: it.party, issueDate: "2026-07-10", lines: [{ ...line, accountId: it.account("4000") }] }, 409, /inactive/);
     await it.refused("accounting.opening_invoice.post", { direction: "vendor_bill", partyId: it.party, description: "Old", issueDate: "2026-05-01", postingDate: "2026-07-01", amountMinor: "5" }, 409, /inactive/);
     await it.refused("inventory.opening_stock.post", { productId: it.product, quantity: "1", unitCostMinor: "1", postingDate: "2026-07-01" }, 409, /inactive/);
@@ -456,6 +488,150 @@ describe("orders", () => {
     await it.refused("accounting.default_accounts.save", { ...choice, openingBalanceAccountId: it.account("4000") }, 409, /equity/, "openingBalanceAccountId");
     await it.ok("accounting.default_accounts.save", choice, "accountant");
     await it.sale();
+  });
+});
+
+describe("I-SET-08: deliveries", () => {
+  it("never exceed the order or the stock, also two at once", async () => {
+    const it = await company();
+    await it.stock("4");
+    const order = await it.goodsSale("3");
+    const race = await Promise.all([it.deliver(order, "2"), it.deliver(order, "2")]);
+    expect(race.map((res) => res.status).sort()).toEqual([200, 422]);
+    await it.refused("crm.order.deliver_line", { orderId: order, lineNo: 1, quantity: "2", deliveryDate: "2026-07-12" }, 422, /^Only 1 left to deliver/);
+    const [a, b] = [await it.goodsSale("2"), await it.goodsSale("2")];
+    const short = await Promise.all([it.deliver(a, "2"), it.deliver(b, "2")]);
+    expect(short.map((res) => res.status).sort()).toEqual([200, 422]);
+    await it.refused("inventory.stock.write_off", { productId: it.product, quantity: "1", writeOffDate: "2026-07-12", reason: "Lost" }, 422, /^Only 0 Bolt available at/);
+    expect(await it.balances()).toEqual({ "3100": "-2000", "5000": "2000" });
+    await expectSound(it);
+  });
+
+  it("can come in parts, before and after the invoice, and the same request counts once", async () => {
+    const it = await company();
+    await it.stock();
+    const order = await it.goodsSale("3");
+    const id = randomUUID();
+    expect((await it.deliver(order, "1", { id })).status).toBe(200);
+    const again = await it.deliver(order, "1", { id });
+    expect([again.status, await again.json()]).toEqual([409, { error: "This record already exists" }]);
+    await it.refused("crm.order.cancel", { orderId: order }, 409, /Goods were delivered/);
+    await it.ok("crm.order.invoice_and_post", { orderId: order, issueDate: "2026-07-13" });
+    expect((await it.dashboard()).deliveries).toMatchObject([{ remaining: "2" }]);
+    expect((await it.deliver(order, "2")).status).toBe(200);
+    const after = await it.dashboard();
+    expect([after.deliveries, after.salesOrders[0]!.lines[0]]).toEqual([[], expect.objectContaining({ quantity: "3", deliveredQty: "3" })]);
+    expect(after.journalEntries.map((entry) => entry.memo)).toContain(`Delivery of SO ${after.salesOrders[0]!.number}`);
+    await expectSound(it);
+  });
+
+  it("say why they are refused", async () => {
+    const it = await company();
+    await it.stock();
+    const line = { lineNo: 1, quantity: "1", deliveryDate: "2026-07-12" };
+    const draft = await it.sale([{ productId: it.product, description: "Bolt", quantity: "1", unitPriceMinor: "1", taxRateBps: 0 }]);
+    await it.refused("crm.order.deliver_line", { ...line, orderId: draft }, 409, /^Confirm this order/);
+    const work = await it.sale();
+    await it.ok("crm.order.confirm", { orderId: work, confirmedDate: "2026-07-10" });
+    await it.refused("crm.order.deliver_line", { ...line, orderId: work }, 400, /names no product/);
+    const goods = await it.goodsSale();
+    await it.refused("crm.order.deliver_line", { ...line, orderId: goods, deliveryDate: "2026-07-09" }, 400, /cannot be delivered on/);
+    await it.refused("crm.order.deliver_line", { ...line, orderId: goods, lineNo: 2 }, 400, /no line 2/);
+    await it.refused("crm.order.deliver_line", { ...line, orderId: "nope" }, 404, /not found/);
+    for (const wrong of [{ ...line, orderId: goods, quantity: 1 }, { ...line, orderId: goods, lineNo: 0 }, { ...line, orderId: goods, unitCostMinor: "1" }]) {
+      expect((await it.run("crm.order.deliver_line", wrong)).status).toBe(400);
+    }
+    await it.refused("crm.order.create", { partyId: it.party, orderDate: "2026-07-10", lines: [{ productId: "nope", description: "X", quantity: "1", unitPriceMinor: "1", taxRateBps: 0 }] }, 409, /conflicts/);
+  });
+
+  it("are checked by the database too", async () => {
+    const it = await company();
+    await it.stock();
+    const order = await it.goodsSale("3");
+    expect((await it.deliver(order, "1")).status).toBe(200);
+    const raw = (sql: string) => test.owner.query(sql, [order]);
+    await expect(raw("UPDATE ozeno.sales_order_lines SET delivered_qty = 2 WHERE order_id = $1")).rejects.toThrow(/does not match its stock moves/);
+    await expect(raw("UPDATE ozeno.sales_order_lines SET delivered_qty = 0 WHERE order_id = $1")).rejects.toThrow(/cannot decrease/);
+    await expect(raw("UPDATE ozeno.sales_order_lines SET delivered_qty = 4 WHERE order_id = $1")).rejects.toThrow(/check constraint/);
+    await expect(raw("UPDATE ozeno.sales_order_lines SET quantity = 9 WHERE order_id = $1")).rejects.toThrow(/Only the delivered quantity/);
+    await expect(raw("DELETE FROM ozeno.sales_order_lines WHERE order_id = $1")).rejects.toThrow();
+    await expect(raw("UPDATE ozeno.sales_orders SET status = 'cancelled' WHERE id = $1")).rejects.toThrow(/has deliveries/);
+    const draft = await it.sale([{ productId: it.product, description: "Bolt", quantity: "1", unitPriceMinor: "1", taxRateBps: 0 }]);
+    await expect(test.owner.query("UPDATE ozeno.sales_order_lines SET delivered_qty = 1 WHERE order_id = $1", [draft])).rejects.toThrow(/Only a confirmed order/);
+    // A move of something else, or to somewhere else, does not count as this line's delivery.
+    const ctx = { tenantId: TENANT, companyId: it.id, actorType: "human", actorId: "x" } as const;
+    const other = randomUUID();
+    await it.ok("inventory.product.create", { id: other, sku: "NUT", name: "Nut", uom: "unit", costingMethod: "fifo" });
+    await it.ok("inventory.opening_stock.post", { productId: other, quantity: "5", unitCostMinor: "100", postingDate: "2026-07-01" });
+    const places = await test.owner.query<{ id: string; type: string }>("SELECT l.id, l.type FROM ozeno.locations l WHERE l.company_id = $1 AND (l.type <> 'internal' OR l.id IN (SELECT stock_location_id FROM ozeno.warehouses))", [it.id]);
+    const place = (type: string) => places.rows.find((row) => row.type === type)!.id;
+    const linked = (productId: string, to: string) =>
+      tx(test, ctx, async (db) => {
+        const before = await loadInventoryState(db, ctx);
+        const move = { ...ctx, id: randomUUID(), productId, sourceLocationId: place("internal"), destLocationId: place(to), quantity: toDecimalString("1"), moveDate: "2026-07-12" };
+        const result = postStockMoveWithValuation(before, move, { accounts: await requireValuationAccounts(db, ctx), periods: await loadPeriods(db, ctx), entryId: randomUUID() });
+        await persistStockResult(db, ctx, before, result, { salesOrderId: order, salesLineNo: 1 });
+        await db.execute(sql`UPDATE ozeno.sales_order_lines SET delivered_qty = delivered_qty + 1 WHERE order_id = ${order}`);
+      });
+    for (const attempt of [linked(other, "customer"), linked(it.product, "inventory_loss")]) {
+      await expect(attempt).rejects.toThrow(/does not match its stock moves/);
+    }
+    await linked(it.product, "customer");
+  });
+});
+
+describe("stock going out", () => {
+  it("is taken from the chosen place, and a write-off is a stock loss", async () => {
+    const it = await company();
+    await it.stock("4");
+    const ctx = { tenantId: TENANT, companyId: it.id, actorType: "human", actorId: "x" } as const;
+    const shop = randomUUID();
+    const room = (await test.owner.query<{ id: string }>("SELECT stock_location_id AS id FROM ozeno.warehouses WHERE company_id = $1", [it.id])).rows[0]!.id;
+    await tx(test, ctx, async (db) => {
+      await createLocation(db, ctx, { id: shop, code: "SHOP", name: "Shop", type: "internal" });
+      await postStockMove(db, ctx, { id: randomUUID(), productId: it.product, sourceLocationId: room, destLocationId: shop, quantity: "3", moveDate: "2026-07-02" });
+    });
+    const order = await it.goodsSale("2");
+    await it.refused("crm.order.deliver_line", { orderId: order, lineNo: 1, quantity: "2", deliveryDate: "2026-07-12" }, 422, /^Only 1 Bolt available/);
+    expect((await it.deliver(order, "2", { sourceLocationId: shop })).status).toBe(200);
+    await it.ok("inventory.stock.write_off", { productId: it.product, quantity: "1", writeOffDate: "2026-07-12", reason: "Broken", sourceLocationId: shop });
+    const left = (await it.dashboard()).inventoryAvailability.filter((row) => row.productId === it.product && row.onHand !== "0");
+    expect(left).toMatchObject([{ locationId: room, onHand: "1" }]);
+    expect(await it.balances()).toEqual({ "1300": "500", "3100": "-2000", "5000": "1000", "5100": "500" });
+    await expectSound(it);
+  });
+
+  it("names an inactive product when it is refused", async () => {
+    const it = await company();
+    await it.stock();
+    const order = await it.goodsSale("2");
+    await test.owner.query("UPDATE ozeno.products SET is_active = false WHERE id = $1", [it.product]);
+    await it.refused("crm.order.deliver_line", { orderId: order, lineNo: 1, quantity: "1", deliveryDate: "2026-07-12" }, 400, /^BOLT Bolt is inactive$/);
+    await it.refused("inventory.stock.write_off", { productId: it.product, quantity: "1", writeOffDate: "2026-07-12", reason: "Broken" }, 400, /^BOLT Bolt is inactive$/);
+  });
+});
+
+describe("I-SET-10: what the warehouse sees", () => {
+  it("is what to send and to whom, without a price or a cost", async () => {
+    const it = await company();
+    await it.stock("10", "51234");
+    const order = await it.sale([{ description: "Advice at 77.77", quantity: "1", unitPriceMinor: "7777", taxRateBps: 0 }, { productId: it.product, description: "Bolt at 88.88", quantity: "3", unitPriceMinor: "8888", taxRateBps: 0 }]);
+    const list = (role: string) => call(app, "/api/v1/deliveries", { cookie: cookies[role], tenant: TENANT, company: it.id });
+    expect(await (await list("warehouse")).json()).toEqual({ deliveries: [] });
+    await it.ok("crm.order.confirm", { orderId: order, confirmedDate: "2026-07-10" });
+    const delivered = await it.ok("crm.order.deliver_line", { orderId: order, lineNo: 2, quantity: "1.5", deliveryDate: "2026-07-11" }, "warehouse");
+    const body: unknown = await (await list("warehouse")).json();
+    const line = { orderId: order, orderNumber: "1", lineNo: 2, orderDate: "2026-07-10", customer: "Acme", productId: it.product, sku: "BOLT", product: "Bolt", uom: "unit", ordered: "3", delivered: "1.5", remaining: "1.5" };
+    expect(body).toEqual({ deliveries: [line] });
+    expect((await it.dashboard("warehouse")).deliveries).toEqual([line]);
+    const written = await it.ok("inventory.stock.write_off", { productId: it.product, quantity: "1", writeOffDate: "2026-07-12", reason: "Broken" }, "warehouse");
+    for (const answer of [delivered, body, written, await it.dashboard("warehouse")]) {
+      expect(JSON.stringify(answer)).not.toMatch(/8888|7777|88\.88|77\.77|51234|76851|minorUnits|entryId/);
+    }
+    expect(delivered).not.toHaveProperty("entry");
+    expect((await list("accountant")).status).toBe(200);
+    expect((await call(app, "/api/v1/deliveries", { tenant: TENANT, company: it.id })).status).toBe(401);
+    expect((await it.dashboard()).journalEntries.map((entry) => entry.memo)).toContain("Stock written off: Broken");
   });
 });
 

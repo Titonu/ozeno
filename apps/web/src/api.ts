@@ -157,9 +157,28 @@ export interface SalesOrderDto {
     readonly unitPrice: MoneyDto;
     readonly discountBps: number;
     readonly taxRateBps: number;
+    /** Both absent on a line that needs no delivery. */
+    readonly productId?: string;
+    readonly deliveredQty?: string;
   }[];
   readonly total: MoneyDto;
   readonly invoiceId?: string;
+}
+
+/** A sales line that still has goods to send. Warehouse staff see it too, so it has no price. */
+export interface DeliveryDto {
+  readonly orderId: string;
+  readonly orderNumber: string;
+  readonly lineNo: number;
+  readonly orderDate: string;
+  readonly customer: string;
+  readonly productId: string;
+  readonly sku: string;
+  readonly product: string;
+  readonly uom: string;
+  readonly ordered: string;
+  readonly delivered: string;
+  readonly remaining: string;
 }
 
 export interface InventoryAvailabilityDto {
@@ -261,6 +280,7 @@ export interface DashboardData {
     readonly valuationLayers?: readonly ValuationLayerDto[];
   };
   readonly inventoryAvailability: readonly InventoryAvailabilityDto[];
+  readonly deliveries: readonly DeliveryDto[];
   readonly purchaseOrders: readonly PurchaseOrderDto[];
   readonly auditChain: readonly AuditEventDto[];
   readonly auditChainValid: boolean;
@@ -550,6 +570,7 @@ export function withDefaults(raw: Partial<DashboardData> & Pick<DashboardData, "
     salesOrders: [],
     inventory: { products: [], locations: [] },
     inventoryAvailability: [],
+    deliveries: [],
     purchaseOrders: [],
     auditChain: [],
     auditChainValid: true,

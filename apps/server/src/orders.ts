@@ -75,7 +75,7 @@ export const addSalesOrder = defineCommand({
       opportunityId: recordId.optional(),
       orderDate: isoDate,
       validUntil: isoDate.optional(),
-      lines: linesOf(z.object({ description: text(500), quantity, unitPriceMinor: minorUnits, discountBps: basisPoints.default(0), taxRateBps: basisPoints }).strict()),
+      lines: linesOf(z.object({ productId: recordId.optional(), description: text(500), quantity, unitPriceMinor: minorUnits, discountBps: basisPoints.default(0), taxRateBps: basisPoints }).strict()),
     })
     .strict(),
   async run(db, ctx, input) {
@@ -96,6 +96,7 @@ export const addSalesOrder = defineCommand({
       orderDate: input.orderDate,
       ...(input.validUntil === undefined ? {} : { validUntil: input.validUntil }),
       lines: input.lines.map((line) => ({
+        ...(line.productId === undefined ? {} : { productId: line.productId }),
         description: line.description,
         quantity: line.quantity,
         unitPrice: createMoney(BigInt(line.unitPriceMinor), ledger.functionalCurrency, ledger.scale),

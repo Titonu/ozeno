@@ -21,6 +21,7 @@ import { addAccount, addProduct, agentContactInput, changeAccount, changeProduct
 import { addOpportunity, addPurchaseOrder, addSalesOrder, cancelPurchase, cancelSale, confirmPurchase, confirmSale } from "./orders.js";
 import { chooseDefaultAccounts, postBill, postJournal, postOpeningInvoice, postOpeningStock, recordPayment, reversePayment, voidDocument } from "./postings.js";
 import { setupCompany } from "./setup.js";
+import { deliverSalesLine, writeOffStock } from "./stock.js";
 import { TABLE_RULES } from "./tables.js";
 
 /*
@@ -144,6 +145,23 @@ proposable(postOpeningStock, {
   title: "Bring in opening stock",
   module: "inventory",
   subject: async (db, ctx, input) => `${input.quantity} ${(await loadProduct(db, ctx, input.productId)).name}`,
+});
+
+proposable(writeOffStock, {
+  title: "Write off stock",
+  module: "inventory",
+  subject: async (db, ctx, input) => `${input.quantity} ${(await loadProduct(db, ctx, input.productId)).name}, ${input.reason}`,
+});
+// The warehouse's work, so those who read inventory read what it is about.
+proposable(deliverSalesLine, {
+  title: "Deliver a sales order line",
+  module: "inventory",
+  async subject(db, ctx, input) {
+    const order = await loadSalesOrder(db, ctx, input.orderId);
+    const productId = order.lines[input.lineNo - 1]?.productId;
+    const description = productId === undefined ? "item" : (await loadProduct(db, ctx, productId)).name;
+    return `SO ${order.number}, ${await contactName(db, ctx, order.partyId)}, ${linesInWords([{ quantity: input.quantity, description }])}`;
+  },
 });
 
 proposable(addAccount, { title: "Add an account", module: "accounting", subject: (_db, _ctx, input) => Promise.resolve(`${input.code} ${input.name}`) });

@@ -75,8 +75,8 @@ export function LinesInput({ label, columns, lines, onChange, newLine, min = 1, 
                         <input {...control} {...(column.num === true ? { inputMode: "decimal" as const } : {})} autoComplete="off" maxLength={column.maxLength ?? 40} onChange={(e) => set(index, column.key, e.target.value)} />
                       ) : (
                         <select {...control} onChange={(e) => set(index, column.key, e.target.value)}>
-                          <option value="" disabled>
-                            Choose
+                          <option value="" disabled={column.optional !== true}>
+                            {column.optional === true ? "None" : "Choose"}
                           </option>
                           {column.options.map((option) => (
                             <option key={option.value} value={option.value}>

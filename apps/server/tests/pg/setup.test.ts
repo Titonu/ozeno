@@ -230,6 +230,21 @@ const SAMPLES: Readonly<Record<string, Sample>> = {
     agent: async () => ({ id: randomUUID(), productId: "prod-bolt", quantity: "3", unitCostMinor: "12345", postingDate: "2026-01-01" }),
     creates: "stock_moves",
   },
+  "inventory.stock.write_off": {
+    roles: ["owner", "warehouse"],
+    agent: async () => ({ id: randomUUID(), productId: "prod-sensor", quantity: "1", writeOffDate: "2026-04-12", reason: "Broken in transport" }),
+    creates: "stock_moves",
+  },
+  "crm.order.deliver_line": {
+    roles: ["owner", "warehouse"],
+    agent: async () => {
+      const orderId = randomUUID();
+      await ok("owner", "crm.order.create", { id: orderId, partyId: "party-acme", orderDate: "2026-04-05", lines: [{ productId: "prod-sensor", description: "Sensor at 123.45 each", quantity: "2", unitPriceMinor: "12345", taxRateBps: 0 }] });
+      await ok("owner", "crm.order.confirm", { orderId, confirmedDate: "2026-04-06" });
+      return { id: randomUUID(), orderId, lineNo: 1, quantity: "1", deliveryDate: "2026-04-07" };
+    },
+    creates: "stock_moves",
+  },
   "accounting.default_accounts.save": { roles: ["owner", "accountant"], agent: null, person: async () => ({ salesAccountId: "4000-rev", openingBalanceAccountId: "3000-opening" }) },
   "crm.order.invoice_and_post": { roles: ["owner", "accountant", "sales"], agent: async () => ({ orderId: await salesOrder(), issueDate: "2026-04-07" }) },
   "purchase.order.receive_line": { roles: ["owner", "accountant", "warehouse"], agent: receipt },

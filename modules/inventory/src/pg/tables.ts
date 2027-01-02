@@ -1,4 +1,4 @@
-import { bigint, boolean, date, numeric, text } from "drizzle-orm/pg-core";
+import { bigint, boolean, integer, date, numeric, text } from "drizzle-orm/pg-core";
 import { ozeno } from "@ozeno/kernel/db";
 
 /** Inventory tables (migrations/0003_operations.sql). */
@@ -67,6 +67,8 @@ export const stockMoves = ozeno.table("stock_moves", {
   entryId: text("entry_id"),
   purchaseOrderId: text("purchase_order_id"),
   purchaseLineId: text("purchase_line_id"),
+  salesOrderId: text("sales_order_id"),
+  salesLineNo: integer("sales_line_no"),
 });
 
 export const stockReservations = ozeno.table("stock_reservations", {
