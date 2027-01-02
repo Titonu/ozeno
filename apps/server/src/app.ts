@@ -20,7 +20,6 @@ import {
   ACCOUNTING_INVOICE_ZENBLOCK,
 } from "@ozeno/accounting";
 import { CRM_SALES_ZENBLOCK } from "@ozeno/crm";
-import { listDeliveries } from "@ozeno/crm/pg";
 import { INVENTORY_ZENBLOCK } from "@ozeno/inventory";
 import { PURCHASE_ZENBLOCK } from "@ozeno/purchase";
 import { loadPurchaseSettings } from "@ozeno/purchase/pg";
@@ -39,11 +38,10 @@ import { CHAIN_KINDS, CHAIN_PERMISSION, chainRecords, readChain, withProposed } 
 import { NOTE_COMMANDS } from "./notes.js";
 import { readTrail, TRAIL_FILTERS } from "./trail.js";
 import { AGENT_PERMISSIONS, agentByToken, createAgent, listAgents, revokeAgent, type AgentIdentity } from "./agents.js";
-import { BRIEF_PERMISSIONS, briefQuery, readBrief, serverToday } from "./brief.js";
+import { BRIEF_PERMISSIONS, briefQuery, readBrief } from "./brief.js";
 import { ANY_REPORT, reportQuestion, runReport } from "./reports.js";
 import { savePurchasingSettings } from "./commands.js";
-import { DASHBOARD_READ_PERMISSIONS, readDashboard } from "./dashboard.js";
-import { LISTS, readAuditLog, readTrialBalance, readWorkspace, RECORDS } from "./pages.js";
+import { LISTS, readAuditLog, readProposalNames, readTrialBalance, readWorkspace, RECORDS, WORKSPACE_READ_PERMISSIONS } from "./pages.js";
 import { answerMcp, SERVER_VERSION, submission } from "./mcp.js";
 import { InvalidTextError, mapDomainError } from "./errors.js";
 import { logFailure, type Log } from "./log.js";
@@ -561,28 +559,10 @@ export function createOzenoApp(options: OzenoAppOptions): { readonly app: Hono<{
 const trailQuery = z
   .object({ before: z.coerce.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(), show: z.enum(TRAIL_FILTERS).default("all") })
   .strict();
-  app.get("/api/v1/dashboard", async (c) => {
-    try {
-      const ctx = companyContext(c);
-      if (ctx instanceof Response) {
-        return ctx;
-      }
-      // The reader's own date, as for the brief, so both call the same orders late.
-      const { today = serverToday() } = briefQuery.partial().parse(c.req.query());
-      const section = await authorizedRead(pool, ctx, DASHBOARD_READ_PERMISSIONS, "any", (db) =>
-        readDashboard(db, ctx, today),
-      );
-      const role = c.get("session").memberships.find((m) => m.tenantId === ctx.tenantId && m.companyId === ctx.companyId)?.role;
-      return c.json(toJsonSafe({ ...section, role }));
-    } catch (err) {
-      return failed(c, err);
-    }
-  });
-
   /** What every page needs. Each page reads the rest for itself (specs/page-loading.spec.md §3). */
   app.get("/api/v1/workspace", (c) =>
     inCompany(c, async (ctx) => {
-      const workspace = await authorizedRead(pool, ctx, DASHBOARD_READ_PERMISSIONS, "any", (db) => readWorkspace(db, ctx));
+      const workspace = await authorizedRead(pool, ctx, WORKSPACE_READ_PERMISSIONS, "any", (db) => readWorkspace(db, ctx));
       const role = c.get("session").memberships.find((m) => m.tenantId === ctx.tenantId && m.companyId === ctx.companyId)?.role;
       return c.json(toJsonSafe({ ...workspace, role }));
     }),
@@ -645,19 +625,6 @@ const trailQuery = z
       return c.json(toJsonSafe(await authorizedRead(pool, ctx, ANY_REPORT, "any", (db) => runReport(db, ctx, question))));
     }),
   );
-
-  /** What the warehouse still has to send, without prices. */
-  app.get("/api/v1/deliveries", async (c) => {
-    try {
-      const ctx = companyContext(c);
-      if (ctx instanceof Response) {
-        return ctx;
-      }
-      return c.json({ deliveries: await authorizedRead(pool, ctx, ["inventory:read"], "all", (db) => listDeliveries(db, ctx)) });
-    } catch (err) {
-      return failed(c, err);
-    }
-  });
 
   /** Where a record stands: its order, what moved, what was invoiced and what was paid (specs/record-page.spec.md §3). */
   app.get("/api/v1/records/:kind/:id/chain", (c) =>
@@ -773,6 +740,11 @@ const trailQuery = z
     }
   }
 
+  /** A proposal's detail with what the reader may call the records its preview points to (specs/page-loading.spec.md §3). */
+  async function withNames<P extends { readonly preview: { readonly changes: Parameters<typeof readProposalNames>[2] } }>(ctx: AuthorizedContext, proposal: P) {
+    return { ...proposal, names: await authorizedRead(pool, ctx, [], "all", (db) => readProposalNames(db, ctx, proposal.preview.changes)) };
+  }
+
   app.get("/api/v1/actions", (c) =>
     inCompany(c, (ctx) =>
       c.json({
@@ -785,7 +757,13 @@ const trailQuery = z
     inCompany(c, async (ctx) => c.json(await proposalEngine.list(pool, ctx, proposalQuery.parse(c.req.query()).status))),
   );
 
-  app.get("/api/v1/proposals/:id", (c) => inCompany(c, async (ctx) => c.json(await proposalEngine.get(pool, ctx, c.req.param("id")))));
+  app.get("/api/v1/proposals/:id", (c) =>
+    inCompany(c, async (ctx) => {
+      const proposal = await proposalEngine.get(pool, ctx, c.req.param("id"));
+      // A person reads names for ids; an agent reads them at /mcp, and its answer here stays as it was.
+      return c.json(c.get("agent") === undefined ? await withNames(ctx, proposal) : proposal);
+    }),
+  );
 
   app.post("/api/v1/proposals", (c) =>
     inCompany(c, async (ctx) => {
@@ -811,7 +789,8 @@ const trailQuery = z
       const outcome = await proposalEngine.approve(pool, ctx, c.req.param("id"), version);
       return outcome.status === "approved"
         ? c.json(toJsonSafe(outcome))
-        : c.json({ error: "The result would differ from what you saw. Nothing was saved; check the new preview", proposal: outcome.proposal }, 409);
+        : // The person decides again on this new preview, so it carries its names as the first one did.
+          c.json({ error: "The result would differ from what you saw. Nothing was saved; check the new preview", proposal: await withNames(ctx, outcome.proposal) }, 409);
     }),
   );
 

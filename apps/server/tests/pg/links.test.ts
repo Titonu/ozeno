@@ -150,7 +150,7 @@ describe("last owner rule for a non-superuser session", () => {
 describe("a separate web origin", () => {
   it("may send the company headers", async () => {
     const cross = createOzenoApp({ pool: test.app, allowCorsOrigin: "http://localhost:5173" }).app;
-    const res = await cross.request("/api/v1/dashboard", {
+    const res = await cross.request("/api/v1/workspace", {
       method: "OPTIONS",
       headers: { origin: "http://localhost:5173", "access-control-request-method": "GET" },
     });

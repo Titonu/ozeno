@@ -1,3 +1,4 @@
+import type { Role } from "@ozeno/kernel/db";
 import { randomUUID } from "node:crypto";
 import type { Client } from "@modelcontextprotocol/client";
 import type { PoolClient } from "pg";
@@ -7,6 +8,7 @@ import { createTestDatabase, disposeTestDatabase, tx, type TestDatabase } from "
 import { AGENT_PERMISSIONS } from "../../src/agents.js";
 import { createOzenoApp } from "../../src/app.js";
 import { call, callTool, createUser, grant, mcpClient, provisionCompany, signIn, type AppHandle } from "./fixtures.js";
+import { wholeCompany } from "./whole-company.js";
 
 /** specs/page-loading.spec.md, PR C: invoices, the journal, one record, and the audit log with its check. */
 
@@ -69,6 +71,8 @@ let agent: Client;
 let otherInvoice = "";
 
 const get = (path: string, role: string = "owner", company = HQ) => call(app, `/api/v1/${path}`, { cookie: cookies[role], tenant: TENANT, company });
+/** What `role` could see when one answer held the whole company: the reference the reads are held to. */
+const whole = <T = Json>(role = "owner", company = HQ, today?: string) => wholeCompany<T>(test, { tenantId: TENANT, companyId: company }, role as Role, today);
 async function read<T = Json>(path: string, role?: string, company?: string): Promise<T> {
   const res = await get(path, role, company);
   expect([path, res.status]).toEqual([path, 200]);
@@ -199,8 +203,8 @@ afterAll(async () => {
 }, 120_000);
 
 describe("the invoices list", () => {
-  it.each(READERS)("gives %s every invoice of the dashboard once, by date then number, at any page size (I-LOAD-01, I-LOAD-04)", async (role) => {
-    const books = await read<Dashboard>("dashboard", role);
+  it.each(READERS)("gives %s every invoice of the whole company once, by date then number, at any page size (I-LOAD-01, I-LOAD-04)", async (role) => {
+    const books = await whole<Dashboard>(role);
     const expected = [...books.invoices].sort(newestFirst).map((invoice) => row(invoice, books));
     expect(expected).toHaveLength(8);
     // The four numbered bills of one day come highest number first, and the two drafts after them.
@@ -212,7 +216,7 @@ describe("the invoices list", () => {
   });
 
   it("keeps to the direction, status and text asked for, and refuses a filter it does not know", async () => {
-    const books = await read<Dashboard>("dashboard");
+    const books = await whole<Dashboard>();
     const sorted = [...books.invoices].sort(newestFirst);
     const ids = async (query: string) => (await all<Invoice>("lists/invoices", `limit=3&${query}`)).map((invoice) => invoice.id);
     for (const status of ["draft", "posted", "partially_paid", "paid", "voided"]) {
@@ -246,7 +250,7 @@ describe("the invoices list", () => {
 
 describe("the journal", () => {
   it.each(READERS)("gives %s every entry once, newest first, with what it is about and its amount (I-LOAD-01, I-LOAD-06)", async (role) => {
-    const books = await read<Dashboard>("dashboard", role);
+    const books = await whole<Dashboard>(role);
     const expected = [...books.journalEntries]
       .sort((a, b) => Number(b.number) - Number(a.number))
       .map((entry) => ({ id: entry.id, number: entry.number, entryDate: entry.entryDate, about: aboutOf(entry, books), amount: { minorUnits: debits(entry), currency: "USD", scale: 2 } }));
@@ -272,8 +276,8 @@ describe("the journal", () => {
 });
 
 describe("one record", () => {
-  it.each(READERS)("gives %s each invoice as the dashboard has it, with the names its page shows (I-LOAD-04)", async (role) => {
-    const books = await read<Dashboard>("dashboard", role);
+  it.each(READERS)("gives %s each invoice as the whole company has it, with the names its page shows (I-LOAD-04)", async (role) => {
+    const books = await whole<Dashboard>(role);
     const labels = new Map(books.accounts.map((account) => [account.id, `${account.code} ${account.name}`]));
     const sources = new Map(books.journalEntries.map((entry) => [entry.id, entry.sourceType]));
     for (const invoice of books.invoices) {
@@ -287,8 +291,8 @@ describe("one record", () => {
     expect(books.invoices.flatMap((invoice) => invoice.settlements ?? [])).toHaveLength(3);
   });
 
-  it.each(READERS)("gives %s each journal entry as the dashboard has it, with what it is about", async (role) => {
-    const books = await read<Dashboard>("dashboard", role);
+  it.each(READERS)("gives %s each journal entry as the whole company has it, with what it is about", async (role) => {
+    const books = await whole<Dashboard>(role);
     const labels = new Map(books.accounts.map((account) => [account.id, `${account.code} ${account.name}`]));
     for (const entry of books.journalEntries) {
       const reversedBy = books.journalEntries.find((candidate) => candidate.reversalOfId === entry.id)?.number;
@@ -306,7 +310,7 @@ describe("one record", () => {
     expect((await read<Json>(`records/invoice/${otherInvoice}`, "owner", OTHER))["id"]).toBe(otherInvoice);
     for (const kind of ["invoice", "journal_entry"]) {
       const missing = await get(`records/${kind}/${randomUUID()}`);
-      const foreign = await get(`records/${kind}/${kind === "invoice" ? otherInvoice : (await read<Dashboard>("dashboard", "owner", OTHER)).journalEntries[0]!.id}`);
+      const foreign = await get(`records/${kind}/${kind === "invoice" ? otherInvoice : (await whole<Dashboard>("owner", OTHER)).journalEntries[0]!.id}`);
       expect([missing.status, foreign.status]).toEqual([404, 404]);
       expect(await foreign.json()).toEqual(await missing.json());
     }
@@ -316,8 +320,8 @@ describe("one record", () => {
 });
 
 describe("the audit log", () => {
-  it.each(READERS)("gives %s the dashboard's events, newest first, in pages, with the record's name (I-LOAD-01)", async (role) => {
-    const books = await read<Dashboard>("dashboard", role);
+  it.each(READERS)("gives %s the whole company's events, newest first, in pages, with the record's name (I-LOAD-01)", async (role) => {
+    const books = await whole<Dashboard>(role);
     const expected = [...books.auditChain].reverse();
     expect(expected.length).toBeGreaterThan(20);
     for (const limit of [1, 2, 3, 7, 100]) {
@@ -339,7 +343,7 @@ describe("the audit log", () => {
   });
 
   it("is checked whole, and says up to which entry", async () => {
-    const { auditChain, auditChainValid } = await read<Dashboard>("dashboard");
+    const { auditChain, auditChainValid } = await whole<Dashboard>();
     expect(auditChainValid).toBe(true);
     expect(await read("audit-log/check")).toEqual({ valid: true, checkedUpTo: auditChain.at(-1)!.seq });
     expect(await read("audit-log/check", "viewer")).toEqual({ valid: true, checkedUpTo: auditChain.at(-1)!.seq });
@@ -455,7 +459,7 @@ describe("every route here", () => {
         )
       ).rows[0]!.state;
     const before = await state();
-    const first = (await read<Dashboard>("dashboard")).invoices[0]!.id;
+    const first = (await whole<Dashboard>()).invoices[0]!.id;
     for (const role of ROLES) {
       for (const path of [...paths(), `records/invoice/${first}`]) {
         await get(path, role);

@@ -39,7 +39,7 @@ describe("admin command-line tool", () => {
     const created = admin(CREATE, "correct horse battery\n");
     expect([created.status, created.stderr]).toEqual([0, ""]);
     const cookie = await signIn(app, "boss@x.test", "correct horse battery");
-    expect((await call(app, "/api/v1/dashboard", { cookie, tenant: "t", company: "c" })).status).toBe(200);
+    expect((await call(app, "/api/v1/workspace", { cookie, tenant: "t", company: "c" })).status).toBe(200);
     expect(admin(CREATE, "").status).toBe(1);
   }, 60_000);
 

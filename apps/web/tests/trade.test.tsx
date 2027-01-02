@@ -17,14 +17,13 @@ import {
   type WorkspaceDto,
 } from "../src/api";
 import { createLoader, emptyList, readEveryPage, type ListState, type Loaded, type Page, type PageRequest } from "../src/loading";
-import { WORKSPACES } from "../src/Menu";
 import { Inventory, ProductsView, StockValueView, StockView, ToDeliverView } from "../src/screens/Inventory";
 import { RecordView } from "../src/screens/LoadedRecord";
 import { interimWords, PurchaseOrdersView, Purchasing } from "../src/screens/Purchasing";
 import { DealsView, MoveDeal, ordersQuery, Sales, SalesOrdersView } from "../src/screens/Sales";
 import { DealForm } from "../src/screens/SalesForms";
 import { currentLevel, levelRefusal, StockLevelForm, StockLevels } from "../src/screens/StockLevels";
-import { needsDashboard, openingRecord } from "../src/shell";
+import { openingRecord } from "../src/shell";
 import { LinesInput } from "../src/ui/LinesInput";
 
 const none = () => undefined;
@@ -321,10 +320,6 @@ describe("one order on its way", () => {
   });
 });
 
-it("I-LOAD-11: only Approvals asks for the dashboard, and opening an order does not", () => {
-  expect(WORKSPACES.filter(({ id }) => needsDashboard(id)).map(({ id }) => id)).toEqual(["approvals"]);
-  expect([openingRecord("sales_order", "today"), openingRecord("purchase_order", "today")].map(({ page, readsDashboard }) => [page, readsDashboard])).toEqual([
-    ["sales", false],
-    ["purchasing", false],
-  ]);
+it("I-LOAD-11: opening an order goes to the page that loads it", () => {
+  expect([openingRecord("sales_order", "today"), openingRecord("purchase_order", "today")].map(({ page }) => page)).toEqual(["sales", "purchasing"]);
 });

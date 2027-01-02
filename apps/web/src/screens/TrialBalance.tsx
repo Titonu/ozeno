@@ -1,13 +1,16 @@
 import { formatAmount } from "@ozeno/zenui";
-import type { DashboardData } from "../api";
+import type { AccountDto, TrialBalanceDto } from "../api";
 import { Facts } from "../ui/Facts";
 import { LedgerTable } from "../ui/LedgerTable";
 import { StateMark } from "../ui/StateMark";
 
-type TrialBalanceData = Pick<DashboardData, "trialBalance" | "currency" | "scale"> & {
+interface TrialBalanceData {
+  readonly trialBalance: TrialBalanceDto;
+  readonly currency: string;
+  readonly scale: number;
   /** Absent when there are too many to list. Only the totals are shown then. */
-  readonly accounts?: DashboardData["accounts"] | undefined;
-};
+  readonly accounts?: readonly AccountDto[] | undefined;
+}
 
 /** The trial balance with its proof. Only for roles with `accounting:read`: without the data it would claim "balanced". */
 export function TrialBalance({ data, withNet = false }: { readonly data: TrialBalanceData; readonly withNet?: boolean }) {

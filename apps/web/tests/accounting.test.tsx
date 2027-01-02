@@ -17,11 +17,10 @@ import {
 import { checkAt, createAuditCheck, type AuditCheck, type HeldCheck } from "../src/auditCheck";
 import { aboutWords } from "../src/documents";
 import { emptyList, type ListState, type Loaded } from "../src/loading";
-import { WORKSPACES } from "../src/Menu";
 import { Accounting, AuditLogView, InvoicesView, JournalView, TrialBalanceSection, invoicesQuery } from "../src/screens/Accounting";
 import { RecordView } from "../src/screens/LoadedRecord";
 import { BillForm, EntryPage, InvoicePage, JournalForm } from "../src/screens/AccountingForms";
-import { needsDashboard, openingRecord } from "../src/shell";
+import { openingRecord } from "../src/shell";
 
 const none = () => undefined;
 const saved = async () => undefined;
@@ -378,11 +377,10 @@ describe("the forms", () => {
   });
 });
 
-it("I-LOAD-11: Accounting asks for no dashboard, on its list or on a record", () => {
-  expect(WORKSPACES.filter(({ id }) => needsDashboard(id)).map(({ id }) => id)).toEqual(["approvals"]);
+it("I-LOAD-11: opening a record starts Accounting from elsewhere, and keeps it when it is on screen", () => {
   for (const kind of ["invoice", "journal_entry"] as const) {
-    expect(openingRecord(kind, "today")).toEqual({ page: "accounting", startsAgain: true, readsDashboard: false });
+    expect(openingRecord(kind, "today")).toEqual({ page: "accounting", startsAgain: true });
     // From a record on the same page, the page is not started again.
-    expect(openingRecord(kind, "accounting")).toEqual({ page: "accounting", startsAgain: false, readsDashboard: false });
+    expect(openingRecord(kind, "accounting")).toEqual({ page: "accounting", startsAgain: false });
   }
 });

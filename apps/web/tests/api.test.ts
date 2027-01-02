@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   ApiError,
@@ -87,6 +88,13 @@ it("makes ids that are random UUIDs, without crypto.randomUUID", () => {
   for (const id of [...ids, original()]) {
     expect(id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
   }
+});
+
+// Every request address is written in api.ts, so its text is enough.
+it("builds no request address with dashboard in it", () => {
+  const source = readFileSync(new URL("../src/api.ts", import.meta.url), "utf8");
+  expect(source).toContain("/api/v1/workspace");
+  expect(source).not.toMatch(/dashboard/i);
 });
 
 describe("the address of each read", () => {

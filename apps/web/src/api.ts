@@ -1,5 +1,4 @@
 
-import { localToday } from "./dates";
 import type { Page, PageRequest } from "./loading";
 
 export interface MoneyDto {
@@ -132,23 +131,6 @@ export interface OpportunityDto {
   readonly probabilitySource: string;
 }
 
-export interface WeightedPipelineDto {
-  readonly currency: string;
-  readonly scale: number;
-  readonly totalExpected: MoneyDto;
-  readonly totalWeighted: MoneyDto;
-  readonly openCount: number;
-  readonly wonTotal: MoneyDto;
-}
-
-export interface StageEventDto {
-  readonly eventType: string;
-  readonly opportunityId: string;
-  readonly fromStageId: string;
-  readonly toStageId: string;
-  readonly occurredAt: string;
-}
-
 export interface SalesOrderDto {
   readonly id: string;
   readonly number: string;
@@ -187,19 +169,6 @@ export interface DeliveryDto {
   readonly ordered: string;
   readonly delivered: string;
   readonly remaining: string;
-}
-
-export interface InventoryAvailabilityDto {
-  readonly productId: string;
-  readonly sku: string;
-  readonly name: string;
-  readonly costingMethod: string;
-  readonly locationId: string;
-  readonly locationCode: string;
-  readonly locationName: string;
-  readonly onHand: string;
-  readonly reserved: string;
-  readonly available: string;
 }
 
 export interface ValuationLayerDto {
@@ -249,7 +218,6 @@ export interface AuditEventDto {
   readonly createdAt: string;
 }
 
-/** Sections the server omits when the caller may not read them; `loadDashboard` fills them in. */
 /** Where a product with a minimum stands. Quantities are exact text. */
 export interface StockLevelDto {
   readonly productId: string;
@@ -270,7 +238,8 @@ export interface StockLevelDto {
   readonly orderQty?: string;
 }
 
-export interface DashboardData {
+/** What every page needs (specs/page-loading.spec.md section 3). A list the role may not read is absent, and so is one named in `tooLong`. */
+export interface WorkspaceDto {
   readonly tenantId: string;
   readonly companyId: string;
   readonly role: string;
@@ -278,9 +247,6 @@ export interface DashboardData {
   readonly scale: number;
   /** True until the owner has set the company up. */
   readonly needsSetup: boolean;
-  readonly parties: readonly PartyDto[];
-  readonly accounts: readonly AccountDto[];
-  readonly fiscalPeriods: readonly FiscalPeriodDto[];
   /** Absent unless the role can read accounting. */
   readonly stockInterimAccountId?: string;
   /** The accounts that documents post to by themselves. Absent before setup, and unless the role can read accounting. */
@@ -293,31 +259,6 @@ export interface DashboardData {
     readonly salesAccountId?: string;
     readonly openingBalanceAccountId?: string;
   };
-  readonly invoices: readonly InvoiceDto[];
-  readonly journalEntries: readonly JournalEntryDto[];
-  readonly trialBalance: TrialBalanceDto;
-  readonly pipelineStages: readonly PipelineStageDto[];
-  readonly opportunities: readonly OpportunityDto[];
-  readonly weightedPipeline: WeightedPipelineDto | null;
-  readonly stageEvents: readonly StageEventDto[];
-  readonly salesOrders: readonly SalesOrderDto[];
-  readonly inventory: {
-    readonly products: readonly ProductDto[];
-    readonly locations: readonly { readonly id: string; readonly name: string }[];
-    /** Absent unless the role can read accounting. */
-    readonly valuationLayers?: readonly ValuationLayerDto[];
-  };
-  readonly inventoryAvailability: readonly InventoryAvailabilityDto[];
-  readonly deliveries: readonly DeliveryDto[];
-  /** Absent unless the role can read inventory. */
-  readonly stockLevels?: readonly StockLevelDto[];
-  readonly purchaseOrders: readonly PurchaseOrderDto[];
-  readonly auditChain: readonly AuditEventDto[];
-  readonly auditChainValid: boolean;
-}
-
-/** What every page needs (specs/page-loading.spec.md section 3). A list the role may not read is absent, and so is one named in `tooLong`. */
-export interface WorkspaceDto extends Pick<DashboardData, "tenantId" | "companyId" | "role" | "currency" | "scale" | "needsSetup" | "settingAccounts" | "stockInterimAccountId"> {
   readonly accounts?: readonly AccountDto[];
   readonly fiscalPeriods?: readonly FiscalPeriodDto[];
   readonly pipelineStages?: readonly PipelineStageDto[];
@@ -413,7 +354,15 @@ export interface ProposalDetailDto extends ProposalDto {
     /** Rows the reader may not see. */
     readonly hiddenChanges: number;
   };
+  /**
+   * What the reader may call the records the preview points to, by kind, then by id. Only for signed-in people,
+   * and only the kinds of record this reader may read. An id without a name here is shown as it is.
+   */
+  readonly names?: ProposalNamesDto;
 }
+
+export type ProposalNameKind = "account" | "party" | "product" | "location" | "stage" | "opportunity" | "purchaseLine" | "order" | "invoice" | "entry";
+export type ProposalNamesDto = Readonly<Partial<Record<ProposalNameKind, Readonly<Record<string, string>>>>>;
 
 /** The list, pending first. `more` is true when the server left older ones out. */
 export interface ProposalsResponse {
@@ -562,10 +511,6 @@ async function apiRequest<T>(path: string, init?: RequestInit): Promise<T> {
     throw new Error(`Invalid or empty JSON response (HTTP ${res.status})`);
   }
   return parsed as T;
-}
-
-export function fetchDashboard(): Promise<DashboardData> {
-  return apiRequest<DashboardData>(`/api/v1/dashboard?today=${encodeURIComponent(localToday())}`);
 }
 
 export function fetchWorkspace(): Promise<WorkspaceDto> {
@@ -886,32 +831,6 @@ export function createAgent(name: string, permissions: readonly string[]): Promi
 
 export function revokeAgent(id: string): Promise<unknown> {
   return apiRequest(`/api/v1/agents/${encodeURIComponent(id)}/revoke`, { method: "POST", body: JSON.stringify({}) });
-}
-
-/** Fills sections the server omitted for this role with empty values, so screens render uniformly. */
-export function withDefaults(raw: Partial<DashboardData> & Pick<DashboardData, "tenantId" | "companyId" | "currency" | "scale">): DashboardData {
-  return {
-    role: "",
-    needsSetup: false,
-    fiscalPeriods: [],
-    parties: [],
-    accounts: [],
-    invoices: [],
-    journalEntries: [],
-    trialBalance: { totalDebits: "0", totalCredits: "0", isBalanced: true, accounts: [] },
-    pipelineStages: [],
-    opportunities: [],
-    weightedPipeline: null,
-    stageEvents: [],
-    salesOrders: [],
-    inventory: { products: [], locations: [] },
-    inventoryAvailability: [],
-    deliveries: [],
-    purchaseOrders: [],
-    auditChain: [],
-    auditChainValid: true,
-    ...raw,
-  };
 }
 
 /** Runs one action of the product. Its name and input are the same ones an agent proposes. */

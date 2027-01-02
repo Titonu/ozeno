@@ -7,7 +7,7 @@ import { confirmPurchaseOrderCommand, createPurchaseOrder } from "@ozeno/purchas
 import { createTestDatabase, disposeTestDatabase, type TestDatabase } from "@ozeno/kernel/db/testing";
 import { createOzenoApp } from "../../src/app.js";
 import { seedDemoWorkspace } from "./seed-fixture.js";
-import { call, createUser, grant, provisionCompany, signIn, type AppHandle } from "./fixtures.js";
+import { allRows, call, createUser, everyAnswer, grant, provisionCompany, signIn, type AppHandle } from "./fixtures.js";
 
 const PASSWORD = "correct horse battery";
 const DENIED = "Not allowed for this role";
@@ -58,7 +58,14 @@ type Route = {
 
 /** Every route that needs a session, with a body that is valid for the allowed roles. */
 const ROUTES: readonly Route[] = [
-  { name: "dashboard", method: "GET", path: "/api/v1/dashboard", scoped: true },
+  { name: "workspace", method: "GET", path: "/api/v1/workspace", scoped: true },
+  // One list for each permission that reads: any of three, then each alone, then two together.
+  { name: "contacts", method: "GET", path: "/api/v1/lists/contacts", scoped: true },
+  { name: "deals", method: "GET", path: "/api/v1/lists/opportunities", scoped: true },
+  { name: "invoices", method: "GET", path: "/api/v1/lists/invoices", scoped: true },
+  { name: "stock", method: "GET", path: "/api/v1/lists/stock", scoped: true },
+  { name: "purchase-orders", method: "GET", path: "/api/v1/lists/purchase-orders", scoped: true },
+  { name: "cost-layers", method: "GET", path: "/api/v1/lists/cost-layers", scoped: true },
   { name: "advance", method: "POST", path: "/api/v1/actions/crm.opportunity.advance", scoped: true, body: { opportunityId: "opp-demo-1", targetStageId: "qualified" } },
   { name: "invoice", method: "POST", path: "/api/v1/actions/crm.order.invoice_and_post", scoped: true, body: { orderId: "so-demo-1", issueDate: "2026-04-07" } },
   { name: "receive", method: "POST", path: "/api/v1/actions/purchase.order.receive_line", scoped: true, body: { orderId: "po-demo-1", lineId: "po-line-1", quantity: "1", receiveDate: "2026-04-08" } },
@@ -90,7 +97,13 @@ const ROUTES: readonly Route[] = [
  * permission check (it may then succeed or fail for a domain reason).
  */
 const EXPECTED: Readonly<Record<string, Readonly<Record<Role, "allow" | "deny">>>> = {
-  dashboard: { owner: "allow", accountant: "allow", sales: "allow", warehouse: "allow", viewer: "allow" },
+  workspace: { owner: "allow", accountant: "allow", sales: "allow", warehouse: "allow", viewer: "allow" },
+  contacts: { owner: "allow", accountant: "allow", sales: "allow", warehouse: "allow", viewer: "allow" },
+  deals: { owner: "allow", accountant: "allow", sales: "allow", warehouse: "deny", viewer: "allow" },
+  invoices: { owner: "allow", accountant: "allow", sales: "deny", warehouse: "deny", viewer: "allow" },
+  stock: { owner: "allow", accountant: "allow", sales: "allow", warehouse: "allow", viewer: "allow" },
+  "purchase-orders": { owner: "allow", accountant: "allow", sales: "deny", warehouse: "allow", viewer: "allow" },
+  "cost-layers": { owner: "allow", accountant: "allow", sales: "deny", warehouse: "deny", viewer: "allow" },
   advance: { owner: "allow", accountant: "deny", sales: "allow", warehouse: "deny", viewer: "deny" },
   invoice: { owner: "allow", accountant: "allow", sales: "allow", warehouse: "deny", viewer: "deny" },
   receive: { owner: "allow", accountant: "allow", sales: "deny", warehouse: "allow", viewer: "deny" },
@@ -207,7 +220,7 @@ describe("I-AUTH-02: response fields are redacted by permission", () => {
   }, 120_000);
 
   const scoped = (role: Role) => ({ cookie: cookies[role], tenant: HQ.tenant, company: HQ.company });
-  /** The posted entry depends on the role. The totals are on the dashboard only, for everyone. */
+  /** The posted entry depends on the role. The totals are never in the answer to a command. */
   const LEDGER_FIELDS = ["entry", "trialBalance", "auditChainValid"];
   const expectEntryOnly = (body: Record<string, unknown>) => {
     expect(body).toHaveProperty("entry");
@@ -246,80 +259,113 @@ describe("I-AUTH-02: response fields are redacted by permission", () => {
     expectEntryOnly(ownerBody);
   });
 
-  it("dashboard for sales carries CRM and stock sections, with no ledger and no purchasing", async () => {
-    const res = await call(app, "/api/v1/dashboard", { cookie: cookies["sales"], tenant: HQ.tenant, company: HQ.company });
+  /** The short lists and setting accounts that `workspace` can hold. */
+  const SECTIONS = ["accounts", "fiscalPeriods", "settingAccounts", "pipelineStages", "locations"];
+
+  /** What this role gets of each part of the books: the sections of `workspace`, and the status of each read. */
+  async function reach(role: Role) {
+    const owner = scoped("owner");
+    const first = async (list: string) => (await allRows<{ id: string }>(app, `lists/${list}`, owner))[0]!.id;
+    const paths = [
+      ...["contacts", "products", "stock", "stock-levels", "cost-layers", "deliveries", "opportunities", "sales-orders", "purchase-orders", "invoices", "journal"].map((list) => `lists/${list}`),
+      `records/sales_order/${await first("sales-orders")}`,
+      `records/purchase_order/${await first("purchase-orders")}`,
+      `records/invoice/${await first("invoices")}`,
+      `records/journal_entry/${await first("journal")}`,
+      "trial-balance",
+      "audit-log",
+      "audit-log/check",
+    ];
+    const allowed: string[] = [];
+    const refused: string[] = [];
+    for (const path of paths) {
+      const query = path === "lists/stock-levels" ? `?today=${new Date().toISOString().slice(0, 10)}` : "";
+      const res = await call(app, `/api/v1/${path}${query}`, scoped(role));
+      expect([path, [200, 403].includes(res.status)]).toEqual([path, true]);
+      (res.status === 200 ? allowed : refused).push(path.replace(/^(records\/[a-z_]+)\/.*$/, "$1"));
+    }
+    const res = await call(app, "/api/v1/workspace", scoped(role));
     expect(res.status).toBe(200);
-    const body = (await res.json()) as Record<string, unknown>;
-    expect(body["role"]).toBe("sales");
-    expect(body).toHaveProperty("inventory");
-    for (const key of ["opportunities", "salesOrders", "pipelineStages", "parties"]) {
-      expect(body, key).toHaveProperty(key);
-    }
-    for (const key of ["accounts", "invoices", "journalEntries", "trialBalance", "auditChain", "auditChainValid", "purchaseOrders"]) {
-      expect(body, key).not.toHaveProperty(key);
-    }
+    const workspace = (await res.json()) as Record<string, unknown>;
+    expect(workspace["role"]).toBe(role);
+    return { sections: SECTIONS.filter((key) => workspace[key] !== undefined), allowed, refused };
+  }
+
+  const STOCK = ["lists/contacts", "lists/products", "lists/stock", "lists/stock-levels"];
+  const LEDGER = ["lists/invoices", "lists/journal", "records/invoice", "records/journal_entry", "trial-balance", "audit-log", "audit-log/check"];
+  const PURCHASING = ["lists/purchase-orders", "records/purchase_order"];
+  const CRM = ["lists/opportunities", "lists/sales-orders", "records/sales_order"];
+
+  it("sales reads CRM and stock, with no ledger and no purchasing", async () => {
+    const { sections, allowed, refused } = await reach("sales");
+    expect(sections).toEqual(["pipelineStages", "locations"]);
+    expect(allowed.sort()).toEqual([...STOCK, "lists/deliveries", ...CRM].sort());
+    expect(refused.sort()).toEqual([...LEDGER, ...PURCHASING, "lists/cost-layers"].sort());
   });
 
-  it("dashboard for warehouse carries stock and purchasing only, with no ledger", async () => {
-    const res = await call(app, "/api/v1/dashboard", { cookie: cookies["warehouse"], tenant: HQ.tenant, company: HQ.company });
-    const body = (await res.json()) as Record<string, unknown>;
-    for (const key of ["inventory", "inventoryAvailability", "purchaseOrders", "parties"]) {
-      expect(body, key).toHaveProperty(key);
-    }
-    for (const key of ["trialBalance", "journalEntries", "invoices", "auditChainValid", "opportunities"]) {
-      expect(body, key).not.toHaveProperty(key);
-    }
+  it("warehouse reads stock and purchasing only, with no ledger", async () => {
+    const { sections, allowed, refused } = await reach("warehouse");
+    expect(sections).toEqual(["locations"]);
+    expect(allowed.sort()).toEqual([...STOCK, "lists/deliveries", ...PURCHASING].sort());
+    expect(refused.sort()).toEqual([...LEDGER, ...CRM, "lists/cost-layers"].sort());
   });
 
-  it("dashboard for the owner carries every section, with the ledger and audit chain", async () => {
-    const res = await call(app, "/api/v1/dashboard", { cookie: cookies["owner"], tenant: HQ.tenant, company: HQ.company });
-    const body = (await res.json()) as Record<string, unknown>;
-    expect(body["role"]).toBe("owner");
-    for (const key of ["trialBalance", "journalEntries", "auditChainValid", "opportunities", "inventory", "purchaseOrders", "invoices"]) {
-      expect(body, key).toHaveProperty(key);
-    }
+  it("the owner reads every section, with the ledger and a verified audit chain", async () => {
+    const { sections, refused } = await reach("owner");
+    expect(sections).toEqual(SECTIONS);
+    expect(refused).toEqual([]);
+    const check = await call(app, "/api/v1/audit-log/check", scoped("owner"));
+    expect(((await check.json()) as { valid: boolean }).valid).toBe(true);
   });
 });
 
 describe("I-AUTH-08: no cost reaches a role without accounting:read", () => {
   const COST_KEYS = /"(unitCost|standardCost|unitPrice|valuationLayers|remainingValue)"/;
+  const scoped = (role: string) => ({ cookie: cookies[role], tenant: HQ.tenant, company: HQ.company });
+  /** Every answer the role can get, but for sales orders: their prices are what a customer pays, not a cost. */
+  const answers = async (role: string) => (await everyAnswer(app, scoped(role))).filter(({ path }) => !path.startsWith("records/sales_order/"));
+  const read = (all: Awaited<ReturnType<typeof answers>>, start: string) => all.filter(({ path, status }) => status === 200 && path.startsWith(start));
 
-  it("keeps stock and purchase costs out of the warehouse dashboard", async () => {
-    const res = await call(app, "/api/v1/dashboard", { cookie: cookies["warehouse"], tenant: HQ.tenant, company: HQ.company });
-    const body = (await res.json()) as Record<string, unknown>;
-    expect(body).toHaveProperty("purchaseOrders");
-    expect(JSON.stringify([body["inventory"], body["purchaseOrders"]])).not.toMatch(COST_KEYS);
+  it("keeps stock and purchase costs out of everything the warehouse reads", async () => {
+    const all = await answers("warehouse");
+    expect(read(all, "records/purchase_order/")).not.toEqual([]);
+    expect(read(all, "lists/stock")).not.toEqual([]);
+    expect(JSON.stringify(all)).not.toMatch(COST_KEYS);
   });
 
-  it("keeps stock costs out of the sales dashboard", async () => {
-    const res = await call(app, "/api/v1/dashboard", { cookie: cookies["sales"], tenant: HQ.tenant, company: HQ.company });
-    const body = (await res.json()) as Record<string, unknown>;
-    expect(JSON.stringify(body["inventory"])).not.toMatch(COST_KEYS);
+  it("keeps stock costs out of everything sales reads", async () => {
+    const all = await answers("sales");
+    expect(read(all, "lists/stock")).not.toEqual([]);
+    expect(JSON.stringify(all)).not.toMatch(COST_KEYS);
   });
 
   it("shows them to the viewer, who can read accounting", async () => {
-    const res = await call(app, "/api/v1/dashboard", { cookie: cookies["viewer"], tenant: HQ.tenant, company: HQ.company });
-    const body = (await res.json()) as Record<string, unknown>;
-    const text = JSON.stringify([body["inventory"], body["purchaseOrders"]]);
-    expect(text).toContain('"unitCost"');
-    expect(text).toContain('"unitPrice"');
+    const all = await answers("viewer");
+    expect(JSON.stringify(read(all, "lists/cost-layers"))).toContain('"unitCost"');
+    expect(JSON.stringify(read(all, "records/purchase_order/"))).toContain('"unitPrice"');
   });
 });
 
 describe("I-AUTH-03: a membership in one company reaches no other by any header", () => {
+  const PATHS = ["/api/v1/workspace", "/api/v1/lists/contacts", "/api/v1/trial-balance"];
+
   it("refuses a sales user on another company's headers with 403, whatever tenant is named", async () => {
-    const wrongCompany = await call(app, "/api/v1/dashboard", { cookie: cookies["sales"], tenant: HQ.tenant, company: "company-other" });
-    expect(wrongCompany.status).toBe(403);
-    const wrongTenant = await call(app, "/api/v1/dashboard", { cookie: cookies["sales"], tenant: "tenant-other", company: "company-other" });
-    expect(wrongTenant.status).toBe(403);
+    for (const path of PATHS) {
+      const wrongCompany = await call(app, path, { cookie: cookies["sales"], tenant: HQ.tenant, company: "company-other" });
+      expect([path, wrongCompany.status]).toEqual([path, 403]);
+      const wrongTenant = await call(app, path, { cookie: cookies["sales"], tenant: "tenant-other", company: "company-other" });
+      expect([path, wrongTenant.status]).toEqual([path, 403]);
+    }
   });
 
   it("refuses an owner of one company on the other company's headers", async () => {
     const otherOwnerCookie = await signIn(app, "owner@other.test", PASSWORD);
-    const res = await call(app, "/api/v1/dashboard", { cookie: otherOwnerCookie, tenant: HQ.tenant, company: HQ.company });
-    expect(res.status).toBe(403);
-    const own = await call(app, "/api/v1/dashboard", { cookie: otherOwnerCookie, tenant: "tenant-other", company: "company-other" });
-    expect(own.status).toBe(200);
+    for (const path of PATHS) {
+      const res = await call(app, path, { cookie: otherOwnerCookie, tenant: HQ.tenant, company: HQ.company });
+      expect([path, res.status]).toEqual([path, 403]);
+      const own = await call(app, path, { cookie: otherOwnerCookie, tenant: "tenant-other", company: "company-other" });
+      expect([path, own.status]).toEqual([path, 200]);
+    }
   });
 
   it("answers /auth/me with only the memberships the user holds", async () => {
@@ -394,7 +440,7 @@ describe("I-AUTH-06: state changes need a JSON request from this origin", () => 
   });
 
   it("allows reads from any origin and a JSON write from this origin", async () => {
-    const read = await call(app, "/api/v1/dashboard", { origin: "http://evil.example", cookie: cookies["owner"], tenant: HQ.tenant, company: HQ.company });
+    const read = await call(app, "/api/v1/workspace", { origin: "http://evil.example", cookie: cookies["owner"], tenant: HQ.tenant, company: HQ.company });
     expect(read.status).toBe(200);
   });
 
@@ -415,12 +461,12 @@ describe("I-AUTH-06: state changes need a JSON request from this origin", () => 
   it("answers a configured dev origin with credentials and nothing for other origins", async () => {
     const dev = createOzenoApp({ pool: test.app, allowCorsOrigin: "http://localhost:5173" }).app;
     const cookie = await signIn(dev, "owner@hq.test", PASSWORD);
-    const allowed = await dev.request("/api/v1/dashboard", {
+    const allowed = await dev.request("/api/v1/workspace", {
       headers: { origin: "http://localhost:5173", cookie, "x-tenant-id": HQ.tenant, "x-company-id": HQ.company },
     });
     expect(allowed.headers.get("access-control-allow-origin")).toBe("http://localhost:5173");
     expect(allowed.headers.get("access-control-allow-credentials")).toBe("true");
-    const other = await dev.request("/api/v1/dashboard", { headers: { origin: "http://evil.example", cookie, "x-tenant-id": HQ.tenant, "x-company-id": HQ.company } });
+    const other = await dev.request("/api/v1/workspace", { headers: { origin: "http://evil.example", cookie, "x-tenant-id": HQ.tenant, "x-company-id": HQ.company } });
     expect(other.headers.get("access-control-allow-origin")).not.toBe("http://evil.example");
   });
 });

@@ -110,13 +110,26 @@ step "5. Set up the company"
 MONTH="$(date -u +%Y-%m)"
 api POST /api/v1/actions/company.setup "$(jq -n --arg month "$MONTH" '{firstMonth: $month, warehouseCode: "MAIN", warehouseName: "Main warehouse"}')" >/dev/null
 
-step "6. Read the dashboard"
-api GET /api/v1/dashboard >"${WORK}/dashboard"
-jq -e '.role == "owner" and (.accounts | length) >= 14 and .auditChainValid == true' "${WORK}/dashboard" >/dev/null \
-  || fail "The dashboard does not show the new company's accounts with a valid audit chain."
-EVENTS_BEFORE="$(jq '.auditChain | length' "${WORK}/dashboard")"
-BANK="$(jq -r '.accounts[] | select(.code == "1000") | .id' "${WORK}/dashboard")"
-EQUITY="$(jq -r '.accounts[] | select(.code == "3000") | .id' "${WORK}/dashboard")"
+# The company as the app reads it when it opens, and the audit log checked from its first entry to its last.
+read_company() {
+  api GET /api/v1/workspace >"${WORK}/workspace"
+  api GET /api/v1/audit-log/check >"${WORK}/log"
+}
+# How many entries the log holds: the number of the last one, when every one holds.
+log_length() {
+  jq -e '.valid == true' "${WORK}/log" >/dev/null || fail "$1"
+  jq '.checkedUpTo' "${WORK}/log"
+}
+
+step "6. Read the company and check its audit log"
+read_company
+jq -e '.role == "owner" and (.accounts | length) >= 14' "${WORK}/workspace" >/dev/null \
+  || fail "The workspace does not show the new company's accounts."
+EVENTS_BEFORE="$(log_length "The audit log of the new company does not verify.")"
+api GET "/api/v1/audit-log?limit=1" >"${WORK}/newest"
+[ "$(jq '.rows[0].seq' "${WORK}/newest")" -eq "$EVENTS_BEFORE" ] || fail "The newest entry of the audit log is not the last one that was checked."
+BANK="$(jq -r '.accounts[] | select(.code == "1000") | .id' "${WORK}/workspace")"
+EQUITY="$(jq -r '.accounts[] | select(.code == "3000") | .id' "${WORK}/workspace")"
 
 post_journal() {
   api POST /api/v1/actions/accounting.journal.post "$(jq -n --arg date "$(date -u +%Y-%m-%d)" --arg memo "$1" --arg bank "$BANK" --arg equity "$EQUITY" \
@@ -133,8 +146,8 @@ docker compose down
 docker compose up -d
 wait_healthy
 sign_in
-api GET /api/v1/dashboard >"${WORK}/dashboard"
-EVENTS_KEPT="$(jq '.auditChain | length' "${WORK}/dashboard")"
+read_company
+EVENTS_KEPT="$(log_length "The audit log does not verify after a restart.")"
 [ "$EVENTS_KEPT" -gt "$EVENTS_BEFORE" ] || fail "The journal entry is missing after a restart."
 
 step "9. Remove the data, start again, and restore the backup"
@@ -152,14 +165,13 @@ wait_healthy
 
 step "10. The restored install works"
 sign_in
-api GET /api/v1/dashboard >"${WORK}/dashboard"
-jq -e '.role == "owner" and (.accounts | length) >= 14 and .auditChainValid == true' "${WORK}/dashboard" >/dev/null \
-  || fail "After the restore, the dashboard does not show the same company with a valid audit chain."
-[ "$(jq '.auditChain | length' "${WORK}/dashboard")" -eq "$EVENTS_KEPT" ] || fail "After the restore, the audit log has a different length."
+read_company
+jq -e '.role == "owner" and (.accounts | length) >= 14' "${WORK}/workspace" >/dev/null \
+  || fail "After the restore, the workspace does not show the same company."
+[ "$(log_length "After the restore, the audit log does not verify.")" -eq "$EVENTS_KEPT" ] || fail "After the restore, the audit log has a different length."
 post_journal "Entry posted after the restore"
-api GET /api/v1/dashboard >"${WORK}/dashboard"
-jq -e '.auditChainValid == true' "${WORK}/dashboard" >/dev/null || fail "The audit chain is broken by a posting after the restore."
-[ "$(jq '.auditChain | length' "${WORK}/dashboard")" -gt "$EVENTS_KEPT" ] || fail "The posting after the restore is not in the audit log."
+read_company
+[ "$(log_length "The audit chain is broken by a posting after the restore.")" -gt "$EVENTS_KEPT" ] || fail "The posting after the restore is not in the audit log."
 
 step "11. Memory and disk of this small install"
 docker stats --no-stream --format '{{.Name}}: {{.MemUsage}}' "$(docker compose ps -q ozeno)" "$(docker compose ps -q postgres)"

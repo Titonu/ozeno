@@ -189,11 +189,12 @@ describe("I-HRD-03: the stored log proves itself", () => {
     expect((await chain()).length).toBe(events.length);
   });
 
-  it("keeps payloads out of the dashboard", async () => {
-    const body = (await (await as("owner", "/api/v1/dashboard")).json()) as { auditChain: object[]; auditChainValid: boolean };
-    expect(body.auditChainValid).toBe(true);
-    expect(body.auditChain.length).toBeGreaterThan(0);
-    expect(body.auditChain.every((event) => !("payload" in event))).toBe(true);
+  it("keeps payloads out of the audit log that people read", async () => {
+    const check = (await (await as("owner", "/api/v1/audit-log/check")).json()) as { valid: boolean };
+    expect(check.valid).toBe(true);
+    const { rows } = (await (await as("owner", "/api/v1/audit-log?limit=100")).json()) as { rows: object[] };
+    expect(rows.length).toBeGreaterThan(0);
+    expect(rows.every((event) => !("payload" in event))).toBe(true);
   });
 });
 

@@ -9,7 +9,7 @@
 | PostgreSQL ledger, triggers, RLS, numbering, audit hash chain | Built (`packages/kernel/migrations/0001`–`0004`) |
 | Accounting, CRM, inventory, purchasing module logic | Built: pure TypeScript functions plus PostgreSQL command layers (`modules/*/src/pg`) |
 | Sign-in: local accounts (scrypt), sessions, lockout, roles and enforced permissions, invitation and reset links | Built (`0005_identity.sql`, `apps/server/src/auth.ts`, `permissions.ts`) |
-| HTTP API (`Hono`): workspace and paged lists, dashboard, one route for every action, health | Built (`apps/server/src/app.ts`) |
+| HTTP API (`Hono`): workspace, paged lists and records, one route for every action, health | Built (`apps/server/src/app.ts`) |
 | Web app (`Vite` + `React 19`) | Built: setup, contacts, products, accounts, periods, deals, orders, deliveries, stock write-offs, bills, payments, journal entries, opening balances, approvals |
 | Demo company | Built (`admin create-demo`, `apps/server/src/demo/`, [`docs/demo.md`](./demo.md)) |
 | Typed RPC and OpenAPI (`oRPC`) | Planned |
@@ -64,7 +64,7 @@ ozeno/
 ├── enterprise/        # OEL    — Source-Available (multi-entity, autopilot-governance, sso, studio-pro)
 ├── apps/
 │   ├── web/           # AGPLv3 — Vite + React 19 ERP SPA + finalized brand SVGs
-│   └── server/        # AGPLv3 — Hono API over PostgreSQL (commands, dashboard read, demo company)
+│   └── server/        # AGPLv3 — Hono API over PostgreSQL (commands, page reads, demo company)
 └── specs/             # AGPLv3 — Frozen module specs (`specs/<module>.spec.md`)
 ```
 
@@ -95,10 +95,10 @@ ozeno/
 - **Owner login** (`DATABASE_OWNER_URL`): used only by the one-shot `migrate` step and the `admin` tool. The API container does not receive it.
 - **Application login** (`DATABASE_URL`, role `ozeno_app`): not a superuser and not `BYPASSRLS`. The server refuses to start otherwise. It can read and write through the command layer only. Password digests and sessions are reached only through `SECURITY DEFINER` functions in the `ozeno_auth` schema. The ledger tables reject updates and deletes even for the owner, by trigger.
 - **Sessions:** random 256-bit token, only its SHA-256 stored; idle expiry 12 hours, absolute 7 days; logout and password change revoke.
-- **Permissions:** every command and read declares the permissions it needs and is refused without them before any database work. Composite actions need every step's permission. The dashboard shows only the sections the role may read.
+- **Permissions:** every command and read declares the permissions it needs and is refused without them before any database work. Composite actions need every step's permission. A read gives only what the role may read, and no role gets a field or a name from one read that it may not get from another.
 - **Composite actions** run every write of one user action in one serializable transaction. A failure rolls back all of it.
 - **Reads** run in a read-only repeatable-read snapshot.
-- **Pages load their own sections** (`specs/page-loading.spec.md`). After sign-in the web app reads `GET /api/v1/workspace`: currency, role, setup state and the short lists (accounts, periods, deal stages, stock places; a list over 2,000 rows is named instead of sent). Each page then reads what it shows: `GET /api/v1/trial-balance` (added up in PostgreSQL) and `GET /api/v1/lists/{list}` (50 rows a page, "Show more", search). The lists are contacts, products, stock, stock levels, cost layers, deliveries, deals, sales orders, purchase orders, invoices and the journal. `GET /api/v1/records/{kind}/{id}` gives one whole sales order, purchase order, invoice or journal entry. `GET /api/v1/audit-log` gives the log a page at a time, and `GET /api/v1/audit-log/check` verifies the whole chain in batches when someone asks: no page load checks it any more. These routes are for signed-in people; agents keep their own reads over the same queries, and neither side gains a field from the other. Every page loads this way except Approvals, which still reads the dashboard when it is opened, until it moves.
+- **Pages load their own sections** (`specs/page-loading.spec.md`). After sign-in the web app reads `GET /api/v1/workspace`: currency, role, setup state and the short lists (accounts, periods, deal stages, stock places; a list over 2,000 rows is named instead of sent). Each page then reads what it shows: `GET /api/v1/trial-balance` (added up in PostgreSQL) and `GET /api/v1/lists/{list}` (50 rows a page, "Show more", search). The lists are contacts, products, stock, stock levels, cost layers, deliveries, deals, sales orders, purchase orders, invoices and the journal. `GET /api/v1/records/{kind}/{id}` gives one whole sales order, purchase order, invoice or journal entry. `GET /api/v1/audit-log` gives the log a page at a time, and `GET /api/v1/audit-log/check` verifies the whole chain in batches when someone asks: no page load checks it any more. These routes are for signed-in people; agents keep their own reads over the same queries, and neither side gains a field from the other. Every page loads this way. A proposal's detail carries, for a signed-in person, the names of the records its preview points to, each kind only for those who may read it. The one answer that held the whole company, `GET /api/v1/dashboard`, is gone; tests keep its read as the reference the page reads are held to (`apps/server/tests/pg/whole-company.ts`).
 - **Whole lists** take a fixed number of queries, however many records the company has. They never send one query, or one parameter, for each record. Lists that can grow are read a page at a time.
 
 ## 6. Verification Harness (CI Gate)

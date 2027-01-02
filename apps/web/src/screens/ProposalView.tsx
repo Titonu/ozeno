@@ -1,5 +1,5 @@
-import type { DashboardData, PreviewChangeDto, ProposalDetailDto, ProposalDto } from "../api";
-import { blocksOf, byModule, fieldName, fieldValue, inReadingOrder, isFigure, namesIn, recordName } from "../preview";
+import type { PreviewChangeDto, ProposalDetailDto, ProposalDto } from "../api";
+import { blocksOf, byModule, fieldName, fieldValue, inReadingOrder, isFigure, namesOf, recordName } from "../preview";
 import { inWords } from "../status";
 import { ChangeList, type ChangedRecord } from "../ui/ChangeList";
 import { LedgerTable } from "../ui/LedgerTable";
@@ -44,15 +44,15 @@ const COLUMNS = { pending: ["Now", "If approved"], approved: ["Before", "After"]
 const count = (n: number, one: string, many: string) => (n === 1 ? `1 ${one} is hidden` : `${n} ${many} are hidden`);
 
 /** One proposal: who asks, why, and every change PostgreSQL recorded for it. */
-export function ProposalView({ proposal, data }: { readonly proposal: ProposalDetailDto; readonly data: DashboardData }) {
-  const names = namesIn(data);
+export function ProposalView({ proposal, scale }: { readonly proposal: ProposalDetailDto; /** The decimals of the company's currency. */ readonly scale: number }) {
+  const names = namesOf(proposal.names);
   const pending = proposal.status === "pending";
   const [before, after] = pending || proposal.status === "approved" ? COLUMNS[proposal.status] : (["Before", "Would have been"] as const);
 
   const hiddenCosts = (n: number) => `${count(n, "cost", "costs")} from your role.`;
 
   const toRecord = (change: PreviewChangeDto): ChangedRecord => {
-    const show = (field: string, value: string | null) => fieldValue(change.table, field, value, names, data.scale);
+    const show = (field: string, value: string | null) => fieldValue(change.table, field, value, names, scale);
     const created = change.operation === "insert";
     return {
       name: recordName(change, names),
@@ -94,7 +94,7 @@ export function ProposalView({ proposal, data }: { readonly proposal: ProposalDe
             num: isFigure(field),
             cell: (line: PreviewChangeDto) => {
               const found = line.fields.find((candidate) => candidate.field === field);
-              return found === undefined ? "" : fieldValue(line.table, field, found.after, names, data.scale);
+              return found === undefined ? "" : fieldValue(line.table, field, found.after, names, scale);
             },
           }))}
         />

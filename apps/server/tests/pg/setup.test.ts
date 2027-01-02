@@ -12,7 +12,7 @@ import { COMMANDS } from "../../src/actions.js";
 import { createOzenoApp } from "../../src/app.js";
 import { AGENT_PERMISSIONS } from "../../src/agents.js";
 import { DEMO_COMPANY_ID, DEMO_TENANT_ID, seedDemoWorkspace } from "./seed-fixture.js";
-import { call, callTool, createUser, grant, mcpClient, provisionCompany, signIn, type AppHandle } from "./fixtures.js";
+import { allRows, call, callTool, createUser, grant, mcpClient, provisionCompany, signIn, type AppHandle, everyAnswer } from "./fixtures.js";
 
 /** specs/setup.spec.md §9, over HTTP. */
 
@@ -70,8 +70,11 @@ async function state(scope: Scope = HQ, leftOut: readonly string[] = []): Promis
   return out.join("\n");
 }
 
-const dashboard = async (role: string, scope: Scope = HQ) =>
-  (await (await call(app, "/api/v1/dashboard", { cookie: cookies[role], ...scope })).json()) as Record<string, unknown>;
+const workspace = async (role: string, scope: Scope = HQ) => {
+  const res = await call(app, "/api/v1/workspace", { cookie: cookies[role], ...scope });
+  expect([role, res.status]).toEqual([role, 200]);
+  return (await res.json()) as Record<string, unknown>;
+};
 
 async function newAgent(permissions: readonly string[] = AGENT_PERMISSIONS, scope: Scope = HQ): Promise<string> {
   const res = await call(app, "/api/v1/agents", { method: "POST", body: { name: `Agent ${++created}`, permissions }, cookie: cookies["owner"], ...scope });
@@ -302,9 +305,9 @@ afterAll(async () => {
 describe("I-SET-01: setup creates everything or nothing, once", () => {
   it("gives an empty company what it needs to post, and can never run again", async () => {
     const scope = await emptyCompany();
-    expect(await dashboard("warehouse", scope)).toMatchObject({ needsSetup: true });
+    expect(await workspace("warehouse", scope)).toMatchObject({ needsSetup: true });
     await ok("owner", "company.setup", SETUP, scope);
-    expect(await dashboard("warehouse", scope)).toMatchObject({ needsSetup: false });
+    expect(await workspace("warehouse", scope)).toMatchObject({ needsSetup: false });
 
     const periods = (await test.owner.query<{ s: string; e: string; status: string }>("SELECT start_date::text AS s, end_date::text AS e, status FROM ozeno.fiscal_periods WHERE company_id = $1 ORDER BY 1", [scope.company])).rows;
     expect(periods).toHaveLength(12);
@@ -537,7 +540,7 @@ describe("accounts and periods", () => {
     expect((await run("accountant", "accounting.period.open_year", { startDate: "2027-08-01" }, scope)).status).toBe(409);
     await ok("accountant", "accounting.period.open_year", { startDate: "2027-07-01" }, scope);
     expect((await run("accountant", "accounting.period.open_year", { startDate: "2027-07-01" }, scope)).status).toBe(409);
-    const periods = (await dashboard("accountant", scope))["fiscalPeriods"] as { id: string; startDate: string; endDate: string; status: string }[];
+    const periods = (await workspace("accountant", scope))["fiscalPeriods"] as { id: string; startDate: string; endDate: string; status: string }[];
     expect(periods).toHaveLength(24);
     expect(periods[23]).toMatchObject({ startDate: "2028-06-01", endDate: "2028-06-30", status: "open" });
     expect((await run("accountant", "accounting.period.close", { periodId: periods[1]!.id }, scope)).status).toBe(409);
@@ -545,7 +548,7 @@ describe("accounts and periods", () => {
     expect((await run("accountant", "accounting.period.close", { periodId: periods[0]!.id }, scope)).status).toBe(409);
     expect((await run("accountant", "accounting.period.close", { periodId: "nope" }, scope)).status).toBe(404);
     await ok("accountant", "accounting.period.close", { periodId: periods[1]!.id }, scope);
-    expect(await dashboard("sales", scope)).not.toHaveProperty("fiscalPeriods");
+    expect(await workspace("sales", scope)).not.toHaveProperty("fiscalPeriods");
   });
 });
 
@@ -590,14 +593,17 @@ describe("the stock list", () => {
     const scope = await emptyCompany();
     await ok("owner", "company.setup", SETUP, scope);
     await ok("owner", "inventory.product.create", { sku: "A", name: "Widget", uom: "unit", costingMethod: "fifo" }, scope);
-    const { inventoryAvailability } = (await dashboard("warehouse", scope)) as { inventoryAvailability: readonly { locationCode: string; onHand: string }[] };
-    expect(inventoryAvailability.map((row) => [row.locationCode, row.onHand])).toEqual([[`${SETUP.warehouseCode}/Stock`, "0"]]);
+    const rows = await allRows<{ readonly locationId: string; readonly onHand: string }>(app, "lists/stock", { cookie: cookies["warehouse"], ...scope });
+    const { locations } = (await workspace("warehouse", scope)) as { locations: readonly { id: string; code: string }[] };
+    expect(rows.map((row) => [locations.find((place) => place.id === row.locationId)?.code, row.onHand])).toEqual([[`${SETUP.warehouseCode}/Stock`, "0"]]);
   });
 });
 
 describe("I-SET-10: no cost without accounting:read", () => {
   it("shows warehouse staff a product without cost fields", async () => {
     const body = await ok("warehouse", "inventory.product.create", { sku: unique("SKU"), name: "Widget", uom: "unit", costingMethod: "fifo" });
-    expect(JSON.stringify([body, await dashboard("warehouse")])).not.toMatch(/cost"|standardCost|unitPrice|valuationLayers/i);
+    const answers = await everyAnswer(app, { cookie: cookies["warehouse"], ...HQ });
+    expect(answers.filter(({ path, status }) => status === 200 && path.startsWith("lists/products"))).not.toEqual([]);
+    expect(JSON.stringify([body, answers])).not.toMatch(/cost"|standardCost|unitPrice|valuationLayers/i);
   });
 });

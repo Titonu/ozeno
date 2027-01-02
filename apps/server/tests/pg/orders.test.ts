@@ -10,7 +10,8 @@ import { createLocation, loadInventoryState, persistStockResult, postStockMove, 
 import { sql } from "drizzle-orm";
 import { createOzenoApp } from "../../src/app.js";
 import { AGENT_PERMISSIONS } from "../../src/agents.js";
-import { call, createUser, grant, provisionCompany, signIn, type AppHandle } from "./fixtures.js";
+import { allRows, call, createUser, everyAnswer, grant, provisionCompany, signIn, type AppHandle } from "./fixtures.js";
+import { wholeCompany } from "./whole-company.js";
 
 /** specs/setup.spec.md §4 and §9 for orders, bills, payments, corrections and opening balances, over HTTP. */
 
@@ -42,17 +43,23 @@ interface Entry {
   readonly memo?: string;
   readonly lines: readonly { readonly accountId: string; readonly memo?: string; readonly debit: Money; readonly credit: Money }[];
 }
+interface TrialBalance {
+  readonly isBalanced: boolean;
+  readonly accounts: readonly { readonly accountId: string; readonly netDebitMinusCredit: string }[];
+}
+type SalesOrder = { readonly id: string; readonly number: string; readonly status: string; readonly total: Money; readonly lines: readonly { readonly productId?: string; readonly quantity: string; readonly deliveredQty?: string }[] };
+type PurchaseOrder = { readonly id: string; readonly number: string; readonly status: string; readonly lines: readonly { readonly lineId: string; readonly unitPrice: Money }[] };
 interface Dashboard {
   readonly accounts: readonly { readonly id: string; readonly code: string }[];
   readonly invoices: readonly Invoice[];
   readonly journalEntries: readonly Entry[];
-  readonly trialBalance: { readonly isBalanced: boolean; readonly accounts: readonly { readonly accountId: string; readonly netDebitMinusCredit: string }[] };
-  readonly salesOrders: readonly { readonly id: string; readonly number: string; readonly status: string; readonly total: Money; readonly lines: readonly { readonly productId?: string; readonly quantity: string; readonly deliveredQty?: string }[] }[];
-  readonly deliveries: readonly Record<string, unknown>[];
-  readonly purchaseOrders: readonly { readonly id: string; readonly number: string; readonly status: string; readonly lines: readonly { readonly lineId: string; readonly unitPrice: Money }[] }[];
+  readonly trialBalance: TrialBalance;
+  readonly salesOrders: readonly SalesOrder[];
+  readonly purchaseOrders: readonly PurchaseOrder[];
   readonly inventory: { readonly valuationLayers: readonly { readonly remainingQty: string; readonly unitCost: Money; readonly remainingValue?: Money }[] };
-  readonly inventoryAvailability: readonly { readonly productId: string; readonly onHand: string }[];
 }
+
+type Stock = { readonly productId: string; readonly locationId: string; readonly onHand: string };
 
 let test: TestDatabase;
 let app: AppHandle;
@@ -84,15 +91,45 @@ class Company {
     expect([action, res.status, body]).toEqual([action, status, { error: expect.stringMatching(error) as unknown, ...(field === undefined ? {} : { field }) }]);
     expect(await this.state()).toBe(before);
   }
-  async dashboard(role = "owner"): Promise<Dashboard> {
-    return (await (await call(app, "/api/v1/dashboard", { cookie: cookies[role], tenant: TENANT, company: this.id })).json()) as Dashboard;
+  session(role = "owner") {
+    return { cookie: cookies[role], tenant: TENANT, company: this.id };
+  }
+  async read<T>(path: string, role?: string): Promise<T> {
+    const res = await call(app, `/api/v1/${path}`, this.session(role));
+    expect([path, res.status]).toEqual([path, 200]);
+    return (await res.json()) as T;
+  }
+  rows<T>(list: string, role?: string): Promise<readonly T[]> {
+    return allRows<T>(app, `lists/${list}`, this.session(role));
+  }
+  /** Every record of a list, whole, in the order of the list. */
+  async records<T>(list: string, kind: string): Promise<readonly T[]> {
+    const rows = await this.rows<{ id: string }>(list);
+    return Promise.all(rows.map((row) => this.read<T>(`records/${kind}/${row.id}`)));
+  }
+  invoices(): Promise<readonly Invoice[]> {
+    return this.records("invoices", "invoice");
+  }
+  journal(): Promise<readonly Entry[]> {
+    return this.records("journal", "journal_entry");
+  }
+  salesOrders(): Promise<readonly SalesOrder[]> {
+    return this.records("sales-orders", "sales_order");
+  }
+  purchaseOrders(): Promise<readonly PurchaseOrder[]> {
+    return this.records("purchase-orders", "purchase_order");
+  }
+  /** The whole company at once, worked out in memory from every record (whole-company.ts). */
+  whole(): Promise<Dashboard> {
+    return wholeCompany<Dashboard>(test, { tenantId: TENANT, companyId: this.id }, "owner");
   }
   account(code: string): string {
     return this.accounts.get(code)!;
   }
   /** Account code to net debit, without the accounts that are at zero. */
   async balances(): Promise<Record<string, string>> {
-    const { trialBalance, accounts } = await this.dashboard();
+    const trialBalance = await this.read<TrialBalance>("trial-balance");
+    const { accounts } = await this.read<{ accounts: Dashboard["accounts"] }>("workspace");
     const codes = new Map(accounts.map((account) => [account.id, account.code]));
     const open = trialBalance.accounts.filter((row) => row.netDebitMinusCredit !== "0");
     return Object.fromEntries(open.map((row): [string, string] => [codes.get(row.accountId)!, row.netDebitMinusCredit]));
@@ -140,7 +177,7 @@ class Company {
     return id;
   }
   async invoice(id: string): Promise<Invoice> {
-    return (await this.dashboard()).invoices.find((invoice) => invoice.id === id)!;
+    return this.read(`records/invoice/${id}`);
   }
 }
 
@@ -151,7 +188,7 @@ async function company(): Promise<Company> {
     await grant(test, users[role]!, TENANT, made.id, role);
   }
   await made.ok("company.setup", { firstMonth: "2026-07", warehouseCode: "MAIN", warehouseName: "Main" });
-  for (const account of (await made.dashboard()).accounts) {
+  for (const account of (await made.read<{ accounts: Dashboard["accounts"] }>("workspace")).accounts) {
     made.accounts.set(account.code, account.id);
   }
   made.party = randomUUID();
@@ -180,7 +217,7 @@ afterAll(async () => {
 
 /** What must hold after anything at all. */
 async function expectSound(target: Company): Promise<void> {
-  const data = await target.dashboard();
+  const data = { ...(await target.whole()), trialBalance: await target.read<TrialBalance>("trial-balance") };
   const net = (code: string) => BigInt(data.trialBalance.accounts.find((row) => row.accountId === target.account(code))?.netDebitMinusCredit ?? "0");
   const unpaid = (direction: Invoice["direction"]) =>
     data.invoices.filter((invoice) => invoice.direction === direction && invoice.status !== "voided").reduce((sum, invoice) => sum + BigInt(invoice.unpaid.minorUnits), 0n);
@@ -199,11 +236,11 @@ describe("I-SET-02: an empty company can do a whole month", () => {
     const it = await company();
     const purchase = await it.purchase("10", "500");
     await it.ok("purchase.order.confirm", { orderId: purchase, confirmedDate: "2026-07-10" }, "accountant");
-    const lineId = (await it.dashboard()).purchaseOrders[0]!.lines[0]!.lineId;
+    const lineId = (await it.purchaseOrders())[0]!.lines[0]!.lineId;
     await it.ok("purchase.order.receive_line", { orderId: purchase, lineId, quantity: "10", receiveDate: "2026-07-12" });
     await it.ok("purchase.order.bill_and_post", { orderId: purchase, issueDate: "2026-07-13", lines: [{ lineId, billedQty: "10", billedUnitPriceMinor: "500" }] });
     expect(await it.balances()).toEqual({ "1300": "5000", "2000": "-5000" });
-    const bill = (await it.dashboard()).invoices[0]!;
+    const bill = (await it.invoices())[0]!;
     await it.pay(bill.id, "5000");
 
     await it.ok("crm.opportunity.create", { partyId: it.party, title: "First sale", expectedRevenueMinor: "20000" }, "sales");
@@ -212,13 +249,13 @@ describe("I-SET-02: an empty company can do a whole month", () => {
     await it.ok("crm.order.confirm", { orderId: sale, confirmedDate: "2026-07-15" }, "sales");
     await it.ok("crm.order.deliver_line", { orderId: sale, lineNo: 1, quantity: "2", deliveryDate: "2026-07-15" }, "warehouse");
     await it.ok("crm.order.invoice_and_post", { orderId: sale, issueDate: "2026-07-16", dueDate: "2026-08-15" }, "sales");
-    const invoice = (await it.dashboard()).invoices.find((candidate) => candidate.direction === "customer_invoice")!;
+    const invoice = (await it.invoices()).find((candidate) => candidate.direction === "customer_invoice")!;
     expect(invoice).toMatchObject({ total: { minorUnits: "19980" }, unpaid: { minorUnits: "19980" }, dueDate: "2026-08-15", isMatched: false });
     await it.pay(invoice.id, "19980");
 
     expect(await it.balances()).toEqual({ "1000": "14980", "1300": "4000", "2200": "-1980", "4000": "-18000", "5000": "1000" });
     await expectSound(it);
-    const { salesOrders, purchaseOrders, invoices } = await it.dashboard();
+    const [salesOrders, purchaseOrders, invoices] = [await it.salesOrders(), await it.purchaseOrders(), await it.invoices()];
     expect([salesOrders, purchaseOrders, invoices].map((list) => list.map((row) => row.status))).toEqual([["invoiced"], ["billed"], ["paid", "paid"]]);
   });
 });
@@ -250,7 +287,7 @@ describe("I-SET-03: any sequence keeps the books sound", () => {
       fc.asyncProperty(fc.array(step, { minLength: 20, maxLength: 40 }), async (steps) => {
         const it = await company();
         for (const now of steps) {
-          const data = await it.dashboard();
+          const data = await it.whole();
           // Mostly a record the step can work on, and sometimes any record, to be refused.
           const one = <T>(list: readonly T[], fits: (item: T) => boolean): T | undefined => {
             if (!("pick" in now)) {
@@ -388,7 +425,7 @@ describe("I-SET-11: taking something back", () => {
     const sale = await it.sale();
     await it.ok("crm.order.confirm", { orderId: sale, confirmedDate: "2026-07-10" });
     await it.ok("crm.order.invoice_and_post", { orderId: sale, issueDate: "2026-07-11" });
-    const invoice = (await it.dashboard()).invoices[0]!;
+    const invoice = (await it.invoices())[0]!;
     const posted = await it.balances();
     const payment = await it.pay(invoice.id, "2500");
     await it.refused("accounting.invoice.void", { invoiceId: invoice.id, voidDate: "2026-07-25" }, 409, /^Reverse its payments first/);
@@ -403,7 +440,7 @@ describe("I-SET-11: taking something back", () => {
     expect(await it.balances()).toEqual({});
     await it.refused("accounting.invoice.void", { invoiceId: invoice.id, voidDate: "2026-07-26" }, 409, /already void/);
     await it.refused("accounting.payment.record", { invoiceId: invoice.id, amountMinor: "1", paymentDate: "2026-07-26", accountId: it.account("1000") }, 409, /void document cannot be paid/);
-    const { journalEntries, salesOrders } = await it.dashboard();
+    const [journalEntries, salesOrders] = [await it.journal(), await it.salesOrders()];
     expect(journalEntries.map((entry) => entry.number).sort()).toEqual(["1", "2", "3", "4"]);
     // The order stays invoiced: a new sale is a new order.
     expect(salesOrders[0]!.status).toBe("invoiced");
@@ -413,10 +450,10 @@ describe("I-SET-11: taking something back", () => {
     const it = await company();
     const orderId = await it.purchase("2");
     await it.ok("purchase.order.confirm", { orderId, confirmedDate: "2026-07-10" });
-    const lineId = (await it.dashboard()).purchaseOrders[0]!.lines[0]!.lineId;
+    const lineId = (await it.purchaseOrders())[0]!.lines[0]!.lineId;
     await it.ok("purchase.order.receive_line", { orderId, lineId, quantity: "2", receiveDate: "2026-07-11" });
     await it.ok("purchase.order.bill_and_post", { orderId, issueDate: "2026-07-12", lines: [{ lineId, billedQty: "2", billedUnitPriceMinor: "500" }] });
-    const bill = (await it.dashboard()).invoices[0]!;
+    const bill = (await it.invoices())[0]!;
     expect(bill.isMatched).toBe(true);
     await it.refused("accounting.invoice.void", { invoiceId: bill.id, voidDate: "2026-07-13" }, 409, /purchase order/);
     const ctx = { tenantId: TENANT, companyId: it.id, actorType: "human", actorId: "x" } as const;
@@ -429,7 +466,7 @@ describe("I-SET-11: taking something back", () => {
     const sale = await it.sale();
     await it.ok("crm.order.confirm", { orderId: sale, confirmedDate: "2026-07-10" });
     await it.ok("crm.order.invoice_and_post", { orderId: sale, issueDate: "2026-07-11" });
-    const invoice = (await it.dashboard()).invoices[0]!;
+    const invoice = (await it.invoices())[0]!;
     await it.ok("accounting.payment.reverse", { paymentId: await it.pay(invoice.id, "2500"), reversalDate: "2026-08-05" });
     await it.refused("accounting.invoice.void", { invoiceId: invoice.id, voidDate: "2026-07-21" }, 400, /^Its payment was reversed on 2026-08-05, so it cannot be voided on 2026-07-21$/);
     await it.ok("accounting.invoice.void", { invoiceId: invoice.id, voidDate: "2026-08-05" });
@@ -445,7 +482,7 @@ describe("orders", () => {
     await a.sale();
     await b.sale();
     await a.purchase();
-    const numbers = async (target: Company) => (({ salesOrders, purchaseOrders }) => [salesOrders.map((order) => order.number), purchaseOrders.map((order) => order.number)])(await target.dashboard());
+    const numbers = async (target: Company) => [(await target.salesOrders()).map((order) => order.number), (await target.purchaseOrders()).map((order) => order.number)];
     expect([await numbers(a), await numbers(b)]).toEqual([[["2", "1"], ["1"]], [["1"], []]]);
     await expect(test.owner.query("UPDATE ozeno.sales_orders SET number = 9 WHERE id = $1", [first])).rejects.toThrow(/Only the status/);
   });
@@ -462,7 +499,7 @@ describe("orders", () => {
     await it.refused("purchase.order.cancel", { orderId: untouched }, 409, /already cancelled/);
     const received = await it.purchase();
     await it.ok("purchase.order.confirm", { orderId: received, confirmedDate: "2026-07-10" });
-    const lineId = (await it.dashboard()).purchaseOrders.find((order) => order.id === received)!.lines[0]!.lineId;
+    const lineId = (await it.purchaseOrders()).find((order) => order.id === received)!.lines[0]!.lineId;
     await it.ok("purchase.order.receive_line", { orderId: received, lineId, quantity: "1", receiveDate: "2026-07-11" });
     await it.refused("purchase.order.cancel", { orderId: received }, 409, /goods were received/);
     for (const [table, id] of [["sales_orders", sale], ["purchase_orders", received]]) {
@@ -529,9 +566,9 @@ describe("I-SET-08: deliveries", () => {
     expect([again.status, await again.json()]).toEqual([409, { error: "This record already exists" }]);
     await it.refused("crm.order.cancel", { orderId: order }, 409, /Goods were delivered/);
     await it.ok("crm.order.invoice_and_post", { orderId: order, issueDate: "2026-07-13" });
-    expect((await it.dashboard()).deliveries).toMatchObject([{ remaining: "2" }]);
+    expect(await it.rows("deliveries")).toMatchObject([{ remaining: "2" }]);
     expect((await it.deliver(order, "2")).status).toBe(200);
-    const after = await it.dashboard();
+    const after = { deliveries: await it.rows("deliveries"), salesOrders: await it.salesOrders(), journalEntries: await it.journal() };
     expect([after.deliveries, after.salesOrders[0]!.lines[0]]).toEqual([[], expect.objectContaining({ quantity: "3", deliveredQty: "3" })]);
     expect(after.journalEntries.map((entry) => entry.memo)).toContain(`Delivery of SO ${after.salesOrders[0]!.number}`);
     await expectSound(it);
@@ -607,7 +644,7 @@ describe("stock going out", () => {
     await it.refused("crm.order.deliver_line", { orderId: order, lineNo: 1, quantity: "2", deliveryDate: "2026-07-12" }, 422, /^Only 1 Bolt available/);
     expect((await it.deliver(order, "2", { sourceLocationId: shop })).status).toBe(200);
     await it.ok("inventory.stock.write_off", { productId: it.product, quantity: "1", writeOffDate: "2026-07-12", reason: "Broken", sourceLocationId: shop });
-    const left = (await it.dashboard()).inventoryAvailability.filter((row) => row.productId === it.product && row.onHand !== "0");
+    const left = (await it.rows<Stock>("stock")).filter((row) => row.productId === it.product && row.onHand !== "0");
     expect(left).toMatchObject([{ locationId: room, onHand: "1" }]);
     expect(await it.balances()).toEqual({ "1300": "500", "3100": "-2000", "5000": "1000", "5100": "500" });
     await expectSound(it);
@@ -628,24 +665,24 @@ describe("I-SET-10: what the warehouse sees", () => {
     const it = await company();
     await it.stock("10", "51234");
     const order = await it.sale([{ description: "Advice at 77.77", quantity: "1", unitPriceMinor: "7777", taxRateBps: 0 }, { productId: it.product, description: "Bolt at 88.88", quantity: "3", unitPriceMinor: "8888", taxRateBps: 0 }]);
-    const list = (role: string) => call(app, "/api/v1/deliveries", { cookie: cookies[role], tenant: TENANT, company: it.id });
-    expect(await (await list("warehouse")).json()).toEqual({ deliveries: [] });
+    const list = (role: string) => call(app, "/api/v1/lists/deliveries", it.session(role));
+    expect(await (await list("warehouse")).json()).toEqual({ rows: [] });
     await it.ok("crm.order.confirm", { orderId: order, confirmedDate: "2026-07-10" });
     const delivered = await it.ok("crm.order.deliver_line", { orderId: order, lineNo: 2, quantity: "1.5", deliveryDate: "2026-07-11" }, "warehouse");
     const body: unknown = await (await list("warehouse")).json();
     const line = { orderId: order, orderNumber: "1", lineNo: 2, orderDate: "2026-07-10", customer: "Acme", productId: it.product, sku: "BOLT", product: "Bolt", uom: "unit", ordered: "3", delivered: "1.5", remaining: "1.5" };
-    expect(body).toEqual({ deliveries: [line] });
-    expect((await it.dashboard("warehouse")).deliveries).toEqual([line]);
+    const room = (await test.owner.query<{ id: string }>("SELECT stock_location_id AS id FROM ozeno.warehouses WHERE company_id = $1", [it.id])).rows[0]!.id;
+    expect(body).toEqual({ rows: [{ ...line, places: [{ locationId: room, location: expect.any(String) as unknown, available: "8.5" }] }] });
     const written = await it.ok("inventory.stock.write_off", { productId: it.product, quantity: "1", writeOffDate: "2026-07-12", reason: "Broken" }, "warehouse");
-    for (const answer of [delivered, body, written, await it.dashboard("warehouse")]) {
+    for (const answer of [delivered, body, written, await everyAnswer(app, it.session("warehouse"))]) {
       // A random id can hold the same digits as a price.
       const text = JSON.stringify(answer).replaceAll(/[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}/g, "an id");
       expect(text).not.toMatch(/8888|7777|88\.88|77\.77|51234|76851|minorUnits|entryId/);
     }
     expect(delivered).not.toHaveProperty("entry");
     expect((await list("accountant")).status).toBe(200);
-    expect((await call(app, "/api/v1/deliveries", { tenant: TENANT, company: it.id })).status).toBe(401);
-    expect((await it.dashboard()).journalEntries.map((entry) => entry.memo)).toContain("Stock written off: Broken");
+    expect((await call(app, "/api/v1/lists/deliveries", { tenant: TENANT, company: it.id })).status).toBe(401);
+    expect((await it.journal()).map((entry) => entry.memo)).toContain("Stock written off: Broken");
   });
 });
 
@@ -667,7 +704,7 @@ describe("payments", () => {
     await it.refused("accounting.payment.record", { ...body, paymentDate: "2026-07-09", accountId: it.account("1000") }, 400, /before the date/);
     await it.refused("accounting.payment.reverse", { paymentId: randomUUID(), reversalDate: "2026-07-20" }, 404, /Payment not found/);
     // An entry that is not a payment cannot be taken back as one.
-    const invoice = (await it.dashboard()).journalEntries.find((entry) => entry.lines.some((line) => line.accountId === it.account("6000")))!;
+    const invoice = (await it.journal()).find((entry) => entry.lines.some((line) => line.accountId === it.account("6000")))!;
     await it.refused("accounting.payment.reverse", { paymentId: invoice.id, reversalDate: "2026-07-20" }, 404, /Payment not found/);
   });
 });
@@ -686,7 +723,7 @@ describe("journal entries and opening balances", () => {
       expect((await it.run("accounting.journal.post", wrong)).status).toBe(400);
     }
     await it.ok("accounting.journal.post", entry(it.account("6000")));
-    expect((await it.dashboard()).journalEntries[0]).toMatchObject({ number: "1", memo: "M" });
+    expect((await it.journal())[0]).toMatchObject({ number: "1", memo: "M" });
   });
 
   it("bring in invoices, bills and stock against the opening balance account", async () => {
@@ -698,8 +735,8 @@ describe("journal entries and opening balances", () => {
     await it.refused("inventory.opening_stock.post", { productId: it.product, quantity: "0.1", unitCostMinor: "1", postingDate: "2026-07-01" }, 400, /nothing to post/);
     // Stock interim is back at zero, so it is not in the list.
     expect(await it.balances()).toEqual({ "1100": "7000", "1300": "1000", "2000": "-3000", "3100": "-5000" });
-    const data = await it.dashboard();
-    expect(data.inventoryAvailability.find((row) => row.productId === it.product)?.onHand).toBe("4");
+    const data = { stock: await it.rows<Stock>("stock"), invoices: await it.invoices() };
+    expect(data.stock.find((row) => row.productId === it.product)?.onHand).toBe("4");
     expect(data.invoices.map((invoice) => invoice.dueDate)).toEqual(["2026-04-05", "2026-04-05"]);
     await it.refused("accounting.opening_invoice.post", { ...base, direction: "vendor_bill", amountMinor: "1", postingDate: "2026-03-05" }, 422, /No open period/);
     await it.refused("accounting.opening_invoice.post", { ...base, direction: "vendor_bill", amountMinor: "1", issueDate: "2026-07-02" }, 409, /cannot be before/, "postingDate");
@@ -712,7 +749,7 @@ describe("journal entries and opening balances", () => {
     const payment = await it.pay(invoiceId, "1100");
     await it.ok("accounting.payment.reverse", { paymentId: payment, reversalDate: "2026-07-21" });
     await it.ok("inventory.opening_stock.post", { productId: it.product, quantity: "4", unitCostMinor: "250", postingDate: "2026-07-01" });
-    const memos = (await it.dashboard()).journalEntries.flatMap((entry) => [entry.memo, ...entry.lines.map((line) => line.memo)]);
+    const memos = (await it.journal()).flatMap((entry) => [entry.memo, ...entry.lines.map((line) => line.memo)]);
     expect(memos.filter((memo) => memo !== undefined && /[0-9a-f]{8}-/.test(memo))).toEqual([]);
   });
 });
@@ -730,10 +767,10 @@ describe("proposals", () => {
     const proposal = (await res.json()) as { id: string; subject: string; preview: { version: number; changes: { table: string; fields: { field: string; after: string }[] }[] } };
     expect(proposal.subject).toBe("Acme, 2 Work");
     expect(proposal.preview.changes.find((change) => change.table === "sales_orders")?.fields.find((field) => field.field === "number")?.after).toBe("assigned on approval");
-    expect((await it.dashboard()).salesOrders).toEqual([]);
+    expect(await it.rows("sales-orders")).toEqual([]);
     await it.sale();
     const approved = await call(app, `/api/v1/proposals/${proposal.id}/approve`, { method: "POST", body: { version: proposal.preview.version }, ...scope });
     expect(approved.status).toBe(200);
-    expect((await it.dashboard()).salesOrders.map((order) => order.number)).toEqual(["2", "1"]);
+    expect((await it.salesOrders()).map((order) => order.number)).toEqual(["2", "1"]);
   });
 });

@@ -8,6 +8,7 @@ import { createOzenoApp } from "../../src/app.js";
 import { READS } from "../../src/reads.js";
 import { DEMO_COMPANY_ID, DEMO_TENANT_ID, seedDemoWorkspace } from "./seed-fixture.js";
 import { call, callTool, createUser, grant, mcpClient, provisionCompany, signIn, type AppHandle } from "./fixtures.js";
+import { wholeCompany } from "./whole-company.js";
 
 /** The reads of specs/mcp-server.spec.md §4, through the official MCP client. */
 
@@ -144,14 +145,16 @@ describe("what the reads say", () => {
     interface Minor {
       readonly minorUnits: string;
     }
-    const seen = (await (await call(app, "/api/v1/dashboard", { cookie: cookies.get(HQ), ...HQ })).json()) as {
-      readonly invoices: readonly { readonly id: string; readonly status: string; readonly total: Minor; readonly unpaid: Minor; readonly isMatched: boolean }[];
+    // Worked out in memory from every record, so the agent's SQL is held to a second way of counting. The
+    // lists people read run the same queries as the agent's, so comparing with them would prove less.
+    const seen = await wholeCompany<{
+      readonly invoices: readonly { readonly id: string; readonly status: string; readonly total: Minor; readonly unpaid: Minor }[];
       readonly accounts: readonly { readonly id: string }[];
       readonly trialBalance: { readonly accounts: readonly { readonly accountId: string; readonly netDebitMinusCredit: string }[] };
       readonly inventoryAvailability: readonly { readonly productId: string; readonly locationId: string; readonly onHand: string; readonly reserved: string; readonly available: string }[];
       readonly deliveries: readonly object[];
       readonly salesOrders: readonly { readonly id: string; readonly total: Minor }[];
-    };
+    }>(test, { tenantId: HQ.tenant, companyId: HQ.company }, "owner");
     const minor = (money: unknown) => (money as { minor: string }).minor;
 
     const invoices = await rowsOf("accounting.invoice.list");
