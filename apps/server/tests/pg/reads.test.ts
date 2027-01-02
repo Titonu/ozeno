@@ -6,7 +6,7 @@ import { createTestDatabase, disposeTestDatabase, type TestDatabase } from "@oze
 import { AGENT_PERMISSIONS } from "../../src/agents.js";
 import { createOzenoApp } from "../../src/app.js";
 import { READS } from "../../src/reads.js";
-import { DEMO_COMPANY_ID, DEMO_TENANT_ID, seedDemoWorkspace } from "../../src/seed.js";
+import { DEMO_COMPANY_ID, DEMO_TENANT_ID, seedDemoWorkspace } from "./seed-fixture.js";
 import { call, callTool, createUser, grant, mcpClient, provisionCompany, signIn, type AppHandle } from "./fixtures.js";
 
 /** The reads of specs/mcp-server.spec.md §4, through the official MCP client. */

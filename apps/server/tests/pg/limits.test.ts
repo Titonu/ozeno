@@ -8,7 +8,7 @@ import { withCompanyTransaction } from "@ozeno/kernel/db";
 import { createTestDatabase, disposeTestDatabase, type TestDatabase } from "@ozeno/kernel/db/testing";
 import { createOzenoApp } from "../../src/app.js";
 import { openPool } from "../../src/pool.js";
-import { DEMO_COMPANY_ID, DEMO_TENANT_ID, seedDemoWorkspace } from "../../src/seed.js";
+import { DEMO_COMPANY_ID, DEMO_TENANT_ID, seedDemoWorkspace } from "./seed-fixture.js";
 import { call, createUser, grant, provisionCompany, signIn, type AppHandle } from "./fixtures.js";
 
 /** specs/hardening.spec.md §10: I-HRD-05 to 07, with the pool and limits the server runs with. */

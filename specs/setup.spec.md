@@ -4,6 +4,8 @@
 > **Depends On:** [foundation](./foundation.spec.md), [hardening](./hardening.spec.md), [proposals](./proposals.spec.md), [zenui-v2](./zenui-v2.spec.md)
 >
 > **Amended by [reorder-rules](./reorder-rules.spec.md)** (2027-01-02): `inventory.reorder_rule.set` can create a record and takes no `id`, because the product names it.
+>
+> **Amended by [demo-company](./demo-company.spec.md)** (2027-01-02): section 3 no longer names the demo as a company without a warehouse record. The demo now runs `company.setup`.
 
 > **Amended by:** [zenui-v2-1](./zenui-v2-1.spec.md) (2027-01-02): "Each list gets one main button" in section 7 now reads "one button in its heading", in the `plain` kind.
 
@@ -38,7 +40,7 @@ This amends [proposals](./proposals.spec.md) sections 2 and 7: more actions are 
 - It runs once. A company that already has an account, a period or a location is refused with `409`, and nothing changes.
 - **Starter accounts:** one short, neutral list for a trading company: bank, cash, receivable, payable, input and output tax, inventory, stock interim, equity, opening balance, sales, cost of goods sold, stock loss and general expenses. Names and codes can be changed afterwards. It is not a statutory chart for any country.
 - `posting_settings` gains `sales_account_id` and `opening_balance_account_id`. Sales people cannot read accounts, so an order line uses the sales account without asking.
-- **Default stock location:** a warehouse's stock location. Today the first code in the alphabet wins, which for a new warehouse is its root, not its stock room. A company without a warehouse record, such as the demo, keeps today's rule.
+- **Default stock location:** a warehouse's stock location. Today the first code in the alphabet wins, which for a new warehouse is its root, not its stock room. A company without a warehouse record keeps today's rule.
 
 ## 4. Actions
 

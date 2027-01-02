@@ -2,6 +2,8 @@
 
 > **Status:** Frozen (Human Gate #1 — 2027-01-02) • **Files:** `docs/self-hosting.md`, `README.md`, `.github/workflows/ci.yml`, one smoke-test script
 > **Depends On:** [foundation](./foundation.spec.md), [identity](./identity.spec.md), [setup](./setup.spec.md)
+>
+> **Amended by [demo-company](./demo-company.spec.md)** (2027-01-02): "Try it with demo data" uses `admin create-demo`, which replaces the `seed` command.
 
 ## 1. Problem
 
@@ -56,7 +58,7 @@ The page has these sections, in this order.
 | Install | Clone the repository. Copy `.env.example` to `.env`. Replace both passwords, using letters and digits only, and why (they are placed inside URLs). Start with `docker compose up -d --build`. What the one-shot `migrate` service does. How to see that the API is healthy. |
 | Create your company | The `admin create-company` command, with each flag explained: tenant, company, name, currency, scale, owner email. The password prompt. What a tenant is, in one sentence. |
 | Sign in and set up | Open the app, sign in, and complete company setup: first month of the fiscal year, and the warehouse. What setup creates. |
-| Try it with demo data | The optional `seed` command, and that it is for a throwaway company: its records cannot be deleted afterwards. The main path does not load it. |
+| Try it with demo data | The optional `admin create-demo` command, which creates the demo company beside the reader's own, in rupiah, with one account for each role. Its records cannot be deleted afterwards. The main path does not load it. |
 | Invite people | Owners invite members with one-time links that they send themselves. There is no email delivery. The five roles, one line each. |
 | Put it behind HTTPS | Why: session cookies are `Secure`, and browsers keep them only over HTTPS. Set `OZENO_PUBLIC_ORIGIN` to the public address. Run a reverse proxy on the host that forwards to port `4000`. The guide names what the proxy must do, and gives one worked example: Caddy installed on the host, with its full config. Caddy is not added to the compose file. |
 | Plain HTTP on your own machine | `OZENO_INSECURE_COOKIES=true`, that Safari needs it even on `localhost`, and never to use it on a network. |

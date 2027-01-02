@@ -6,7 +6,7 @@ import { confirmSalesOrderCommand, createSalesOrder, sendSalesOrderCommand } fro
 import { confirmPurchaseOrderCommand, createPurchaseOrder } from "@ozeno/purchase/pg";
 import { createTestDatabase, disposeTestDatabase, type TestDatabase } from "@ozeno/kernel/db/testing";
 import { createOzenoApp } from "../../src/app.js";
-import { seedDemoWorkspace } from "../../src/seed.js";
+import { seedDemoWorkspace } from "./seed-fixture.js";
 import { call, createUser, grant, provisionCompany, signIn, type AppHandle } from "./fixtures.js";
 
 const PASSWORD = "correct horse battery";

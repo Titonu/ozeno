@@ -106,24 +106,24 @@ If sign-in seems to work but you land back on the sign-in screen, see [Plain HTT
 
 ## Try it with demo data
 
-To see Ozeno with records in it, load the demo data into a separate company. Records in Ozeno are never deleted, so do not load it into a company you intend to keep.
-
-Create a second company:
+To see Ozeno with records in it, create the demo company. It is PT Kayu Raya, an invented teak furniture maker in Jepara that keeps its books in rupiah. It is a company of its own, beside yours, and it cannot be removed afterwards: records in Ozeno are never deleted.
 
 ```sh
 docker compose run --rm migrate ./apps/server/node_modules/.bin/tsx apps/server/src/admin.ts \
-  create-company --tenant main --company demo --name "Demo Company" \
-  --currency USD --scale 2 --email demo@example.com
+  create-demo
 ```
 
-Then fill it:
+It asks for one password and gives it to five accounts, one for each role:
 
-```sh
-docker compose exec -T ozeno ./apps/server/node_modules/.bin/tsx apps/server/src/seed.ts \
-  --tenant main --company demo
-```
+| Sign in as | Role |
+|---|---|
+| `sari@kayuraya.example` | owner |
+| `budi@kayuraya.example` | accountant |
+| `dewi@kayuraya.example` | sales |
+| `agus@kayuraya.example` | warehouse |
+| `rina@kayuraya.example` | viewer |
 
-You should see `Demo workspace main/demo: seeded`. Sign in as `demo@example.com` to look around.
+You should see `Demo company demo/kayu-raya: built`. Its dates are counted from the day you create it. Running the command again changes nothing.
 
 ## Invite people
 

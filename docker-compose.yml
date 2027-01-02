@@ -34,6 +34,8 @@ services:
       NODE_ENV: production
       DATABASE_OWNER_URL: postgresql://ozeno:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/ozeno
       OZENO_APP_PASSWORD: ${OZENO_APP_PASSWORD:?set OZENO_APP_PASSWORD in .env}
+      # Only `admin create-demo` uses it: the owner login creates the demo company, the application login fills it.
+      DATABASE_URL: postgresql://ozeno_app:${OZENO_APP_PASSWORD:?set OZENO_APP_PASSWORD in .env}@postgres:5432/ozeno
     command: ["./apps/server/node_modules/.bin/tsx", "apps/server/src/migrate.ts"]
 
   ozeno:

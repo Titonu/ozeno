@@ -11,7 +11,7 @@
 | Sign-in: local accounts (scrypt), sessions, lockout, roles and enforced permissions, invitation and reset links | Built (`0005_identity.sql`, `apps/server/src/auth.ts`, `permissions.ts`) |
 | HTTP API (`Hono`): workspace and paged lists, dashboard, one route for every action, health | Built (`apps/server/src/app.ts`) |
 | Web app (`Vite` + `React 19`) | Built: setup, contacts, products, accounts, periods, deals, orders, deliveries, stock write-offs, bills, payments, journal entries, opening balances, approvals |
-| Demo seed | Built (`apps/server/src/seed.ts`) |
+| Demo company | Base chapter built (`admin create-demo`, `apps/server/src/demo/`, `specs/demo-company.spec.md`) |
 | Typed RPC and OpenAPI (`oRPC`) | Planned |
 | MCP server at `/mcp`: paged reads, one tool per action an agent may propose, and its own proposals | Built (`apps/server/src/mcp.ts`, `apps/server/src/reads.ts`, `specs/mcp-server.spec.md`) |
 | Daily brief: figures and checks added up in PostgreSQL on each request, for the Today page and over MCP | Built (`modules/pulse`, `apps/server/src/brief.ts`, `specs/pulse-slice2.spec.md`, low stock from `specs/reorder-rules.spec.md`) |
@@ -64,7 +64,7 @@ ozeno/
 ├── enterprise/        # OEL    — Source-Available (multi-entity, autopilot-governance, sso, studio-pro)
 ├── apps/
 │   ├── web/           # AGPLv3 — Vite + React 19 ERP SPA + finalized brand SVGs
-│   └── server/        # AGPLv3 — Hono API over PostgreSQL (commands, dashboard read, seed)
+│   └── server/        # AGPLv3 — Hono API over PostgreSQL (commands, dashboard read, demo company)
 └── specs/             # AGPLv3 — Frozen module specs (`specs/<module>.spec.md`)
 ```
 

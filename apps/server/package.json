@@ -10,7 +10,6 @@
   "scripts": {
     "dev": "tsx src/main.ts",
     "start": "tsx src/main.ts",
-    "seed": "tsx src/seed.ts",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:pg": "vitest run --config vitest.pg.config.ts",
