@@ -1,5 +1,5 @@
 import { and, asc, eq, inArray, isNull } from "drizzle-orm";
-import { companies, fiscalPeriods, journalEntries, loadJournalEntry, toMinorUnits, type OzenoDb } from "@ozeno/kernel/db";
+import { companies, fiscalPeriods, groupRows, journalEntries, loadJournalEntry, toMinorUnits, type OzenoDb } from "@ozeno/kernel/db";
 import { createMoney, trimDecimalZeros, toRateString, type CurrencyCode, type JournalEntry, type SecurityContext } from "@ozeno/kernel";
 import type {
   BankStatementLine,
@@ -144,15 +144,16 @@ function derivedStatus(row: InvoiceRow, paid: bigint, grand: bigint): InvoiceSta
   return paid >= grand ? "paid" : "partially_paid";
 }
 
-async function loadRows(db: OzenoDb, ctx: Scope, ids: readonly string[]) {
-  if (ids.length === 0) {
+/** Without ids, every invoice: a list of ids would reach PostgreSQL's limit of 65,535 parameters. */
+async function loadRows(db: OzenoDb, ctx: Scope, ids?: readonly string[]) {
+  if (ids?.length === 0) {
     return { rows: [] as InvoiceRow[], lines: [] as LineRow[], settled: [] as { row: SettlementRow; number: bigint }[] };
   }
   const rows = await db
     .select()
     .from(invoices)
     .where(
-      and(eq(invoices.tenantId, ctx.tenantId), eq(invoices.companyId, ctx.companyId), inArray(invoices.id, [...ids])),
+      and(eq(invoices.tenantId, ctx.tenantId), eq(invoices.companyId, ctx.companyId), ids && inArray(invoices.id, [...ids])),
     )
     .orderBy(asc(invoices.id));
   const lines = await db
@@ -162,7 +163,7 @@ async function loadRows(db: OzenoDb, ctx: Scope, ids: readonly string[]) {
       and(
         eq(invoiceLines.tenantId, ctx.tenantId),
         eq(invoiceLines.companyId, ctx.companyId),
-        inArray(invoiceLines.invoiceId, [...ids]),
+        ids && inArray(invoiceLines.invoiceId, [...ids]),
       ),
     )
     .orderBy(asc(invoiceLines.invoiceId), asc(invoiceLines.lineNo));
@@ -181,7 +182,7 @@ async function loadRows(db: OzenoDb, ctx: Scope, ids: readonly string[]) {
       and(
         eq(settlements.tenantId, ctx.tenantId),
         eq(settlements.companyId, ctx.companyId),
-        inArray(settlements.invoiceId, [...ids]),
+        ids && inArray(settlements.invoiceId, [...ids]),
       ),
     )
     .orderBy(asc(journalEntries.number));
@@ -232,15 +233,13 @@ function buildInvoice(row: InvoiceRow, lines: readonly LineRow[], settled: reado
 
 /** Loads invoices with lines, settlements in posting order and derived status; ids not found are omitted. */
 export async function loadInvoices(db: OzenoDb, ctx: Scope, ids: readonly string[]): Promise<readonly Invoice[]> {
-  const { rows, lines, settled } = await loadRows(db, ctx, ids);
-  return rows.map((row) =>
-    buildInvoice(
-      row,
-      lines.filter((line) => line.invoiceId === row.id),
-      settled.filter((s) => s.row.invoiceId === row.id),
-      ctx,
-    ),
-  );
+  return buildInvoices(await loadRows(db, ctx, ids), ctx);
+}
+
+function buildInvoices({ rows, lines, settled }: Awaited<ReturnType<typeof loadRows>>, ctx: Scope): readonly Invoice[] {
+  const linesOf = groupRows(lines, (line) => line.invoiceId);
+  const settledOf = groupRows(settled, (settlement) => settlement.row.invoiceId);
+  return rows.map((row) => buildInvoice(row, linesOf.get(row.id) ?? [], settledOf.get(row.id) ?? [], ctx));
 }
 
 export async function loadInvoice(db: OzenoDb, ctx: Scope, id: string): Promise<Invoice | undefined> {
@@ -426,12 +425,7 @@ export async function loadBankLine(db: OzenoDb, ctx: Scope, id: string): Promise
 
 /** Every invoice in the scope, in id order, with lines and settlements. */
 export async function listInvoices(db: OzenoDb, ctx: Scope): Promise<readonly Invoice[]> {
-  const rows = await db
-    .select({ id: invoices.id })
-    .from(invoices)
-    .where(and(eq(invoices.tenantId, ctx.tenantId), eq(invoices.companyId, ctx.companyId)))
-    .orderBy(asc(invoices.id));
-  return loadInvoices(db, ctx, rows.map((row) => row.id));
+  return buildInvoices(await loadRows(db, ctx), ctx);
 }
 
 /** The invoice or bill that one recorded payment settles. */

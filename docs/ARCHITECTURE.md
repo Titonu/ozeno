@@ -98,6 +98,7 @@ ozeno/
 - **Permissions:** every command and read declares the permissions it needs and is refused without them before any database work. Composite actions need every step's permission. The dashboard shows only the sections the role may read.
 - **Composite actions** run every write of one user action in one serializable transaction. A failure rolls back all of it.
 - **Reads** (the dashboard) run in a read-only repeatable-read snapshot.
+- **Whole lists** take a fixed number of queries, however many records the company has. They never send one query, or one parameter, for each record. The plan to load pages of rows instead is `specs/page-loading.spec.md`.
 
 ## 6. Verification Harness (CI Gate)
 

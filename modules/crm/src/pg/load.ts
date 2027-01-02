@@ -1,7 +1,7 @@
 import { and, asc, desc, eq, inArray, lt, sql } from "drizzle-orm";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import { createMoney, trimDecimalZeros, type CurrencyCode, type SecurityContext } from "@ozeno/kernel";
-import { parties, toMinorUnits, type OzenoDb } from "@ozeno/kernel/db";
+import { groupRows, parties, toMinorUnits, type OzenoDb } from "@ozeno/kernel/db";
 import { products } from "@ozeno/inventory/pg";
 import type { Opportunity, PipelineStageDefinition, SalesOrder, SalesOrderLine, StageTransitionEvent } from "../index.js";
 import { opportunities, pipelineStages, salesOrderLines, salesOrders, stageEvents } from "./tables.js";
@@ -62,17 +62,23 @@ export async function loadSalesOrder(db: OzenoDb, ctx: Scope, id: string): Promi
 
 /** The orders with these ids and their lines, newest first. Ids not found are left out. */
 export async function loadSalesOrders(db: OzenoDb, ctx: Scope, ids: readonly string[]): Promise<readonly SalesOrder[]> {
+  return readSalesOrders(db, ctx, ids);
+}
+
+/** Without ids, every order: a list of ids would reach PostgreSQL's limit of 65,535 parameters. */
+async function readSalesOrders(db: OzenoDb, ctx: Scope, ids?: readonly string[]): Promise<readonly SalesOrder[]> {
   const headers = await db
     .select()
     .from(salesOrders)
-    .where(and(scoped(salesOrders, ctx), inArray(salesOrders.id, [...ids])))
+    .where(and(scoped(salesOrders, ctx), ids && inArray(salesOrders.id, [...ids])))
     .orderBy(desc(salesOrders.number));
   const lines = await db
     .select()
     .from(salesOrderLines)
-    .where(and(scoped(salesOrderLines, ctx), inArray(salesOrderLines.orderId, [...ids])))
+    .where(and(scoped(salesOrderLines, ctx), ids && inArray(salesOrderLines.orderId, [...ids])))
     .orderBy(asc(salesOrderLines.orderId), asc(salesOrderLines.lineNo));
-  return headers.map((header) => salesOrderOf(header, lines.filter((line) => line.orderId === header.id), ctx));
+  const linesOf = groupRows(lines, (line) => line.orderId);
+  return headers.map((header) => salesOrderOf(header, linesOf.get(header.id) ?? [], ctx));
 }
 
 function salesOrderOf(header: typeof salesOrders.$inferSelect, lines: readonly (typeof salesOrderLines.$inferSelect)[], ctx: Scope): SalesOrder {
@@ -105,30 +111,13 @@ function salesOrderOf(header: typeof salesOrders.$inferSelect, lines: readonly (
 }
 
 export async function listOpportunities(db: OzenoDb, ctx: Scope): Promise<readonly Opportunity[]> {
-  const rows = await db
-    .select({ id: opportunities.id })
-    .from(opportunities)
-    .where(scoped(opportunities, ctx))
-    .orderBy(asc(opportunities.id));
-  const loaded: Opportunity[] = [];
-  for (const row of rows) {
-    loaded.push(await loadOpportunity(db, ctx, row.id));
-  }
-  return loaded;
+  const rows = await db.select().from(opportunities).where(scoped(opportunities, ctx)).orderBy(asc(opportunities.id));
+  return rows.map((row) => opportunityOf(row, ctx));
 }
 
 /** Newest first. */
 export async function listSalesOrders(db: OzenoDb, ctx: Scope): Promise<readonly SalesOrder[]> {
-  const rows = await db
-    .select({ id: salesOrders.id })
-    .from(salesOrders)
-    .where(scoped(salesOrders, ctx))
-    .orderBy(desc(salesOrders.number));
-  const orders: SalesOrder[] = [];
-  for (const row of rows) {
-    orders.push(await loadSalesOrder(db, ctx, row.id));
-  }
-  return orders;
+  return readSalesOrders(db, ctx);
 }
 
 export async function listStageEvents(db: OzenoDb, ctx: Scope): Promise<readonly StageTransitionEvent[]> {
