@@ -646,3 +646,14 @@ describe("I-PULSE-00: Ledger entryDate & Invoice.dueDate", () => {
     ).toThrow(InvalidInvoiceError);
   });
 });
+
+it("I-DISC-03: refuses a discount that is not a whole number of basis points from 0 to 10,000", () => {
+  const usd = createMoney(0n, "USD", 2).currency;
+  const priced = (discountBps: number) =>
+    computeInvoiceTotals([{ description: "Work", quantity: "1", unitPrice: createMoney(5n, usd, 2), discountBps, taxRateBps: 0, revenueOrExpenseAccountId: "rev" }], usd, 2);
+  for (const bad of [-1, 10_001, 0.5, Number.NaN]) {
+    expect(() => priced(bad)).toThrow(InvalidInvoiceError);
+  }
+  // The discount is rounded first: 0.05 less 0.01, not 0.045 rounded up.
+  expect(priced(1_000).subtotal.minorUnits).toBe(4n);
+});

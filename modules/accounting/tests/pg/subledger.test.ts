@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import type { PoolClient } from "pg";
 import fc from "fast-check";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -486,6 +487,21 @@ describe("I-FND-01 raw SQL as ozeno_app cannot break subledger invariants", () =
       ),
     ).rejects.toThrow(/immutable/);
     expect(await tx(test, ctx, (db) => loadInvoice(db, ctx, invoice.id))).toEqual(invoice);
+  });
+
+  it("I-DISC-03: refuses a posting that ignores the discount, and a discount out of range", async () => {
+    const ctx = await freshCompany(test);
+    const draft = await tx(test, ctx, (db) =>
+      createDraftInvoice(db, ctx, { direction: "customer_invoice", partyId: PARTIES.customer, currency: USD, scale: 2, issueDate: "2026-03-01", lines: [{ ...line("Work", "2", 1000n), discountBps: 1000 }] }),
+    );
+    const post = (total: string) =>
+      rawTx(test, ctx, (client) => client.query("UPDATE ozeno.invoices SET status = 'posted', grand_total = $2, posted_on = '2026-03-02', posted_entry_id = 'none' WHERE id = $1", [draft.id, total]));
+    await expect(post("20")).rejects.toThrow(/does not match invoice lines/);
+    // The right total gets past that check and stops at the next one.
+    await expect(post("18")).rejects.toThrow(/Posting entry does not match/);
+    for (const discount of [-1, 10_001]) {
+      await expect(rawTx(test, ctx, (client) => client.query("UPDATE ozeno.invoice_lines SET discount_bps = $2 WHERE invoice_id = $1", [draft.id, discount]))).rejects.toThrow(/discount_bps/);
+    }
   });
 
   it("refuses a posting whose grand_total does not match the lines", async () => {
@@ -1246,3 +1262,38 @@ describe("booking data, FX figures and posting settings are enforced", () => {
     await expect(forge(ACCOUNTS.fxGain, { cash: 48000n, realized: "50", carrying: "430" })).rejects.toThrow(/settlements say/);
   });
 });
+
+it("I-DISC-05: an invoice from before the discount column keeps its line and total, and can be paid or voided", async () => {
+  const old = await createTestDatabase();
+  try {
+    const ctx = await freshCompany(old);
+    const posted: Invoice[] = [];
+    for (const amount of [16_200n, 5_000n]) {
+      posted.push(
+        await tx(old, ctx, async (db) => {
+          const draft = await createDraftInvoice(db, ctx, { direction: "customer_invoice", partyId: PARTIES.customer, currency: USD, scale: 2, issueDate: "2026-03-01", lines: [line("Work", "1", amount, 1100)] });
+          return postInvoiceCommand(db, ctx, { invoiceId: draft.id, postingDate: "2026-03-02" });
+        }),
+      );
+    }
+    // Back to the schema before 0015: no column, and the function as 0002 made it.
+    const dir = new URL("../../../../packages/kernel/migrations/", import.meta.url);
+    const before = /CREATE FUNCTION ozeno\.guard_invoice\(\)[\s\S]*?\n\$\$;/.exec(await readFile(new URL("0002_subledger.sql", dir), "utf8"))?.[0];
+    expect(before).toBeDefined();
+    await old.owner.query("ALTER TABLE ozeno.invoice_lines DROP COLUMN discount_bps");
+    await old.owner.query(before!.replace("CREATE FUNCTION", "CREATE OR REPLACE FUNCTION"));
+    const rows = async () => (await old.owner.query<{ row: Record<string, unknown> }>("SELECT to_jsonb(l) AS row FROM ozeno.invoice_lines l ORDER BY invoice_id")).rows.map(({ row }) => row);
+    const lines = await rows();
+
+    await old.owner.query(await readFile(new URL("0015_invoice_discount.sql", dir), "utf8"));
+    expect(await rows()).toEqual(lines.map((row) => ({ ...row, discount_bps: 0 })));
+    const [first, second] = posted as [Invoice, Invoice];
+    expect(await tx(old, ctx, (db) => loadInvoice(db, ctx, first.id))).toEqual(first);
+    const paid = await tx(old, ctx, (db) => applyPaymentCommand(db, ctx, { invoiceId: first.id, paymentId: "pay-old", amount: usd(17_982n), paymentDate: "2026-03-10", cashAccountId: ACCOUNTS.cash }));
+    expect(paid.status).toBe("paid");
+    const voided = await tx(old, ctx, (db) => voidInvoiceCommand(db, ctx, { invoiceId: second.id, reversalDate: "2026-03-10" }));
+    expect(voided.status).toBe("voided");
+  } finally {
+    await disposeTestDatabase(old);
+  }
+}, 120_000);

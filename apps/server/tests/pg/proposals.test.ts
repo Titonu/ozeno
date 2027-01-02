@@ -14,6 +14,7 @@ import {
   ROLE_PERMISSIONS,
   type AuthorizedContext,
   type Permission,
+  type RecordedChange,
 } from "@ozeno/kernel/db";
 import { createTestDatabase, disposeTestDatabase, rawTx, tx, type TestDatabase } from "@ozeno/kernel/db/testing";
 import { confirmSalesOrderCommand, createSalesOrder, sendSalesOrderCommand } from "@ozeno/crm/pg";
@@ -229,6 +230,29 @@ describe("I-PROP-02: what is committed is what was approved", () => {
     // The old version can no longer be approved.
     expect((await approve(proposal)).status).toBe(409);
     expect([await businessState(), (await chain()).length]).toEqual(before);
+    expect((await approve(updated)).status).toBe(200);
+  });
+
+  it("I-DISC-07: an invoice proposed before lines had a discount is shown once more, then approved", async () => {
+    await salesOrder("so-old-preview");
+    const input = { orderId: "so-old-preview", issueDate: "2026-04-07" };
+    const proposal = await proposed("crm.order.invoice_and_post", input);
+    const stored = await test.owner.query<{ changes: RecordedChange[]; hash: string }>("SELECT changes, hash FROM ozeno.proposal_previews WHERE proposal_id = $1", [proposal.id]);
+    const { changes, hash } = stored.rows[0]!;
+    expect(fingerprint(changes, JSON.stringify(input), TABLE_RULES)).toBe(hash);
+    const old = changes.map((change) => {
+      const { discount_bps: _, ...after } = change.after ?? {};
+      return change.table === "invoice_lines" ? { ...change, after } : change;
+    });
+    expect(old).not.toEqual(changes);
+    await test.owner.query("ALTER TABLE ozeno.proposal_previews DISABLE TRIGGER immutable");
+    await test.owner.query("UPDATE ozeno.proposal_previews SET changes = $2, hash = $3 WHERE proposal_id = $1", [proposal.id, JSON.stringify(old), fingerprint(old, JSON.stringify(input), TABLE_RULES)]);
+    await test.owner.query("ALTER TABLE ozeno.proposal_previews ENABLE TRIGGER immutable");
+
+    const res = await approve(proposal);
+    expect(res.status).toBe(409);
+    const { proposal: updated } = (await res.json()) as { proposal: Proposal };
+    expect(updated.preview.version).toBe(2);
     expect((await approve(updated)).status).toBe(200);
   });
 

@@ -217,6 +217,8 @@ export function InvoicePage({ invoice, data, can, onSaved, onClose }: FormProps 
   const entries = new Map(data.journalEntries.map((entry) => [entry.id, entry]));
   const payments = invoice.settlements ?? [];
   const price = moneyColumn("Price", invoice.lines.map((line) => line.unitPrice));
+  const net = moneyColumn("Amount", invoice.lines.map((line) => line.net));
+  const isDiscounted = invoice.lines.some((line) => line.discountBps > 0);
   const paid = moneyColumn("Amount", payments.map((payment) => payment.amount));
   const mayWrite = can("accounting:write");
   const isOpen = ["posted", "partially_paid"].includes(invoice.status);
@@ -260,10 +262,12 @@ export function InvoicePage({ invoice, data, can, onSaved, onClose }: FormProps 
           empty="No lines."
           columns={[
             { head: "Description", wrap: true, cell: (line) => line.description },
-            { head: "Account", cell: (line) => accounts.get(line.revenueOrExpenseAccountId) ?? "Unknown account" },
             { head: "Quantity", num: true, cell: (line) => line.quantity },
             { head: price.head, num: true, cell: (line) => price.show(line.unitPrice) },
+            ...(isDiscounted ? [{ head: "Discount", num: true, cell: (line: InvoiceDto["lines"][number]) => formatBps(line.discountBps) }] : []),
             { head: "Tax", num: true, cell: (line) => formatBps(line.taxRateBps) },
+            { head: net.head, num: true, cell: (line) => net.show(line.net) },
+            { head: "Account", cell: (line) => accounts.get(line.revenueOrExpenseAccountId) ?? "Unknown account" },
           ]}
         />
       </section>

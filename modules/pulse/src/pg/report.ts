@@ -26,9 +26,12 @@ export class ReportTooSlowError extends Error {
   }
 }
 
-/** What a line of a document comes to, rounded as the document rounds it: the net first, then its tax. */
-const lineTotal = (quantity: SQL, price: SQL, taxBps: SQL, scale: SQL) =>
-  sql`sum(round(${quantity} * ${price}, ${scale}) + round(round(${quantity} * ${price}, ${scale}) * ${taxBps} * 0.0001, ${scale}))`;
+/** What a line of a document comes to, rounded as the document rounds it: the gross, its discount, then the tax. */
+const lineTotal = (quantity: SQL, price: SQL, discountBps: SQL, taxBps: SQL, scale: SQL) => {
+  const gross = sql`round(${quantity} * ${price}, ${scale})`;
+  const net = sql`(${gross} - round(${gross} * ${discountBps} * 0.0001, ${scale}))`;
+  return sql`sum(${net} + round(${net} * ${taxBps} * 0.0001, ${scale}))`;
+};
 
 /** The records a report is about, one row each. Columns carry the names used in questions. */
 function facts(dataset: Dataset, company: SQL, unit: Unit): SQL {
@@ -51,7 +54,7 @@ function facts(dataset: Dataset, company: SQL, unit: Unit): SQL {
               FROM (
                 SELECT i.direction, i.party_id, i.status AS saved, i.issue_date AS day, i.currency, i.scale::int AS scale, COALESCE(p.amount, 0) AS paid,
                        COALESCE(i.grand_total, (
-                         SELECT ${lineTotal(sql`n.quantity`, sql`n.unit_price`, sql`n.tax_rate_bps`, sql`i.scale::int`)}
+                         SELECT ${lineTotal(sql`n.quantity`, sql`n.unit_price`, sql`n.discount_bps`, sql`n.tax_rate_bps`, sql`i.scale::int`)}
                            FROM ${invoiceLines} n WHERE (n.tenant_id, n.company_id) = ${company} AND n.invoice_id = i.id
                        )) AS total
                   FROM ${invoices} i
@@ -81,7 +84,7 @@ function facts(dataset: Dataset, company: SQL, unit: Unit): SQL {
         SELECT o.vendor_party_id AS "vendorPartyId", o.status, o.order_date AS day, o.currency, o.scale::int AS scale, n.total AS grand_total
           FROM ${purchaseOrders} o
           JOIN (
-            SELECT h.id, ${lineTotal(sql`l.ordered_qty`, sql`l.unit_price`, sql`l.tax_rate_bps`, sql`h.scale::int`)} AS total
+            SELECT h.id, ${lineTotal(sql`l.ordered_qty`, sql`l.unit_price`, sql`0`, sql`l.tax_rate_bps`, sql`h.scale::int`)} AS total
               FROM ${purchaseOrderLines} l
               JOIN ${purchaseOrders} h ON (h.tenant_id, h.company_id) = ${company} AND h.id = l.order_id
              WHERE (l.tenant_id, l.company_id) = ${company}

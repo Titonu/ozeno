@@ -117,6 +117,8 @@ export interface Doc {
   readonly partyId: string;
   readonly minor: bigint;
   readonly tax: number;
+  /** Basis points. None, when left out. */
+  readonly discount?: number;
   readonly issued: number;
   readonly due?: number;
   readonly end: "draft" | "open" | "voided" | "part" | "paid" | "reversed";
@@ -134,7 +136,7 @@ export async function addDocument(db: OzenoDb, ctx: SecurityContext, id: string,
     scale: 2,
     issueDate,
     ...(doc.due === undefined ? {} : { dueDate: dayOf(doc.issued + doc.due) }),
-    lines: [{ description: "Work", quantity: doc.quantity ?? "1", unitPrice: usd(doc.minor), taxRateBps: doc.tax, revenueOrExpenseAccountId: doc.direction === "customer_invoice" ? "sales" : "rent" }],
+    lines: [{ description: "Work", quantity: doc.quantity ?? "1", unitPrice: usd(doc.minor), discountBps: doc.discount ?? 0, taxRateBps: doc.tax, revenueOrExpenseAccountId: doc.direction === "customer_invoice" ? "sales" : "rent" }],
   });
   if (doc.end === "draft") {
     return;
@@ -159,6 +161,7 @@ export const docArb: fc.Arbitrary<Doc> = fc.record(
     quantity: fc.constantFrom("1", "2.5", "0.333333"),
     minor: fc.oneof(fc.constantFrom(100n, 1000n), fc.bigInt({ min: 10n, max: 10n ** 12n })),
     tax: fc.constantFrom(0, 1000, 1100),
+    discount: fc.constantFrom(0, 1000, 3333),
     issued: fc.integer({ min: -90, max: 3 }),
     due: fc.integer({ min: 0, max: 45 }),
     end: fc.constantFrom("draft" as const, "open" as const, "voided" as const, "part" as const, "paid" as const, "reversed" as const),

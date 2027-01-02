@@ -12,12 +12,12 @@ function start(getItem: (key: string) => string | null): Record<string, string> 
   return dataset;
 }
 
-const DEFAULTS = { theme: "light", density: "default" };
+const DEFAULTS = { theme: "light", density: "default", layout: "side" };
 
 describe("I-UI-10: theme and row height", () => {
   it("uses what was stored", () => {
     const stored: Record<string, string> = { "oz-theme": "dark", "oz-density": "compact" };
-    expect(start((key) => stored[key] ?? null)).toEqual({ theme: "dark", density: "compact" });
+    expect(start((key) => stored[key] ?? null)).toEqual({ theme: "dark", density: "compact", layout: "side" });
   });
 
   it.each([
@@ -29,9 +29,23 @@ describe("I-UI-10: theme and row height", () => {
   });
 
   it("runs before anything is painted, and the page has the same defaults without it", () => {
-    expect(html).toMatch(/<html[^>]*data-theme="light"[^>]*data-density="default"/);
+    expect(html).toMatch(/<html[^>]*data-theme="light"[^>]*data-density="default"[^>]*data-layout="side"/);
     const tag = html.indexOf('<script src="/preferences.js"></script>');
     expect(tag).toBeGreaterThan(0);
     expect(tag).toBeLessThan(html.indexOf("</head>"));
+  });
+});
+
+describe("I-UI-18: where the menu is", () => {
+  it("uses the stored choice", () => {
+    expect(start((key) => (key === "oz-layout" ? "top" : null)).layout).toBe("top");
+  });
+
+  it.each([
+    ["nothing stored", () => null],
+    ["an unknown value", () => "command"],
+    ["blocked storage", () => { throw new Error("SecurityError"); }],
+  ])("is at the side with %s", (_name, getItem) => {
+    expect(start(getItem).layout).toBe("side");
   });
 });

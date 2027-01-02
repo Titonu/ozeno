@@ -72,9 +72,11 @@ export async function readDashboard(db: OzenoDb, ctx: AuthorizedContext, today: 
     const matched = await listMatchedBills(db, ctx);
     out["invoices"] = invoices.map((invoice) => {
       const number = numbers.get(invoice.id);
-      const total = computeInvoiceTotals(invoice.lines, invoice.currency, invoice.scale).grandTotal;
+      const { grandTotal: total, lineSubtotals } = computeInvoiceTotals(invoice.lines, invoice.currency, invoice.scale);
       return {
         ...invoice,
+        /** `net` is after the discount and before tax. */
+        lines: invoice.lines.map((line, index) => ({ ...line, net: lineSubtotals[index]! })),
         ...(number === undefined ? {} : { number: number.toString() }),
         total,
         unpaid: subtractMoney(total, invoice.amountPaid),

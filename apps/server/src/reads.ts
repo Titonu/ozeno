@@ -386,15 +386,19 @@ export const READS: readonly ReadTool[] = [
         throw new RecordNotFoundError("Invoice not found");
       }
       const { invoice } = found;
+      const { lineSubtotals } = computeInvoiceTotals(invoice.lines, invoice.currency, invoice.scale);
       return {
         ...invoiceHead(found),
         /** Its purchase order counts on it, so it cannot be voided. */
         isFromPurchaseOrder: await isMatchedBill(db, context, invoice.id),
-        lines: invoice.lines.map((line) => ({
+        lines: invoice.lines.map((line, index) => ({
           description: line.description,
           quantity: line.quantity,
           unitPrice: moneyOf(line.unitPrice),
+          discountBps: line.discountBps ?? 0,
           taxRateBps: line.taxRateBps,
+          /** After the discount, before tax. */
+          net: moneyOf(lineSubtotals[index]!),
           accountId: line.revenueOrExpenseAccountId,
         })),
         payments: (await listPayments(db, context, invoice)).map(({ id, date, amount, reversedOn, isRecorded }) => ({

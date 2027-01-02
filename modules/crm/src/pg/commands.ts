@@ -328,13 +328,7 @@ export async function invoiceSalesOrder(
     scale: result.draftInvoice.scale,
     issueDate: result.draftInvoice.issueDate,
     ...(result.draftInvoice.dueDate === undefined ? {} : { dueDate: result.draftInvoice.dueDate }),
-    lines: result.draftInvoice.lines.map((line) => ({
-      description: line.description,
-      quantity: line.quantity,
-      unitPrice: line.unitPrice,
-      taxRateBps: line.taxRateBps,
-      revenueOrExpenseAccountId: line.revenueOrExpenseAccountId,
-    })),
+    lines: result.draftInvoice.lines,
   });
   await db
     .update(salesOrders)

@@ -308,7 +308,7 @@ const bill = {
   scale: 2,
   issueDate: "2026-07-10",
   status: "posted",
-  lines: [{ description: "Rent", quantity: "1", unitPrice: money, taxRateBps: 0, revenueOrExpenseAccountId: "acc-1" }],
+  lines: [{ description: "Rent", quantity: "1", unitPrice: money, discountBps: 0, taxRateBps: 0, net: money, revenueOrExpenseAccountId: "acc-1" }],
   settlements: [] as (typeof settlement & { reversedOn?: string })[],
   amountPaid: { ...money, minorUnits: "0" },
   total: money,
@@ -399,6 +399,16 @@ describe("one invoice or bill", () => {
     expect(offers(page({ status: "paid", settlements: [settlement] }))).toEqual([">Reverse</button"]);
     expect(offers(page({ status: "voided" }))).toEqual([]);
     expect(offers(page({ settlements: [settlement] }, only("accounting:read")))).toEqual([]);
+  });
+
+  it("I-DISC-04: shows what each line comes to, and a discount only when there is one", () => {
+    const plain = page({});
+    expect(plain).toMatch(/>Amount, USD<\/th>/);
+    expect(plain).not.toMatch(/>Discount<\/th>/);
+    const price = { ...money, minorUnits: "900000" };
+    const shown = page({ lines: [{ ...bill.lines[0]!, quantity: "2", unitPrice: price, discountBps: 1000, net: { ...money, minorUnits: "1620000" } }] });
+    expect(shown).toMatch(/>Discount<\/th>/);
+    expect(shown).toMatch(/>2<\/td>.*>9,000\.00<\/td>.*>10\.00%<\/td>.*>16,200\.00<\/td>/);
   });
 
   it("leaves a payment that came from the bank alone", () => {

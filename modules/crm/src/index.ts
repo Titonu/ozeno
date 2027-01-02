@@ -822,27 +822,18 @@ export function convertOrderToDraftInvoice(
     }
   }
 
-  const totals = requirePositiveTotal(order);
+  requirePositiveTotal(order);
 
-  const invoiceLines: InvoiceLine[] = order.lines.map((line, idx) => {
-    const netSub = totals.lineNetSubtotals[idx]!;
-    if (line.discountBps === 0) {
-      return Object.freeze({
-        description: line.description,
-        quantity: line.quantity,
-        unitPrice: line.unitPrice,
-        taxRateBps: line.taxRateBps,
-        revenueOrExpenseAccountId: line.revenueAccountId,
-      });
-    }
-    return Object.freeze({
+  const invoiceLines: InvoiceLine[] = order.lines.map((line) =>
+    Object.freeze({
       description: line.description,
-      quantity: "1",
-      unitPrice: netSub,
+      quantity: line.quantity,
+      unitPrice: line.unitPrice,
+      discountBps: line.discountBps,
       taxRateBps: line.taxRateBps,
       revenueOrExpenseAccountId: line.revenueAccountId,
-    });
-  });
+    }),
+  );
 
   const draftInvoice: Invoice = Object.freeze({
     id: trimmedInvoiceId,

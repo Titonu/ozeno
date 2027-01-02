@@ -1,9 +1,11 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { randomBytes } from "node:crypto";
+import fc from "fast-check";
 import type { CurrencyCode, SecurityContext } from "@ozeno/kernel";
 import { createMoney } from "@ozeno/kernel";
 import { createAccount, createCompany, createFiscalPeriod, createParty } from "@ozeno/kernel/db";
 import { createTestDatabase, disposeTestDatabase, rawTx, tx, type TestDatabase } from "@ozeno/kernel/db/testing";
+import { computeInvoiceTotals } from "@ozeno/accounting";
 import { loadInvoice, postInvoiceCommand, savePostingSettings } from "@ozeno/accounting/pg";
 import {
   advanceStage,
@@ -18,7 +20,7 @@ import {
   seedDefaultPipeline,
   sendSalesOrderCommand,
 } from "../../src/pg/index.js";
-import type { SalesOrderLine } from "../../src/index.js";
+import { computeSalesOrderTotals, type SalesOrderLine } from "../../src/index.js";
 
 let test: TestDatabase;
 
@@ -34,11 +36,11 @@ const usd = (minor: bigint) => createMoney(minor, "USD", 2);
 const REVENUE = "sales-revenue";
 
 /** A functional USD company with revenue, receivables, party, pipeline and posting settings. */
-async function freshCrm(): Promise<SecurityContext> {
+async function freshCrm(scale = 2): Promise<SecurityContext> {
   const hex = randomBytes(6).toString("hex");
   const ctx: SecurityContext = { tenantId: `t-${hex}`, companyId: `c-${hex}`, actorType: "human", actorId: `actor-${hex}` };
   await tx(test, ctx, async (db) => {
-    await createCompany(db, ctx, { name: "CRM Co", functionalCurrency: "USD", scale: 2 });
+    await createCompany(db, ctx, { name: "CRM Co", functionalCurrency: "USD", scale });
     await createAccount(db, ctx, { id: "ar", code: "1100", name: "Receivables", type: "asset" });
     await createAccount(db, ctx, { id: "ap", code: "2100", name: "Payables", type: "liability" });
     await createAccount(db, ctx, { id: "tax-in", code: "1200", name: "Input tax", type: "asset" });
@@ -176,6 +178,54 @@ describe("CRM commands round-trip to the pure result", () => {
     expect(posted.status).toBe("posted");
     expect(posted.amountPaid.minorUnits).toBe(0n);
     expect(await tx(test, ctx, (db) => loadInvoice(db, ctx, "inv-so-3"))).toEqual(posted);
+  });
+});
+
+describe("an invoice repeats the lines of its order", () => {
+  it("I-DISC-02: PostgreSQL accepts the same totals, and the saved lines equal the order's", async () => {
+    const lineArb = fc.record({
+      quantity: fc.oneof(fc.integer({ min: 1, max: 500 }).map(String), fc.integer({ min: 1, max: 999_999 }).map((n) => `3.${String(n).padStart(6, "0")}`)),
+      minor: fc.oneof(fc.bigInt({ min: 1n, max: 20n }), fc.bigInt({ min: 1n, max: 10n ** 9n })),
+      discountBps: fc.oneof(fc.constantFrom(0, 5_000, 10_000), fc.integer({ min: 0, max: 10_000 })),
+      taxRateBps: fc.constantFrom(0, 1, 1_100, 10_000),
+    });
+    for (const scale of [0, 2, 6]) {
+      const ctx = await freshCrm(scale);
+      let posted = 0;
+      await fc.assert(
+        fc.asyncProperty(fc.array(lineArb, { minLength: 1, maxLength: 4 }), async (drawn) => {
+          const lines = drawn.map(({ minor, ...rest }, index) => ({ ...rest, description: `Line ${index}`, unitPrice: createMoney(minor, "USD", scale), revenueAccountId: REVENUE }));
+          fc.pre(computeSalesOrderTotals(lines, "USD" as CurrencyCode, scale).grandTotal.minorUnits > 0n);
+          const id = `so-${randomBytes(6).toString("hex")}`;
+          const invoice = await tx(test, ctx, async (db) => {
+            await createSalesOrder(db, ctx, { id, partyId: "cust-1", currency: "USD" as CurrencyCode, scale, orderDate: "2026-03-01", lines });
+            await confirmSalesOrderCommand(db, ctx, { orderId: id, confirmedDate: "2026-03-02" });
+            await invoiceSalesOrder(db, ctx, { orderId: id, invoiceId: `inv-${id}`, issueDate: "2026-03-03" });
+            return postInvoiceCommand(db, ctx, { invoiceId: `inv-${id}`, postingDate: "2026-03-03" });
+          });
+          const order = await tx(test, ctx, (db) => loadSalesOrder(db, ctx, id));
+          const seen = ({ description, quantity, unitPrice, discountBps, taxRateBps }: { description: string; quantity: string; unitPrice: unknown; discountBps?: number; taxRateBps: number }) => ({ description, quantity, unitPrice, discountBps, taxRateBps });
+          expect((await tx(test, ctx, (db) => loadInvoice(db, ctx, invoice.id)))?.lines.map(seen)).toEqual(order.lines.map(seen));
+          posted++;
+        }),
+        { numRuns: 40 },
+      );
+      expect(posted).toBeGreaterThanOrEqual(40);
+    }
+  }, 180_000);
+
+  it.each([
+    ["the discount", 1001, 0, 2_249_750_000_004_455n],
+    ["the tax", 0, 1001, 2_750_250_000_005_445n],
+  ])("I-DISC-02: %s of a very large amount is rounded once, as in TypeScript", async (_, discountBps, taxRateBps, total) => {
+    const ctx = await freshCrm();
+    await draftOrder(ctx, "so-large", [line("Plant", "1", 2_500_000_000_004_950n, { discountBps, taxRateBps })]);
+    const posted = await tx(test, ctx, async (db) => {
+      await confirmSalesOrderCommand(db, ctx, { orderId: "so-large", confirmedDate: "2026-03-02" });
+      await invoiceSalesOrder(db, ctx, { orderId: "so-large", invoiceId: "inv-large", issueDate: "2026-03-03" });
+      return postInvoiceCommand(db, ctx, { invoiceId: "inv-large", postingDate: "2026-03-03" });
+    });
+    expect(computeInvoiceTotals(posted.lines, posted.currency, posted.scale).grandTotal.minorUnits).toBe(total);
   });
 });
 
