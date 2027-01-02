@@ -12,7 +12,7 @@ import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { cors } from "hono/cors";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
-import { routePath } from "hono/route";
+import { matchedRoutes, routePath } from "hono/route";
 import { z } from "zod";
 import {
   ACCOUNTING_BANK_RECON_ZENBLOCK,
@@ -23,7 +23,7 @@ import { CRM_SALES_ZENBLOCK } from "@ozeno/crm";
 import { INVENTORY_ZENBLOCK } from "@ozeno/inventory";
 import { PURCHASE_ZENBLOCK } from "@ozeno/purchase";
 import { loadPurchaseSettings } from "@ozeno/purchase/pg";
-import { type ZenblockDefinition } from "@ozeno/kernel";
+import { PermissionDeniedError, type ZenblockDefinition } from "@ozeno/kernel";
 import {
   assertPermitted,
   authorizedRead,
@@ -32,13 +32,15 @@ import {
   getCompany,
   type AuthorizedContext,
 } from "@ozeno/kernel/db";
-import { sessionHash, acceptAsNewUser, acceptAsSignedIn, changeOwnPassword, createInvitation, createPasswordReset, inspectInvitation, listInvitations, listMembers, loginUser, logoutSession, permissionsOf, redeemPasswordReset, revokeInvitation, sessionUser, setMemberRole, type SessionMembership, type SessionUser } from "./auth.js";
+import { sessionHash, acceptAsNewUser, acceptAsSignedIn, changeOwnPassword, createInvitation, createPasswordReset, inspectInvitation, listInvitations, listMembers, logoutSession, permissionsOf, redeemPasswordReset, revokeInvitation, sessionUser, setMemberRole, signIn, type SessionMembership, type SessionUser } from "./auth.js";
 import { proposalEngine, runAction } from "./actions.js";
 import { CHAIN_KINDS, CHAIN_PERMISSION, chainRecords, readChain, withProposed } from "./chain.js";
 import { NOTE_COMMANDS } from "./notes.js";
 import { readTrail, TRAIL_FILTERS } from "./trail.js";
 import { AGENT_PERMISSIONS, agentByToken, createAgent, listAgents, revokeAgent, type AgentIdentity } from "./agents.js";
 import { BRIEF_PERMISSIONS, briefQuery, readBrief } from "./brief.js";
+import { callerOf, type Caller } from "./caller.js";
+import { confirmOwnResets, countRefusedToken, listOwnResets, listSecurityEvents, logRefusedPermission } from "./security-events.js";
 import { ANY_REPORT, reportQuestion, runReport } from "./reports.js";
 import { savePurchasingSettings } from "./commands.js";
 import { LISTS, readAuditLog, readProposalNames, readTrialBalance, readWorkspace, RECORDS, WORKSPACE_READ_PERMISSIONS } from "./pages.js";
@@ -58,6 +60,8 @@ export interface OzenoAppOptions {
   readonly publicOrigin?: string;
   /** Defaults to true. False only for plain-HTTP local use (OZENO_INSECURE_COOKIES). */
   readonly secureCookies?: boolean;
+  /** How many proxies in front may be believed about the caller's address (OZENO_TRUSTED_PROXIES). Defaults to 0. */
+  readonly trustedProxies?: number;
   /** Receives one JSON line per unexpected failure. Defaults to stderr. */
   readonly log?: Log;
   /** Demo mode, for the public demo site only (specs/demo-site.spec.md). Left out, none of it exists. */
@@ -94,8 +98,17 @@ const AGENT_ROUTES: readonly (readonly [method: string, path: RegExp])[] = [
   ["POST", /^\/api\/v1\/proposals\/[^/]+\/withdraw$/],
 ];
 
-/** `session` and `token` are set for a signed-in person, `agent` for an agent's token, never both. */
-type Variables = { session: SessionUser; token: string; agent?: AgentIdentity; requestId: string };
+/** A refused permission, recorded once the answer is made. */
+interface Refusal {
+  readonly permissions: readonly string[];
+  readonly route: string;
+}
+
+/**
+ * `session` and `token` are set for a signed-in person, `agent` for an agent's token, never both. `context`
+ * is the company the request works in, once it is known.
+ */
+type Variables = { session: SessionUser; token: string; agent?: AgentIdentity; requestId: string; context?: AuthorizedContext; refusal?: Refusal };
 export type AppVariables = Variables;
 type AppContext = Context<{ Variables: Variables }>;
 
@@ -177,7 +190,9 @@ function companyContext(c: AppContext): AuthorizedContext | Response {
   if (membership === undefined) {
     return c.json({ error: "Not a member of this company" }, 403);
   }
-  return authorizedFor(session, membership);
+  const context = authorizedFor(session, membership);
+  c.set("context", context);
+  return context;
 }
 
 function authorizedFor(session: SessionUser, membership: SessionMembership): AuthorizedContext {
@@ -190,6 +205,12 @@ function authorizedFor(session: SessionUser, membership: SessionMembership): Aut
   };
 }
 
+/** "1 second", "40 seconds", "3 minutes": never less than there is to wait. */
+function inTime(seconds: number): string {
+  const [count, unit] = seconds < 60 ? [seconds, "second"] : [Math.ceil(seconds / 60), "minute"];
+  return `${count} ${unit}${count === 1 ? "" : "s"}`;
+}
+
 function sessionCookieOptions(secure: boolean) {
   return { httpOnly: true, sameSite: "Strict" as const, path: "/", maxAge: SESSION_MAX_AGE_SECONDS, secure };
 }
@@ -200,8 +221,36 @@ export function createOzenoApp(options: OzenoAppOptions): { readonly app: Hono<{
   const { pool } = options;
   const log: Log = options.log ?? console.error;
 
-  /** The response for an error. Unexpected ones are logged under the request id the caller also gets. */
-  function failed(c: AppContext, err: unknown, tool?: string): Response {
+  const callerFor = (c: AppContext): Caller => callerOf(c, options.trustedProxies ?? 0);
+
+  /** Writes one security event. The answer stays what it was when that fails; the failure is logged. */
+  async function recorded(c: AppContext, event: string, write: () => Promise<void>): Promise<void> {
+    try {
+      await write();
+    } catch (err) {
+      logFailure(log, { requestId: c.get("requestId"), event: `${event} not recorded` }, err);
+    }
+  }
+
+  const tokenRefused = (c: AppContext): Promise<void> => recorded(c, "refused agent token", () => countRefusedToken(pool, callerFor(c)));
+
+  function permissionRefused(c: AppContext, permissions: readonly string[], route: string): Promise<void> {
+    const context = c.get("agent")?.context ?? c.get("context");
+    return context === undefined
+      ? Promise.resolve()
+      : recorded(c, "refused permission", () => logRefusedPermission(pool, callerFor(c), { context, token: c.get("token"), permissions, route }));
+  }
+
+  /** The response for an error. A refused permission is recorded before the response leaves. */
+  function failed(c: AppContext, err: unknown): Response {
+    if (err instanceof PermissionDeniedError) {
+      c.set("refusal", { permissions: err.permissions, route: `${c.req.method} ${routePath(c)}` });
+    }
+    return responseFor(c, err);
+  }
+
+  /** Unexpected errors are logged under the request id the caller also gets. */
+  function responseFor(c: AppContext, err: unknown, tool?: string): Response {
     return mapDomainError(c, err, (reported) => {
       const requestId = c.get("requestId");
       // The route pattern, not the path: a path can carry record ids.
@@ -212,7 +261,10 @@ export function createOzenoApp(options: OzenoAppOptions): { readonly app: Hono<{
 
   /** The same answer in words, for a tool call. Input errors name the field. */
   async function explain(c: AppContext, err: unknown, tool: string): Promise<string> {
-    const { error, field, details, requestId } = (await failed(c, err, tool).json()) as {
+    if (err instanceof PermissionDeniedError) {
+      await permissionRefused(c, err.permissions, tool);
+    }
+    const { error, field, details, requestId } = (await responseFor(c, err, tool).json()) as {
       readonly error: string;
       readonly field?: string;
       readonly details?: readonly { readonly path: readonly (string | number)[]; readonly message: string }[];
@@ -237,10 +289,14 @@ export function createOzenoApp(options: OzenoAppOptions): { readonly app: Hono<{
         });
   const publicRoutes = site === undefined ? PUBLIC_ROUTES : new Set([...PUBLIC_ROUTES, ...site.publicRoutes]);
 
-  app.use("*", async (c, next) => {
+  app.use("*", async (c: AppContext, next) => {
     const requestId = randomUUID();
     c.set("requestId", requestId);
     await next();
+    const refusal = c.get("refusal");
+    if (refusal !== undefined) {
+      await permissionRefused(c, refusal.permissions, refusal.route);
+    }
     c.header("X-Request-Id", requestId);
   });
   if (site !== undefined) {
@@ -298,8 +354,12 @@ export function createOzenoApp(options: OzenoAppOptions): { readonly app: Hono<{
       }
       const agent = token === undefined ? undefined : await agentByToken(pool, token);
       if (agent === undefined) {
+        if (token !== undefined) {
+          await tokenRefused(c);
+        }
         return c.json({ error: "Agent token refused" }, 401, { "WWW-Authenticate": "Bearer" });
       }
+      c.set("agent", agent);
       if (c.req.method === "POST" && !isJsonContentType(c.req.header("content-type"))) {
         return c.json({ error: "Request content type refused" }, 403);
       }
@@ -307,7 +367,7 @@ export function createOzenoApp(options: OzenoAppOptions): { readonly app: Hono<{
       if (refusal !== undefined) {
         return refusal;
       }
-      return await answerMcp(c.req.raw, agent, { pool, explain: (error, tool) => explain(c, error, tool), assertText: assertNoNul, ...(site === undefined ? {} : { around: site.aroundMcp }) });
+      return await answerMcp(c.req.raw, agent, { pool, explain: (error, tool) => explain(c, error, tool), refused: (permissions, tool) => permissionRefused(c, permissions, tool), assertText: assertNoNul, ...(site === undefined ? {} : { around: site.aroundMcp }) });
     } catch (err) {
       return failed(c, err);
     }
@@ -331,10 +391,19 @@ export function createOzenoApp(options: OzenoAppOptions): { readonly app: Hono<{
     }
     const agent = await agentByToken(pool, token);
     if (agent === undefined) {
+      await tokenRefused(c);
       return c.json({ error: "Agent token refused" }, 401);
     }
     if (!AGENT_ROUTES.some(([method, path]) => method === c.req.method && path.test(c.req.path))) {
-      return site?.countAgentRead(c, agent) ?? c.json({ error: "Not allowed for an agent" }, 403);
+      const limited = site?.countAgentRead(c, agent);
+      if (limited !== undefined) {
+        return limited;
+      }
+      c.set("agent", agent);
+      // The pattern of the route it asked for, which this middleware answers in place of.
+      const asked = matchedRoutes(c).findLast(({ path }) => !path.includes("*"))?.path ?? routePath(c);
+      c.set("refusal", { permissions: [], route: `${c.req.method} ${asked}` });
+      return c.json({ error: "Not allowed for an agent" }, 403);
     }
     c.set("agent", agent);
     return next();
@@ -388,9 +457,12 @@ export function createOzenoApp(options: OzenoAppOptions): { readonly app: Hono<{
   app.post("/api/v1/auth/login", async (c) => {
     try {
       const body = loginBody.parse(await readBody(c));
-      const token = await loginUser(pool, body.email, body.password);
+      const token = await signIn(pool, body.email, body.password, callerFor(c));
       if (token === undefined) {
         return c.json({ error: "Invalid email or password" }, 401);
+      }
+      if (typeof token !== "string") {
+        return c.json({ error: `Too many failed sign-ins. Try again in ${inTime(token.retryAfter)}` }, 429, { "Retry-After": String(token.retryAfter) });
       }
       setCookie(c, SESSION_COOKIE, token, sessionCookieOptions(secure));
       return c.json({ ok: true });
@@ -400,7 +472,7 @@ export function createOzenoApp(options: OzenoAppOptions): { readonly app: Hono<{
   });
 
   app.post("/api/v1/auth/logout", async (c) => {
-    await logoutSession(pool, c.get("token"));
+    await logoutSession(pool, c.get("token"), callerFor(c));
     deleteCookie(c, SESSION_COOKIE, { path: "/" });
     return c.json({ ok: true });
   });
@@ -422,7 +494,8 @@ export function createOzenoApp(options: OzenoAppOptions): { readonly app: Hono<{
           permissions: [...permissionsOf(membership.role)],
         });
       }
-      return c.json({ user: { id: session.userId, email: session.email }, memberships });
+      const resetNotices = (await listOwnResets(pool, c.get("token"))).filter((reset) => !reset.confirmed);
+      return c.json({ user: { id: session.userId, email: session.email }, memberships, resetNotices });
     } catch (err) {
       return failed(c, err);
     }
@@ -434,14 +507,28 @@ export function createOzenoApp(options: OzenoAppOptions): { readonly app: Hono<{
       const body = passwordChangeBody.parse(await readBody(c));
       assertNewPassword(body.newPassword);
       const session = c.get("session");
-      const changed = await changeOwnPassword(pool, c.get("token"), session.email, body.currentPassword, body.newPassword);
-      if (!changed) {
+      const outcome = await changeOwnPassword(pool, c.get("token"), session.email, body.currentPassword, body.newPassword, callerFor(c));
+      if (outcome === "signed_out") {
+        deleteCookie(c, SESSION_COOKIE, { path: "/" });
+        return c.json({ error: "Sign in required" }, 401);
+      }
+      if (outcome === "wrong") {
         return c.json({ error: "Current password is incorrect" }, 403);
       }
       return c.json({ ok: true });
     } catch (err) {
       return failed(c, err);
     }
+  });
+
+  /** Resets of the reader's own password that somebody else made. Confirming stops the notice and never shortens the list. */
+  app.get("/api/v1/auth/resets", async (c) => c.json({ resets: await listOwnResets(pool, c.get("token")) }));
+
+  const eventId = z.string().regex(/^[1-9][0-9]{0,17}$/);
+  const confirmBody = z.object({ upTo: eventId }).strict();
+  app.post("/api/v1/auth/resets/confirm", async (c) => {
+    await confirmOwnResets(pool, c.get("token"), confirmBody.parse(await readBody(c)).upTo);
+    return c.json({ ok: true });
   });
 
   /* ---- One-time links. Tokens travel in the body, never in a URL path or query. ---- */
@@ -469,11 +556,11 @@ export function createOzenoApp(options: OzenoAppOptions): { readonly app: Hono<{
       }
       if (info.hasAccount) {
         const session = getCookie(c, SESSION_COOKIE);
-        const accepted = session !== undefined && (await acceptAsSignedIn(pool, session, body.token));
+        const accepted = session !== undefined && (await acceptAsSignedIn(pool, session, body.token, callerFor(c)));
         return accepted ? c.json({ ok: true }) : c.json({ error: `Sign in as ${info.email} to accept` }, 401);
       }
       assertNewPassword(body.password);
-      const token = await acceptAsNewUser(pool, body.token, body.password);
+      const token = await acceptAsNewUser(pool, body.token, body.password, callerFor(c));
       if (token === undefined) {
         return c.json({ error: INVALID_LINK }, 404);
       }
@@ -488,7 +575,7 @@ export function createOzenoApp(options: OzenoAppOptions): { readonly app: Hono<{
     try {
       const body = resetBody.parse(await readBody(c));
       assertNewPassword(body.password);
-      const done = await redeemPasswordReset(pool, body.token, body.password);
+      const done = await redeemPasswordReset(pool, body.token, body.password, callerFor(c));
       return done ? c.json({ ok: true }) : c.json({ error: INVALID_LINK }, 404);
     } catch (err) {
       return failed(c, err);
@@ -536,7 +623,7 @@ export function createOzenoApp(options: OzenoAppOptions): { readonly app: Hono<{
         return ctx;
       }
       const body = inviteBody.parse(await readBody(c));
-      const token = await createInvitation(pool, c.get("token"), ctx, body.email, body.role);
+      const token = await createInvitation(pool, c.get("token"), ctx, body.email, body.role, callerFor(c));
       return c.json({ link: linkTo(c, "invite", token) }, 201);
     } catch (err) {
       return failed(c, err);
@@ -549,7 +636,7 @@ export function createOzenoApp(options: OzenoAppOptions): { readonly app: Hono<{
       if (ctx instanceof Response) {
         return ctx;
       }
-      const revoked = await revokeInvitation(pool, c.get("token"), ctx, c.req.param("id"));
+      const revoked = await revokeInvitation(pool, c.get("token"), ctx, c.req.param("id"), callerFor(c));
       return revoked ? c.json({ ok: true }) : c.json({ error: "Invitation not found" }, 404);
     } catch (err) {
       return failed(c, err);
@@ -564,7 +651,7 @@ export function createOzenoApp(options: OzenoAppOptions): { readonly app: Hono<{
       }
       const body = memberRole.parse(await readBody(c));
       const { role } = body;
-      const changed = await setMemberRole(pool, c.get("token"), ctx, c.req.param("userId"), role);
+      const changed = await setMemberRole(pool, c.get("token"), ctx, c.req.param("userId"), role, callerFor(c));
       return changed ? c.json({ ok: true }) : c.json({ error: "Member not found" }, 404);
     } catch (err) {
       return failed(c, err);
@@ -577,8 +664,19 @@ export function createOzenoApp(options: OzenoAppOptions): { readonly app: Hono<{
       if (ctx instanceof Response) {
         return ctx;
       }
-      const token = await createPasswordReset(pool, c.get("token"), ctx, c.req.param("userId"));
+      const token = await createPasswordReset(pool, c.get("token"), ctx, c.req.param("userId"), callerFor(c));
       return token === undefined ? c.json({ error: "Member not found" }, 404) : c.json({ link: linkTo(c, "reset", token) }, 201);
+    } catch (err) {
+      return failed(c, err);
+    }
+  });
+
+  /** One page of the company's security events, newest first. */
+  const eventsQuery = z.object({ before: eventId.optional(), limit: z.coerce.number().int().min(1).max(100).default(50) }).strict();
+  app.get("/api/v1/security-events", async (c) => {
+    try {
+      const ctx = memberContext(c);
+      return ctx instanceof Response ? ctx : c.json(await listSecurityEvents(pool, c.get("token"), ctx, eventsQuery.parse(c.req.query())));
     } catch (err) {
       return failed(c, err);
     }
@@ -728,7 +826,7 @@ const trailQuery = z
         return ctx;
       }
       const body = agentBody.parse(await readBody(c));
-      return c.json(await createAgent(pool, c.get("token"), ctx, body.name, body.permissions), 201);
+      return c.json(await createAgent(pool, c.get("token"), ctx, body.name, body.permissions, callerFor(c)), 201);
     } catch (err) {
       return failed(c, err);
     }
@@ -740,7 +838,7 @@ const trailQuery = z
       if (ctx instanceof Response) {
         return ctx;
       }
-      const revoked = await revokeAgent(pool, c.get("token"), ctx, c.req.param("id"));
+      const revoked = await revokeAgent(pool, c.get("token"), ctx, c.req.param("id"), callerFor(c));
       return revoked ? c.json({ ok: true }) : c.json({ error: "Agent not found" }, 404);
     } catch (err) {
       return failed(c, err);

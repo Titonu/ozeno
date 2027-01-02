@@ -228,6 +228,24 @@ code,
   overflow-wrap: anywhere;
 }
 
+.oz-resets {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-weight: 600;
+}
+
+/* A long list scrolls by itself, so that signing out stays within reach. */
+.oz-resets ul {
+  max-height: 120px;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  font-weight: 400;
+  list-style: none;
+}
+
 .oz-pref {
   display: flex;
   flex-direction: column;

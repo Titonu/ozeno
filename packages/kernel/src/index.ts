@@ -442,7 +442,8 @@ export class TenantIsolationError extends Error {
 }
 
 export class PermissionDeniedError extends Error {
-  constructor(message = "Permission denied") {
+  /** `permissions` is what was asked for, where it has a name. Security events record it. */
+  constructor(message = "Permission denied", readonly permissions: readonly string[] = []) {
     super(message);
     this.name = "PermissionDeniedError";
   }

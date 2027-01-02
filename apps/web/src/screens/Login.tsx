@@ -4,9 +4,9 @@ import { Button } from "../ui/Button";
 import { Field } from "../ui/Field";
 import { Notice } from "../ui/Notice";
 
-/** In demo mode the server refuses this form in words of its own. */
+/** The server has words of its own for a demo (403) and for a wait after wrong passwords (429). */
 export function signInError(err: unknown): string {
-  if (err instanceof ApiError && err.status === 403) {
+  if (err instanceof ApiError && (err.status === 403 || err.status === 429)) {
     return err.message;
   }
   return err instanceof ApiError && err.status === 401 ? "That email and password do not match. Check both and try again." : "Ozeno could not sign you in. Try again in a moment.";

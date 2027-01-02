@@ -393,15 +393,15 @@ describe("I-AUTH-05: sessions expire, log out, and revoke; failed logins lock th
     expect((await call(app, "/api/v1/auth/me", { cookie: absolute })).status).toBe(401);
   });
 
-  it("locks an email after five failures, refuses even the right password until recovery, then admits it", async () => {
+  it("makes an email wait after a failure, refuses even the right password until then, and then admits it", async () => {
     await createUser(test, "lock@hq.test", PASSWORD);
     await grant(test, (await test.owner.query<{ id: string }>("SELECT id FROM ozeno_auth.users WHERE email = 'lock@hq.test'")).rows[0]!.id, HQ.tenant, HQ.company, "viewer");
-    for (let attempt = 0; attempt < 5; attempt++) {
-      expect((await call(app, "/api/v1/auth/login", { method: "POST", body: { email: "lock@hq.test", password: "wrong wrong wrong" } })).status).toBe(401);
-    }
-    expect((await call(app, "/api/v1/auth/login", { method: "POST", body: { email: "lock@hq.test", password: PASSWORD } })).status).toBe(401);
-    await test.owner.query("UPDATE ozeno_auth.login_failures SET locked_until = now() - interval '1 minute' WHERE email = 'lock@hq.test'");
-    expect((await call(app, "/api/v1/auth/login", { method: "POST", body: { email: "lock@hq.test", password: PASSWORD } })).status).toBe(200);
+    const attempt = (password: string) => call(app, "/api/v1/auth/login", { method: "POST", body: { email: "lock@hq.test", password } });
+    expect((await attempt("wrong wrong wrong")).status).toBe(401);
+    await test.owner.query("UPDATE ozeno_auth.login_failures SET wait_until = now() + interval '1 minute' WHERE email_hash = ozeno_auth.wait_key('lock@hq.test')");
+    expect((await attempt(PASSWORD)).status).toBe(429);
+    await test.owner.query("UPDATE ozeno_auth.login_failures SET wait_until = now() WHERE email_hash = ozeno_auth.wait_key('lock@hq.test')");
+    expect((await attempt(PASSWORD)).status).toBe(200);
   }, 120_000);
 
   it("answers an unknown email and a wrong password with the same status and body", async () => {

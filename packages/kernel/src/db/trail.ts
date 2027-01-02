@@ -230,7 +230,7 @@ export async function removeNote(db: OzenoDb, ctx: AuthorizedContext, input: Rec
     throw new RecordNotFoundError("This note was not found");
   }
   if (note.authorId !== ctx.actorId && !input.mayRemoveAny) {
-    throw new PermissionDeniedError("Only the person who wrote a note can remove it");
+    throw new PermissionDeniedError("Only the person who wrote a note can remove it", ["notes:remove_any"]);
   }
   if (note.removedAt !== null) {
     return;

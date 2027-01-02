@@ -20,7 +20,7 @@ What Ozeno protects, who may attack it, and which controls answer. The ids lead 
 
 ### An outsider without an account
 
-- Guesses passwords, locks a person out, or floods sign-in: IDN-05 to IDN-08, IDN-15 to IDN-18.
+- Guesses passwords, keeps a person out, or floods sign-in or the security log: IDN-05 to IDN-08, IDN-15 to IDN-18, LOG-04.
 - Tricks a signed-in person's browser into a request: IDN-03, IDN-04, ACC-03, WEB-01, WEB-03.
 - Uses a stolen or guessed link: IDN-10 to IDN-12, IDN-19.
 - Uses a stolen session to guess the password behind it: IDN-14.
@@ -34,7 +34,7 @@ What Ozeno protects, who may attack it, and which controls answer. The ids lead 
 
 - Calls a route the screen hides, or reads a cost: ACC-01, ACC-02.
 - Posts an entry that does not balance, changes a posted one, or pays twice: LED-01, LED-02.
-- An owner takes over a member's account with a reset link: IDN-11. The register lists this as a gap.
+- An owner takes over a member's account with a reset link: IDN-11 shows it to the member afterwards. Nothing prevents it yet: IDN-19.
 - Approves the work of an agent they created themselves: ACC-04, ACC-05.
 
 ### An agent, or whoever holds its token

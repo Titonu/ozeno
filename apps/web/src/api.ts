@@ -1,6 +1,7 @@
 
 import type { PersonKey } from "./demo";
 import type { Page, PageRequest } from "./loading";
+import type { PasswordResetDto, SecurityEventDto } from "./security";
 import { changeUnderWay, changingSession, currentSession, following, MOST_TRIES, onItsWay, pause, secondsToWait, setFull } from "./traffic";
 
 export interface MoneyDto {
@@ -294,6 +295,8 @@ export interface MembershipDto {
 export interface MeResponse {
   readonly user: { readonly id: string; readonly email: string };
   readonly memberships: readonly MembershipDto[];
+  /** Resets of this person's password that somebody else made, and that they have not confirmed yet. */
+  readonly resetNotices: readonly PasswordResetDto[];
 }
 
 export interface MemberDto {
@@ -466,6 +469,8 @@ export function setScope(scope: Scope | undefined): void {
   activeScope = scope;
 }
 
+const LOGIN = "/api/v1/auth/login";
+
 /** What was asked as the last person is not sent as the next one. */
 const overtaken = () => new ApiError("The person changed before this was sent, so nothing was saved.", 409);
 
@@ -502,7 +507,8 @@ async function answered<T>(path: string, init: RequestInit | undefined, opens: b
   let res = await send();
   for (let tries = 1; tries < MOST_TRIES; tries += 1) {
     // A request that was told to wait was not begun, so sending it again does nothing twice.
-    const seconds = secondsToWait(res);
+    // A wait after a wrong password is for the person to know, and trying again by itself would count against them.
+    const seconds = path === LOGIN ? undefined : secondsToWait(res);
     if (seconds === undefined) {
       break;
     }
@@ -626,7 +632,7 @@ export function fetchBrief(today: string): Promise<BriefDto> {
 }
 
 export function login(email: string, password: string): Promise<unknown> {
-  return apiRequest("/api/v1/auth/login", { method: "POST", body: JSON.stringify({ email, password }) });
+  return apiRequest(LOGIN, { method: "POST", body: JSON.stringify({ email, password }) });
 }
 
 export function logout(): Promise<unknown> {
@@ -671,6 +677,19 @@ export function switchPerson(as: PersonKey): Promise<Changed> {
 
 export function fetchMe(): Promise<MeResponse> {
   return apiRequest<MeResponse>("/api/v1/auth/me");
+}
+
+/** Every reset of the last 400 days, newest first. */
+export async function fetchOwnResets(): Promise<readonly PasswordResetDto[]> {
+  return (await apiRequest<{ readonly resets: readonly PasswordResetDto[] }>("/api/v1/auth/resets")).resets;
+}
+
+export function confirmOwnResets(upTo: string): Promise<unknown> {
+  return apiRequest("/api/v1/auth/resets/confirm", { method: "POST", body: JSON.stringify({ upTo }) });
+}
+
+export function fetchSecurityEvents(_query: Readonly<Record<string, never>>, page: PageRequest): Promise<Page<SecurityEventDto>> {
+  return apiRequest(`/api/v1/security-events${queryString({ limit: page.limit, before: page.cursor })}`);
 }
 
 export function fetchMembers(): Promise<{ readonly members: readonly MemberDto[]; readonly invitations: readonly InvitationDto[] }> {

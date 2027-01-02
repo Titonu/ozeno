@@ -21,6 +21,9 @@ import { DemoSecretError, parseDemoSecret } from "./site/sandbox.js";
 const USAGE = `Usage:
   admin create-company --tenant <id> --company <id> --name <text> --currency <ISO> --scale <0-6> --email <owner email>
   admin reset-password --email <email>
+  admin prune-events
+  admin security-events [--email <email>] [--limit <rows, default 100>]
+  admin refusal-counts
   admin create-demo [--tenant <id>] [--company <id>] [--today <YYYY-MM-DD>] [--chapters <names, comma separated>]
   admin demo-pool [--keep <spares, default 20>] [--per-hour <builds, default 60>]
 
@@ -124,8 +127,9 @@ async function resetPasswordCommand(client: Pool, values: Record<string, string 
     );
     await pgClient.query("DELETE FROM ozeno_auth.sessions WHERE user_id = $1", [user.id]);
     await pgClient.query("DELETE FROM ozeno_auth.password_resets WHERE user_id = $1", [user.id]);
-    await pgClient.query("DELETE FROM ozeno_auth.login_failures WHERE email = $1", [email]);
-    await pgClient.query("INSERT INTO ozeno_auth.auth_events (action, email, actor_user_id) VALUES ('password_reset_admin', $1, $2)", [email, user.id]);
+    await pgClient.query("DELETE FROM ozeno_auth.login_failures WHERE email_hash = ozeno_auth.wait_key($1)", [email]);
+    // The member finds this on their account page.
+    await pgClient.query("SELECT ozeno_auth.log_account_event('password_reset_admin', $1, true)", [user.id]);
     await pgClient.query("COMMIT");
   } catch (error) {
     await pgClient.query("ROLLBACK").catch(() => undefined);
@@ -134,6 +138,31 @@ async function resetPasswordCommand(client: Pool, values: Record<string, string 
     pgClient.release();
   }
   stdout.write(`Password reset for ${email}; its sessions were revoked\n`);
+}
+
+/** Security events are kept for 400 days. The database refuses to delete a younger one. */
+async function pruneEventsCommand(client: Pool): Promise<void> {
+  const removed = await client.query("DELETE FROM ozeno_auth.auth_events WHERE at <= now() - interval '400 days'");
+  stdout.write(`Removed ${removed.rowCount ?? 0} security events older than 400 days\n`);
+}
+
+/** One JSON line per event, newest first, those of no company included: an owner does not see these in the app. */
+async function securityEventsCommand(client: Pool, values: Record<string, string | undefined>): Promise<void> {
+  const limit = wholeNumber(values["limit"], 100, 9_999);
+  if (limit === undefined) {
+    fail("Give --limit as a number from 1 to 9999");
+  }
+  const events = await client.query<{ line: string }>(
+    "SELECT to_jsonb(e)::text AS line FROM ozeno_auth.auth_events e WHERE $1::text IS NULL OR e.email = $1 ORDER BY e.seq DESC LIMIT $2",
+    [values["email"]?.trim().toLowerCase() ?? null, limit],
+  );
+  events.rows.forEach(({ line }) => stdout.write(`${line}\n`));
+}
+
+/** One JSON line per kind, address and hour, newest first. '*' stands for every address past the first 1,000. */
+async function refusalCountsCommand(client: Pool): Promise<void> {
+  const counts = await client.query<{ line: string }>("SELECT to_jsonb(r)::text AS line FROM ozeno_auth.refusal_counts r ORDER BY r.hour DESC, r.count DESC, r.kind, r.address LIMIT 9999");
+  counts.rows.forEach(({ line }) => stdout.write(`${line}\n`));
 }
 
 /** PT Kayu Raya (specs/demo-company.spec.md). The owner login creates the company and the cast; the rest runs on the application login. */
@@ -284,6 +313,7 @@ async function main(): Promise<void> {
       password: { type: "string" },
       today: { type: "string" },
       chapters: { type: "string" },
+      limit: { type: "string" },
       keep: { type: "string" },
       "per-hour": { type: "string" },
     },
@@ -298,6 +328,12 @@ async function main(): Promise<void> {
       await createCompanyCommand(pool, values);
     } else if (command === "reset-password") {
       await resetPasswordCommand(pool, values);
+    } else if (command === "prune-events") {
+      await pruneEventsCommand(pool);
+    } else if (command === "security-events") {
+      await securityEventsCommand(pool, values);
+    } else if (command === "refusal-counts") {
+      await refusalCountsCommand(pool);
     } else if (command === "create-demo") {
       await createDemoCommand(pool, values);
     } else if (command === "demo-pool") {

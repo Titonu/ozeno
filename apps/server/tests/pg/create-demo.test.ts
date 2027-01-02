@@ -133,6 +133,8 @@ describe("admin create-demo", () => {
     expect(wrong.stderr).toMatch(/does not sign sari@kayuraya\.example in/);
     expect([await count("parties", "kayu-raya-2"), await count("proposals", "kayu-raya-2")]).toEqual([25, 0]);
 
+    // The wait after a wrong password (specs/assurance.spec.md §6) is over.
+    await test.owner.query("UPDATE ozeno_auth.login_failures SET wait_until = now()");
     const right = createDemo(["--company", "kayu-raya-2", "--today", "2027-01-02"], `${PASSWORD}\n`);
     expect([right.status, right.stderr]).toEqual([0, ""]);
     expect(right.stdout.split("\n")[0]).toBe("Demo company demo/kayu-raya-2: already-present, and the assistant's chapter was added");

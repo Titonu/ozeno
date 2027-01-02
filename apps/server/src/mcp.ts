@@ -15,7 +15,7 @@ import {
   type Tool,
 } from "@modelcontextprotocol/server";
 import { z } from "zod";
-import { authorizedRead, TooManyProposalsError, type Action, type AuthorizedContext, type ProposalDetail } from "@ozeno/kernel/db";
+import { authorizedRead, PERMISSIONS, TooManyProposalsError, type Action, type AuthorizedContext, type ProposalDetail } from "@ozeno/kernel/db";
 import { proposalEngine } from "./actions.js";
 import type { AgentIdentity } from "./agents.js";
 import type { McpAround } from "./site/routes.js";
@@ -170,10 +170,18 @@ function toolsFor(ctx: AuthorizedContext): readonly McpTool[] {
   return [...reading, ...proposing, ...FOLLOW_UPS];
 }
 
+/** What a tool needs, or undefined when there is no such tool. */
+function permissionsOfTool(ctx: AuthorizedContext, name: string): readonly string[] | undefined {
+  const everything = { ...ctx, permissions: new Set(PERMISSIONS) };
+  return READS.find((read) => read.name === name)?.permissions ?? proposalEngine.actionsFor(everything).find((action) => action.name === name)?.permissions;
+}
+
 export interface McpOptions {
   readonly pool: Pool;
   /** The words for an error, as people get them. It also logs what an operator should see. */
   readonly explain: (error: unknown, tool: string) => Promise<string>;
+  /** Records that the agent called a tool it may not use. */
+  readonly refused: (permissions: readonly string[], tool: string) => Promise<void>;
   /** Throws when a text in the value cannot be stored. */
   readonly assertText: (value: unknown) => void;
   /** Runs a tool call inside the limits of the public demo site, where there are any. */
@@ -206,7 +214,7 @@ async function limited<T>(pool: Pool, agentId: string, work: () => Promise<T>): 
 }
 
 /** Answers one MCP request from an agent, in one JSON body. There is no session: each request stands alone. */
-export async function answerMcp(request: Request, agent: AgentIdentity, { pool, explain, assertText, around }: McpOptions): Promise<Response> {
+export async function answerMcp(request: Request, agent: AgentIdentity, { pool, explain, refused, assertText, around }: McpOptions): Promise<Response> {
   if (request.method !== "POST") {
     return Response.json({ error: "Only POST is served here" }, { status: 405, headers: { allow: "POST" } });
   }
@@ -221,6 +229,10 @@ export async function answerMcp(request: Request, agent: AgentIdentity, { pool, 
           await around?.(agent, true, () => Promise.resolve());
         } catch (error) {
           return answer(await explain(error, "unknown"), true);
+        }
+        const asked = permissionsOfTool(agent.context, params.name);
+        if (asked !== undefined) {
+          await refused(asked, params.name);
         }
         // The same words whether the tool does not exist or this agent may not use it.
         throw new ProtocolError(ProtocolErrorCode.InvalidParams, "Unknown tool");

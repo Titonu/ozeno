@@ -2,7 +2,7 @@ import { useState } from "react";
 import type { Loaded } from "../loading";
 import { useLoaded } from "../useLoading";
 import { formatBps } from "@ozeno/zenui";
-import { fetchPurchasingLimits, newId, runAction, savePurchasingLimits, type AccountDto, type FiscalPeriodDto, type PurchasingLimitsDto, type WorkspaceDto } from "../api";
+import { fetchPurchasingLimits, fetchSecurityEvents, newId, runAction, savePurchasingLimits, type AccountDto, type FiscalPeriodDto, type PurchasingLimitsDto, type WorkspaceDto } from "../api";
 import { dayAfter, periodName } from "../dates";
 import { errorText, UNREACHABLE } from "../errors";
 import { bpsToPercent, percentToBps } from "../percent";
@@ -13,6 +13,7 @@ import { Field } from "../ui/Field";
 import { FormPage } from "../ui/FormPage";
 import { LedgerTable } from "../ui/LedgerTable";
 import { Notice } from "../ui/Notice";
+import { SecurityEvents } from "./SecurityEvents";
 import { DefaultAccountsForm, OpeningInvoiceForm, OpeningStockForm } from "./OpeningForms";
 import { ActiveField, activeWord, changedFields, type MovedProps, type ScreenProps } from "./shared";
 
@@ -25,7 +26,7 @@ type Page =
 
 const ACCOUNT_TYPES = ["asset", "liability", "equity", "revenue", "expense"] as const;
 
-/** Accounts and periods, and for the owner the limits supplier bills are checked against. */
+/** Accounts and periods, and for the owner the limits supplier bills are checked against and the security events. */
 export function Settings({ workspace, version, can, onSaved }: MovedProps) {
   const [page, setPage] = useState<Page | null>(null);
   const close = () => setPage(null);
@@ -34,11 +35,14 @@ export function Settings({ workspace, version, can, onSaved }: MovedProps) {
   const tooManyPeriods = workspace.tooLong.includes("fiscalPeriods");
   const data = { ...workspace, accounts: workspace.accounts ?? [], fiscalPeriods: workspace.fiscalPeriods ?? [] };
 
+  // Sign-ins are worth a look before setup too.
+  const events = can("members:manage") && <SecurityEvents read={fetchSecurityEvents} version={version} />;
   if (workspace.needsSetup) {
     return (
       <>
         <h1 className="oz-title">Settings</h1>
         <Notice state="attention" title="This company is not set up yet" detail={can("company:configure") ? "Open Today to set it up." : "Its owner has to finish setup first."} />
+        {events}
       </>
     );
   }
@@ -193,6 +197,7 @@ export function Settings({ workspace, version, can, onSaved }: MovedProps) {
         )}
       </section>
       {can("company:configure") && <Limits version={version} onChange={(limits) => setPage({ kind: "limits", limits })} />}
+      {events}
     </>
   );
 }

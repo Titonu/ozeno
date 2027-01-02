@@ -2,6 +2,7 @@
 
 > **Status:** Frozen (Human Gate #1 — 2027-01-02) • **Packages:** `packages/kernel`, `modules/*`, `apps/server`, `apps/web` (`AGPLv3`)
 > **Depends On:** [foundation](./foundation.spec.md), [identity](./identity.spec.md). **Blocks:** [proposals](./proposals.spec.md)
+> **Amended by [assurance](./assurance.spec.md) sections 7 and 11 (2027-01-02):** a refused permission adds a security event.
 
 ## 1. Problem (tested against PostgreSQL)
 
@@ -46,6 +47,7 @@
 
 - A dropped idle database connection is logged and no longer stops the server.
 - Every `500` logs one line: request id, route, error name, SQLSTATE and stack. Request bodies, cookies, tokens and PostgreSQL's row details are never logged. The response carries the request id.
+- A refused permission (`403`) writes no log line. It adds one security event with the person or agent, the permission and the route or tool, at most once a minute for the same three in one company, and never the input.
 - A NUL character in any text input gets `400`.
 
 ## 7. Web

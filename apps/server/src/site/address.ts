@@ -1,9 +1,9 @@
 import { isIP } from "node:net";
 
 /**
- * Whose request this is, for the limits of the public demo site (specs/demo-site.spec.md §9). The
- * address is the connection's own. `X-Forwarded-For` is read only as far as the count of trusted
- * proxies allows, from the right, so a caller cannot choose their own.
+ * Whose request this is, for the sign-in limits (specs/assurance.spec.md §6) and the limits of the public
+ * demo site (specs/demo-site.spec.md §9). The address is the connection's own. `X-Forwarded-For` is read
+ * only as far as the count of trusted proxies allows, from the right, so a caller cannot choose their own.
  */
 
 /** Every caller whose address cannot be read shares this one. */

@@ -53,7 +53,7 @@ const commandsFor = (kind: ChainKind): { readonly add: AddNote; readonly remove:
     privateFields: ["body"],
     async run(db, ctx, input) {
       if (!mayWriteNotes(ctx)) {
-        throw new PermissionDeniedError("Your role can read notes, and cannot write them");
+        throw new PermissionDeniedError("Your role can read notes, and cannot write them", ["notes:write"]);
       }
       await requireRecord(db, ctx, kind, input.recordId);
       return addNote(db, ctx, { entity: kind, recordId: input.recordId, id: input.id, body: input.body });

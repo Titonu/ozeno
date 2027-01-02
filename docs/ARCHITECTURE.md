@@ -8,7 +8,7 @@
 | :--- | :--- |
 | PostgreSQL ledger, triggers, RLS, numbering, audit hash chain | Built (`packages/kernel/migrations/0001`–`0004`) |
 | Accounting, CRM, inventory, purchasing module logic | Built: pure TypeScript functions plus PostgreSQL command layers (`modules/*/src/pg`) |
-| Sign-in: local accounts (scrypt), sessions, lockout, roles and enforced permissions, invitation and reset links | Built (`0005_identity.sql`, `apps/server/src/auth.ts`, `permissions.ts`) |
+| Sign-in: local accounts (scrypt), sessions, sign-in limits, security events, roles and enforced permissions, invitation and reset links | Built (`0005_identity.sql`, `0019_sign_in_limits.sql`, `apps/server/src/auth.ts`, `permissions.ts`) |
 | HTTP API (`Hono`): workspace, paged lists and records, one route for every action, health | Built (`apps/server/src/app.ts`) |
 | Web app (`Vite` + `React 19`) | Built: setup, contacts, products, accounts, periods, deals, orders, deliveries, stock write-offs, bills, payments, journal entries, opening balances, approvals |
 | Demo company | Built (`admin create-demo`, `apps/server/src/demo/`, [`docs/demo.md`](./demo.md)) |
@@ -25,7 +25,7 @@
 | Autopilot governance, SSO, two-factor, email delivery | Planned |
 | Drizzle-generated migrations | Not used: migrations are hand-written SQL; Drizzle is the query layer |
 
-**Security:** sign-in and role permissions are built. Not built: SSO, two-factor sign-in, email password reset, custom roles, and rate limiting beyond a per-email lockout. Serve it over HTTPS and review it before any public exposure.
+**Security:** sign-in and role permissions are built. Not built: SSO, two-factor sign-in, email password reset, custom roles, and rate limits other than those on sign-in. Serve it over HTTPS and review it before any public exposure.
 
 ---
 

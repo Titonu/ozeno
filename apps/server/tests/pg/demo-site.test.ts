@@ -388,13 +388,12 @@ describe("coming in", () => {
   });
 
   it("SITE-05: an error after the new session opened hands out no cookie", async () => {
-    const query = test.app.query.bind(test.app) as (...args: unknown[]) => unknown;
-    const spy = vi.spyOn(test.app, "query").mockImplementation(((...args: unknown[]) => (String(args[0]).includes("ozeno_auth.logout") ? Promise.reject(new Error("no connection")) : query(...args))));
+    await test.owner.query("ALTER FUNCTION ozeno_auth.logout(bytea) RENAME TO logout_away");
     try {
       const res = await ask(site, "/api/v1/demo/switch", { method: "POST", body: { as: "budi" }, cookie: first.cookie });
       expect([res.status >= 500, res.headers.get("set-cookie")]).toEqual([true, null]);
     } finally {
-      spy.mockRestore();
+      await test.owner.query("ALTER FUNCTION ozeno_auth.logout_away(bytea) RENAME TO logout");
     }
     expect((await who(first.cookie))?.email).toBe(sandboxEmail("sari", first.sandbox));
     // The session nobody holds.
