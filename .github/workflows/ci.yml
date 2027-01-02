@@ -142,3 +142,14 @@ jobs:
       # back up, wipe, restore, and sign in again.
       - name: Follow the guide
         run: ./scripts/self-hosting-smoke.sh
+
+  demo-site:
+    name: Demo site
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      # Starts the public demo site, lets a visitor in, and resets it, also with a volume that cannot be removed.
+      - name: Start, visit and reset the demo site
+        run: ./scripts/demo-site-smoke.sh

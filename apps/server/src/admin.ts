@@ -252,6 +252,8 @@ async function demoPoolCommand(owner: Pool, values: Record<string, string | unde
     stdout.write(
       result.outcome === "busy"
         ? "Another run is building. Nothing was done.\n"
+        : result.outcome === "day-over"
+          ? `Demo pool: stopped at midnight UTC, ${result.built} built in this run\n`
         : `Demo pool: ${result.spares} ready, ${result.built} built in this run${result.outcome === "ceiling" ? `, stopped by the limit of ${perHour} an hour` : ""}\n`,
     );
   } catch (error) {

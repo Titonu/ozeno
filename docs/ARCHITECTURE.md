@@ -12,6 +12,7 @@
 | HTTP API (`Hono`): workspace, paged lists and records, one route for every action, health | Built (`apps/server/src/app.ts`) |
 | Web app (`Vite` + `React 19`) | Built: setup, contacts, products, accounts, periods, deals, orders, deliveries, stock write-offs, bills, payments, journal entries, opening balances, approvals |
 | Demo company | Built (`admin create-demo`, `apps/server/src/demo/`, [`docs/demo.md`](./demo.md)) |
+| Public demo site | Built (`docker-compose.demo.yml`, `apps/server/src/site/`, [`docs/demo-site.md`](./demo-site.md)). Off in every installation that does not set `OZENO_DEMO_SECRET` |
 | Typed RPC and OpenAPI (`oRPC`) | Planned |
 | MCP server at `/mcp`: paged reads, one tool per action an agent may propose, and its own proposals | Built (`apps/server/src/mcp.ts`, `apps/server/src/reads.ts`, `specs/mcp-server.spec.md`) |
 | Daily brief: figures and checks added up in PostgreSQL on each request, for the Today page and over MCP | Built (`modules/pulse`, `apps/server/src/brief.ts`, `specs/pulse-slice2.spec.md`, low stock from `specs/reorder-rules.spec.md`) |
