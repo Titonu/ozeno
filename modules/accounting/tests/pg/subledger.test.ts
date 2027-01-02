@@ -19,6 +19,7 @@ import {
   reconcileDirectCommand,
   reconcileToInvoicesCommand,
   reverseForeignSettlementCommand,
+  reversePaymentCommand,
   saveExchangeRate,
   settleForeignInvoiceCommand,
   unreconcileCommand,
@@ -699,6 +700,26 @@ describe("I-FND-01 raw SQL as ozeno_app cannot break subledger invariants", () =
     ).rejects.toThrow(/Invalid void of invoice/);
   });
 
+  it("I-VOID-03: refuses a void dated before a payment was reversed", async () => {
+    const ctx = await freshCompany(test);
+    const invoice = await postedCustomer(ctx, 27750n);
+    await tx(test, ctx, (db) => applyPaymentCommand(db, ctx, { invoiceId: invoice.id, paymentId: "pay-raw", amount: usd(1000n), paymentDate: "2026-03-05", cashAccountId: ACCOUNTS.bank }));
+    await tx(test, ctx, (db) => reversePaymentCommand(db, ctx, { paymentId: "pay-raw", reversalDate: "2026-03-20" }));
+    const voidOn = (date: string) =>
+      rawTx(test, ctx, async (client) => {
+        await rawEntry(client, ctx, "je-void-raw", date, "invoice", invoice.id, invoice.postedEntryId);
+        await rawLine(client, ctx, "je-void-raw", 1, { account: ACCOUNTS.revenue, debit: "277.50" });
+        await rawLine(client, ctx, "je-void-raw", 2, { account: ACCOUNTS.ar, party: PARTIES.customer, credit: "277.50" });
+        await client.query(
+          "UPDATE ozeno.invoices SET status = 'voided', voided_on = $2, reversal_entry_id = 'je-void-raw' WHERE id = $1",
+          [invoice.id, date],
+        );
+      });
+    await expect(voidOn("2026-03-19")).rejects.toMatchObject({ code: "23514", message: expect.stringMatching(/cannot be voided before its payment was reversed/) as unknown });
+    await voidOn("2026-03-20");
+    expect((await tx(test, ctx, (db) => loadInvoice(db, ctx, invoice.id)))?.status).toBe("voided");
+  });
+
   it("refuses altering a bank line's amount, linking it to an entry that moves another amount, and unlinking without reversing", async () => {
     const ctx = await freshCompany(test);
     const imported = await tx(test, ctx, (db) =>
@@ -744,6 +765,69 @@ describe("I-FND-01 raw SQL as ozeno_app cannot break subledger invariants", () =
       return result.rowCount;
     });
     expect(seen).toBe(0);
+  });
+});
+
+describe("I-VOID-02: a document is voided on or after its latest payment reversal", () => {
+  async function expectVoidFrom(ctx: SecurityContext, invoiceId: string, dayBefore: string, sameDay: string): Promise<void> {
+    const state = async () => ({
+      invoice: await tx(test, ctx, (db) => loadInvoice(db, ctx, invoiceId)),
+      audit: await tx(test, ctx, (db) => loadAuditChain(db, ctx)),
+      entries: await rawTx(test, ctx, async (client) => (await client.query<{ id: string }>("SELECT id FROM ozeno.journal_entries ORDER BY id")).rows),
+    });
+    const before = await state();
+    const early = tx(test, ctx, (db) => voidInvoiceCommand(db, ctx, { invoiceId, reversalDate: dayBefore }));
+    await expect(early).rejects.toThrow(new InvalidInvoiceError(`Its payment was reversed on ${sameDay}, so it cannot be voided on ${dayBefore}`));
+    expect(await state()).toEqual(before);
+    const voided = await tx(test, ctx, (db) => voidInvoiceCommand(db, ctx, { invoiceId, reversalDate: sameDay }));
+    expect(voided).toMatchObject({ status: "voided", voidedOn: sameDay });
+  }
+
+  it("with two payments, the later reversal entered first", async () => {
+    const ctx = await freshCompany(test);
+    const invoice = await postedCustomer(ctx, 10000n);
+    for (const paymentId of ["pay-1", "pay-2"]) {
+      await tx(test, ctx, (db) => applyPaymentCommand(db, ctx, { invoiceId: invoice.id, paymentId, amount: usd(2500n), paymentDate: "2026-03-05", cashAccountId: ACCOUNTS.bank }));
+    }
+    await tx(test, ctx, (db) => reversePaymentCommand(db, ctx, { paymentId: "pay-1", reversalDate: "2026-03-20" }));
+    await tx(test, ctx, (db) => reversePaymentCommand(db, ctx, { paymentId: "pay-2", reversalDate: "2026-03-10" }));
+    await expectVoidFrom(ctx, invoice.id, "2026-03-19", "2026-03-20");
+  });
+
+  it("with a bill that was paid through a matched bank line", async () => {
+    const ctx = await freshCompany(test);
+    const draft = await tx(test, ctx, (db) =>
+      createDraftInvoice(db, ctx, { direction: "vendor_bill", partyId: PARTIES.vendor, currency: USD, scale: 2, issueDate: "2026-03-01", lines: [line("Rent", "1", 10000n)] }),
+    );
+    await tx(test, ctx, (db) => postInvoiceCommand(db, ctx, { invoiceId: draft.id, postingDate: "2026-03-02" }));
+    const imported = await tx(test, ctx, (db) =>
+      importBankStatementCommand(db, ctx, {
+        statementId: "stmt-void",
+        bankAccountId: ACCOUNTS.bank,
+        currency: USD,
+        scale: 2,
+        openingBalance: usd(10000n),
+        closingBalance: usd(0n),
+        lines: [{ txDate: "2026-03-05", amount: usd(-10000n), reference: "RENT", counterparty: "Vendor One" }],
+      }),
+    );
+    const bankLineId = imported.lines[0]!.id;
+    await tx(test, ctx, (db) => reconcileToInvoicesCommand(db, ctx, { bankLineId, allocations: [{ invoiceId: draft.id, amount: usd(10000n) }] }));
+    await tx(test, ctx, (db) => unreconcileCommand(db, ctx, { bankLineId, reversalDate: "2026-03-20" }));
+    await expectVoidFrom(ctx, draft.id, "2026-03-19", "2026-03-20");
+  });
+
+  it("with a foreign invoice", async () => {
+    const ctx = await freshCompany(test);
+    const draft = await tx(test, ctx, (db) =>
+      createDraftInvoice(db, ctx, { direction: "customer_invoice", partyId: PARTIES.otherCustomer, currency: EUR, scale: 2, issueDate: "2026-02-10", lines: [line("Export licence", "1", 100000n, 0, EUR)] }),
+    );
+    await tx(test, ctx, (db) => postForeignInvoiceCommand(db, ctx, { invoiceId: draft.id, bookingRateId: "eur-usd-feb" }));
+    const settled = await tx(test, ctx, (db) =>
+      settleForeignInvoiceCommand(db, ctx, { invoiceId: draft.id, amount: eur(40000n), rateId: "eur-usd-mar", settlementDate: "2026-03-10", cashAccountId: ACCOUNTS.bank }),
+    );
+    await tx(test, ctx, (db) => reverseForeignSettlementCommand(db, ctx, { invoiceId: draft.id, entryId: settled.settlement.entryId, reversalDate: "2026-03-20" }));
+    await expectVoidFrom(ctx, draft.id, "2026-03-19", "2026-03-20");
   });
 });
 
