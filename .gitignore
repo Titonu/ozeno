@@ -19,6 +19,10 @@ coverage/
 *.p12
 secrets/
 
+# Backups made with the commands of docs/self-hosting.md
+ozeno-backup.dump
+ozeno-audit-head.jsonl
+
 # Local Private Agent Rules (Founder / Machine-Specific)
 .agents/rules/founder-*.md
 .agents/local/

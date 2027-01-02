@@ -66,10 +66,7 @@ export function registerStaticRoutes<E extends Env>(app: Hono<E>, staticDir: str
           return null;
         }
         if (realFile !== realRoot && !realFile.startsWith(rootPrefix)) {
-          return new Response("Forbidden", {
-            status: 403,
-            headers: { "x-content-type-options": "nosniff" },
-          });
+          return new Response("Forbidden", { status: 403 });
         }
         try {
           const info = await stat(realFile);
@@ -88,7 +85,6 @@ export function registerStaticRoutes<E extends Env>(app: Hono<E>, staticDir: str
             headers: {
               "content-type": contentType,
               "cache-control": cacheControl,
-              "x-content-type-options": "nosniff",
             },
           });
         } catch {

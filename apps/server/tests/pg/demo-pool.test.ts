@@ -1,5 +1,5 @@
 import { spawn, spawnSync } from "node:child_process";
-import { createServer, type AddressInfo } from "node:net";
+import { connect, createServer, type AddressInfo } from "node:net";
 import { env } from "node:process";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -11,7 +11,7 @@ const file = (path: string): string => fileURLToPath(new URL(path, import.meta.u
 const TSX = file("../../node_modules/.bin/tsx");
 const SECRET = "5e".repeat(32);
 type Settings = Readonly<Record<string, string | undefined>>;
-const NONE: Settings = { DATABASE_OWNER_URL: undefined, DATABASE_URL: undefined, OZENO_DEMO_SECRET: undefined, OZENO_TRUSTED_PROXIES: undefined };
+const NONE: Settings = { DATABASE_OWNER_URL: undefined, DATABASE_URL: undefined, OZENO_DEMO_SECRET: undefined, OZENO_TRUSTED_PROXIES: undefined, OZENO_PUBLIC_ORIGIN: undefined, OZENO_ALLOWED_HOSTS: undefined };
 
 let test: TestDatabase;
 let ownerUrl: string;
@@ -80,6 +80,14 @@ describe("admin demo-pool", () => {
   }, 120_000);
 });
 
+/** Sends these bytes and returns the whole answer. `fetch` would put the address and the host right first. */
+const raw = (to: number, bytes: string): Promise<string> =>
+  new Promise((resolve, reject) => {
+    let text = "";
+    const socket = connect(to, "127.0.0.1", () => socket.write(bytes));
+    socket.setEncoding("utf8").on("data", (part: string) => (text += part)).on("end", () => resolve(text)).on("error", reject);
+  });
+
 describe("the server's start", () => {
   let port: string;
   beforeAll(async () => {
@@ -93,6 +101,7 @@ describe("the server's start", () => {
   const start = (settings: Settings) => run("../../src/main.ts", [], { DATABASE_URL: appUrl, PORT: port, STATIC_DIR: undefined, ...settings }, 6_000);
   const SERVES = "server listening on";
   const ON = "Demo mode is on";
+  const NO_ORIGIN = "OZENO_PUBLIC_ORIGIN is not set";
 
   it("SITE-07: refuses a short secret, and with or without demo mode a proxy count that is no number", () => {
     const short = start({ OZENO_DEMO_SECRET: SECRET.slice(2) });
@@ -103,22 +112,40 @@ describe("the server's start", () => {
     }
   }, 60_000);
 
+  it("I-ASR-04: refuses a public address or host names it cannot read", () => {
+    for (const [settings, name] of [[{ OZENO_PUBLIC_ORIGIN: "erp.example.test" }, "OZENO_PUBLIC_ORIGIN must be"], [{ OZENO_ALLOWED_HOSTS: "http://ozeno" }, "OZENO_ALLOWED_HOSTS must be"]] as const) {
+      const refused = start(settings);
+      expect([refused.status, refused.text.includes(name), refused.text.includes(SERVES)]).toEqual([1, true, false]);
+    }
+  }, 60_000);
+
   it("SITE-07: an empty secret leaves demo mode off, and the server says when sign-ins have no limit per address", () => {
     for (const settings of [{ OZENO_DEMO_SECRET: "", OZENO_TRUSTED_PROXIES: "" }, { OZENO_TRUSTED_PROXIES: "1" }]) {
       const { text } = start(settings);
+      // One warning when nobody said which address people open.
+      expect(text.split(NO_ORIGIN)).toHaveLength(2);
       expect([text.includes(SERVES), text.includes(ON), text.includes("have no limit per address")]).toEqual([true, false, settings.OZENO_TRUSTED_PROXIES === ""]);
     }
-    const on = start({ OZENO_DEMO_SECRET: SECRET, OZENO_TRUSTED_PROXIES: "" });
+    const on = start({ OZENO_DEMO_SECRET: SECRET, OZENO_TRUSTED_PROXIES: "", OZENO_PUBLIC_ORIGIN: "https://demo.example.test" });
+    expect(on.text.includes(NO_ORIGIN)).toBe(false);
     expect([on.text.includes(SERVES), on.text.includes(ON), on.text.includes(SECRET)]).toEqual([true, true, false]);
   }, 60_000);
 
-  it("I-ASR-06: counts a sign-in under the address the trusted proxy names", async () => {
+  it("I-ASR-03, I-ASR-06: answers an unreadable request with the headers, and counts a sign-in under the address the trusted proxy names", async () => {
     const settings = Object.assign({}, env, NONE, { DATABASE_URL: appUrl, PORT: port, STATIC_DIR: undefined, OZENO_TRUSTED_PROXIES: "1" }) as Settings;
     const server = spawn(process.execPath, ["--import", "tsx", file("../../src/main.ts")], { cwd: file("../.."), env: Object.fromEntries(Object.entries(settings).filter(([, value]) => value !== undefined)), stdio: "ignore" });
     const ended = new Promise((resolve) => server.once("exit", resolve));
     try {
       const origin = `http://127.0.0.1:${port}`;
       await expect.poll(() => fetch(`${origin}/api/v1/health`).then((res) => res.status, () => 0), { timeout: 20_000, interval: 200 }).toBe(200);
+      // Refused by the HTTP layer, before the app runs.
+      for (const [address, host] of [["/api/%2e%2e/x", "localhost"], ["/", "bad host"], ["/", "localhost:99999"]] as const) {
+        const answer = await raw(Number(port), `GET ${address} HTTP/1.1\r\nHost: ${host}\r\nConnection: close\r\n\r\n`);
+        expect(answer, address + host).toMatch(/^HTTP\/1\.1 400 /);
+        for (const header of ["content-security-policy: default-src 'none'", "x-content-type-options: nosniff", "referrer-policy: no-referrer", "x-frame-options: deny", "cache-control: no-store"]) {
+          expect(answer.toLowerCase(), address + host).toContain(header);
+        }
+      }
       const res = await fetch(`${origin}/api/v1/auth/login`, {
         method: "POST",
         headers: { "content-type": "application/json", origin, "x-forwarded-for": "198.51.100.7" },

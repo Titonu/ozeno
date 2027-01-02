@@ -1,7 +1,9 @@
+import { readFile } from "node:fs/promises";
 import { parseArgs } from "node:util";
 import process, { env, stderr, stdin, stdout } from "node:process";
 import type { Pool, PoolClient } from "pg";
-import { refreshStatistics } from "@ozeno/kernel/db";
+import { auditHead, companiesToAudit, refreshStatistics, verifyAudit } from "@ozeno/kernel/db";
+import { AuditFileError, auditLine, readAuditFile } from "./audit-file.js";
 import { assistantComplete, DemoAssistantGoneError, DemoNotReadyError, DemoSignInError, runAssistant } from "./demo/assistant.js";
 import { buildDemo, CHAPTER_NAMES, DemoRefusedError, wantsAssistant, type Chapter } from "./demo/build.js";
 import { CAST, CAST_KEYS, DEMO_COMPANY, type CastIds, type CastKey } from "./demo/cast.js";
@@ -24,6 +26,8 @@ const USAGE = `Usage:
   admin prune-events
   admin security-events [--email <email>] [--limit <rows, default 100>]
   admin refusal-counts
+  admin audit-head
+  admin verify-audit [--tenant <id>] [--company <id>] [--expect <file kept from audit-head, or - for stdin>]
   admin create-demo [--tenant <id>] [--company <id>] [--today <YYYY-MM-DD>] [--chapters <names, comma separated>]
   admin demo-pool [--keep <spares, default 20>] [--per-hour <builds, default 60>]
 
@@ -163,6 +167,68 @@ async function securityEventsCommand(client: Pool, values: Record<string, string
 async function refusalCountsCommand(client: Pool): Promise<void> {
   const counts = await client.query<{ line: string }>("SELECT to_jsonb(r)::text AS line FROM ozeno_auth.refusal_counts r ORDER BY r.hour DESC, r.count DESC, r.kind, r.address LIMIT 9999");
   counts.rows.forEach(({ line }) => stdout.write(`${line}\n`));
+}
+
+/** The latest event of every company, to be kept somewhere else. */
+async function auditHeadCommand(owner: Pool): Promise<void> {
+  // Written at once at the end: a run that fails half-way must not leave a file that looks whole.
+  const lines: string[] = [];
+  for (const company of await companiesToAudit(owner)) {
+    lines.push(`${auditLine(await auditHead(owner, company))}\n`);
+  }
+  stdout.write(lines.join(""));
+}
+
+async function readKept(path: string): Promise<string> {
+  if (path !== "-") {
+    return readFile(path, "utf8");
+  }
+  const chunks: Buffer[] = [];
+  for await (const chunk of stdin) {
+    chunks.push(Buffer.from(chunk as Uint8Array));
+  }
+  return Buffer.concat(chunks).toString("utf8");
+}
+
+/** Stops at the first company whose events do not hold. With `--expect`, also when a kept event is gone or is another one. */
+async function verifyAuditCommand(owner: Pool, values: Record<string, string | undefined>): Promise<void> {
+  const { tenant, company, expect } = values;
+  const asked = (one: { readonly tenantId: string; readonly companyId: string }) =>
+    (tenant === undefined || one.tenantId === tenant) && (company === undefined || one.companyId === company);
+  // For people to read. Ids may hold a slash, so it does not tell two companies apart.
+  const nameOf = (one: { readonly tenantId: string; readonly companyId: string }) => `${one.tenantId}/${one.companyId}`;
+  const same = (one: { readonly tenantId: string; readonly companyId: string }, other: typeof one) => one.tenantId === other.tenantId && one.companyId === other.companyId;
+
+  let kept: ReturnType<typeof readAuditFile> | undefined;
+  try {
+    kept = expect === undefined ? undefined : readAuditFile(await readKept(expect)).filter(asked);
+  } catch (error) {
+    fail(error instanceof AuditFileError ? error.message : "The kept file could not be read");
+  }
+  const companies = (await companiesToAudit(owner)).filter(asked);
+  const gone = kept?.find((head) => !companies.some((one) => same(one, head)));
+  if (gone !== undefined) {
+    fail(`${nameOf(gone)}: the kept file names this company, and the database does not have it`);
+  }
+  if (companies.length === 0) {
+    fail("There is no such company, so nothing was checked");
+  }
+  if (kept?.length === 0) {
+    fail("The kept file does not name this company, so there is nothing to compare with");
+  }
+  for (const one of companies) {
+    const head = kept?.find((candidate) => same(candidate, one));
+    const verdict = await verifyAudit(owner, one, head);
+    if (!verdict.holds) {
+      fail(
+        verdict.reason === "broken"
+          ? `${nameOf(one)}: the audit log is broken at event ${verdict.event}. It was changed, removed or put in another place`
+          : `${nameOf(one)}: event ${verdict.event} is not the one in the kept file. The audit log was rewritten or cut short after the file was made`,
+      );
+    }
+    const compared = kept === undefined ? "" : head === undefined ? ". The kept file does not name this company" : `, and event ${head.seq} is the one in the kept file`;
+    stdout.write(`${nameOf(one)}: ${verdict.events} ${verdict.events === 1 ? "event holds" : "events hold"}${compared}\n`);
+  }
 }
 
 /** PT Kayu Raya (specs/demo-company.spec.md). The owner login creates the company and the cast; the rest runs on the application login. */
@@ -314,6 +380,7 @@ async function main(): Promise<void> {
       today: { type: "string" },
       chapters: { type: "string" },
       limit: { type: "string" },
+      expect: { type: "string" },
       keep: { type: "string" },
       "per-hour": { type: "string" },
     },
@@ -334,6 +401,10 @@ async function main(): Promise<void> {
       await securityEventsCommand(pool, values);
     } else if (command === "refusal-counts") {
       await refusalCountsCommand(pool);
+    } else if (command === "audit-head") {
+      await auditHeadCommand(pool);
+    } else if (command === "verify-audit") {
+      await verifyAuditCommand(pool, values);
     } else if (command === "create-demo") {
       await createDemoCommand(pool, values);
     } else if (command === "demo-pool") {

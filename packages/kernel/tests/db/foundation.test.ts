@@ -885,9 +885,9 @@ describe("migrations", () => {
   it("is idempotent: a rerun applies nothing and records one row", async () => {
     const result = await migrateDatabase(owner, { appPassword: appPassword });
     expect(result.applied).toEqual([]);
-    expect(result.skipped).toEqual(["0001_foundation.sql", "0002_subledger.sql", "0003_operations.sql", "0004_drop_legacy.sql", "0005_identity.sql", "0006_hardening.sql", "0007_proposals.sql", "0008_setup.sql", "0009_orders.sql", "0010_deliveries.sql", "0011_void_date.sql", "0012_paging.sql", "0013_cash_accounts.sql", "0014_reorder_rule_per_product.sql", "0015_invoice_discount.sql", "0016_trail.sql", "0017_invoice_order.sql", "0018_demo_site.sql", "0019_sign_in_limits.sql"]);
+    expect(result.skipped).toEqual(["0001_foundation.sql", "0002_subledger.sql", "0003_operations.sql", "0004_drop_legacy.sql", "0005_identity.sql", "0006_hardening.sql", "0007_proposals.sql", "0008_setup.sql", "0009_orders.sql", "0010_deliveries.sql", "0011_void_date.sql", "0012_paging.sql", "0013_cash_accounts.sql", "0014_reorder_rule_per_product.sql", "0015_invoice_discount.sql", "0016_trail.sql", "0017_invoice_order.sql", "0018_demo_site.sql", "0019_sign_in_limits.sql", "0020_company_list.sql"]);
     const rows = await owner.query<{ n: string }>("SELECT count(*)::text AS n FROM ozeno.schema_migrations");
-    expect(rows.rows[0]?.n).toBe("19");
+    expect(rows.rows[0]?.n).toBe("20");
   });
 
   it("leaves every table counted, so the first reads after a large load are planned on facts", async () => {
@@ -940,7 +940,7 @@ describe("migrations", () => {
     const probe = new Pool({ connectionString: probeUrl.toString(), max: 2 });
     try {
       const result = await migrateDatabase(probe);
-      expect(result.applied).toEqual(["0001_foundation.sql", "0002_subledger.sql", "0003_operations.sql", "0004_drop_legacy.sql", "0005_identity.sql", "0006_hardening.sql", "0007_proposals.sql", "0008_setup.sql", "0009_orders.sql", "0010_deliveries.sql", "0011_void_date.sql", "0012_paging.sql", "0013_cash_accounts.sql", "0014_reorder_rule_per_product.sql", "0015_invoice_discount.sql", "0016_trail.sql", "0017_invoice_order.sql", "0018_demo_site.sql", "0019_sign_in_limits.sql"]);
+      expect(result.applied).toEqual(["0001_foundation.sql", "0002_subledger.sql", "0003_operations.sql", "0004_drop_legacy.sql", "0005_identity.sql", "0006_hardening.sql", "0007_proposals.sql", "0008_setup.sql", "0009_orders.sql", "0010_deliveries.sql", "0011_void_date.sql", "0012_paging.sql", "0013_cash_accounts.sql", "0014_reorder_rule_per_product.sql", "0015_invoice_discount.sql", "0016_trail.sql", "0017_invoice_order.sql", "0018_demo_site.sql", "0019_sign_in_limits.sql", "0020_company_list.sql"]);
       const check = await probe.query<{ rolsuper: boolean }>("SELECT rolsuper FROM pg_roles WHERE rolname = current_user");
       expect(check.rows[0]?.rolsuper).toBe(false);
     } finally {

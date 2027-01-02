@@ -147,6 +147,41 @@ describe("0019_sign_in_limits: a database with old password resets", () => {
   }, 60_000);
 });
 
+describe("0020_company_list: a database with companies", () => {
+  it("lists the old and the new ones, for an owner that is not a superuser", async () => {
+    const suffix = randomBytes(6).toString("hex");
+    const name = `ozeno_companies_${suffix}`;
+    const password = randomBytes(12).toString("hex");
+    await admin.query(`CREATE ROLE "${name}" LOGIN CREATEROLE NOSUPERUSER PASSWORD '${password}'`);
+    await admin.query(`CREATE DATABASE "${name}" OWNER "${name}"`);
+    const url = new URL(env["DATABASE_URL"] ?? "");
+    url.pathname = `/${name}`;
+    const root = new Pool({ connectionString: url.toString(), max: 1 });
+    url.username = name;
+    url.password = password;
+    const owner = new Pool({ connectionString: url.toString(), max: 1 });
+    try {
+      await owner.query("CREATE SCHEMA ozeno");
+      await owner.query("CREATE TABLE ozeno.schema_migrations (name text PRIMARY KEY, checksum text NOT NULL, applied_at timestamptz NOT NULL DEFAULT now())");
+      const dir = new URL("../../migrations/", import.meta.url);
+      const add = (company: string) => root.query("INSERT INTO ozeno.companies (tenant_id, company_id, name, functional_currency, scale) VALUES ('t', $1, 'Co', 'USD', 2)", [company]);
+      for (const file of (await readdir(dir)).filter((candidate) => candidate.endsWith(".sql") && candidate < "0020").sort()) {
+        await owner.query(await readFile(new URL(file, dir), "utf8"));
+      }
+      await add("old");
+      await owner.query(await readFile(new URL("0020_company_list.sql", dir), "utf8"));
+      await add("new");
+      expect((await owner.query("SELECT company_id FROM ozeno.companies")).rows).toEqual([]);
+      expect((await owner.query("SELECT * FROM ozeno_auth.all_companies()")).rows).toEqual([{ tenant_id: "t", company_id: "new" }, { tenant_id: "t", company_id: "old" }]);
+    } finally {
+      await owner.end();
+      await root.end();
+      await dropDatabase(name);
+      await admin.query(`DROP ROLE "${name}"`);
+    }
+  }, 60_000);
+});
+
 describe("0009_orders and 0010_deliveries: a database with old orders", () => {
   it("numbers them in date order per company, as an owner that is not a superuser, and goes on from there", async () => {
     const suffix = randomBytes(6).toString("hex");
