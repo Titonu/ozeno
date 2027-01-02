@@ -184,7 +184,8 @@ export function createDemoSite(options: DemoSiteOptions, host: DemoSiteHost) {
     }
     const refusal = counted(sandbox, kind === "write");
     if (refusal !== undefined) {
-      return refusal.retryAfter === undefined ? c.json({ error: refusal.error }, 429) : slowDown(c, refusal.retryAfter);
+      // `full` tells the web app to offer a new company. Waiting would not help.
+      return refusal.retryAfter === undefined ? c.json({ error: refusal.error, full: true }, 429) : slowDown(c, refusal.retryAfter);
     }
     try {
       if (method === "POST" && path === "/api/v1/agents") {
@@ -232,8 +233,9 @@ export function createDemoSite(options: DemoSiteOptions, host: DemoSiteHost) {
     if (token === undefined) {
       return c.json({ error: "Could not switch person. You are still signed in as before" }, 503);
     }
-    host.setSession(c, token);
+    // The cookie comes last: an error after it would hand out the new session and say that nothing changed.
     await logoutSession(pool, oldToken);
+    host.setSession(c, token);
     return c.json({ ok: true, as });
   }
 
@@ -277,10 +279,10 @@ export function createDemoSite(options: DemoSiteOptions, host: DemoSiteHost) {
         if (token === undefined) {
           throw new Error("A claimed demo company could not be signed in to. Its secret may have changed since it was built");
         }
-        host.setSession(c, token);
         if (oldToken !== undefined) {
           await logoutSession(pool, oldToken);
         }
+        host.setSession(c, token);
         return c.json({ ok: true, as: body.as });
       } catch (error) {
         return host.failed(c, error);

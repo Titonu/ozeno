@@ -1,5 +1,7 @@
 
+import type { PersonKey } from "./demo";
 import type { Page, PageRequest } from "./loading";
+import { changeUnderWay, changingSession, currentSession, following, MOST_TRIES, onItsWay, pause, secondsToWait, setFull } from "./traffic";
 
 export interface MoneyDto {
   readonly minorUnits: string;
@@ -464,18 +466,49 @@ export function setScope(scope: Scope | undefined): void {
   activeScope = scope;
 }
 
-async function apiRequest<T>(path: string, init?: RequestInit): Promise<T> {
+/** What was asked as the last person is not sent as the next one. */
+const overtaken = () => new ApiError("The person changed before this was sent, so nothing was saved.", 409);
+
+/** `opens` is for the request that opens another session itself: every other one waits while that is under way. */
+async function apiRequest<T>(path: string, init?: RequestInit, opens = false): Promise<T> {
+  const isSave = init?.method === "POST" && !opens && path !== "/api/v1/reports" && !path.startsWith("/api/v1/auth/");
+  return following(isSave, () => answered<T>(path, init, opens));
+}
+
+async function answered<T>(path: string, init: RequestInit | undefined, opens: boolean): Promise<T> {
+  const session = currentSession();
   const scopeHeaders: Record<string, string> =
     activeScope === undefined ? {} : { "x-tenant-id": activeScope.tenantId, "x-company-id": activeScope.companyId };
-  const res = await fetch(path, {
-    ...init,
-    credentials: "include",
-    headers: {
-      "content-type": "application/json",
-      ...scopeHeaders,
-      ...(init?.headers ?? {}),
-    },
-  });
+  const send = async () => {
+    if (!opens) {
+      for (let change = changeUnderWay(); change !== null; change = changeUnderWay()) {
+        await change;
+      }
+      if (session !== currentSession()) {
+        throw overtaken();
+      }
+    }
+    const request = fetch(path, {
+      ...init,
+      credentials: "include",
+      headers: {
+        "content-type": "application/json",
+        ...scopeHeaders,
+        ...(init?.headers ?? {}),
+      },
+    });
+    return opens ? request : onItsWay(request);
+  };
+  let res = await send();
+  for (let tries = 1; tries < MOST_TRIES; tries += 1) {
+    // A request that was told to wait was not begun, so sending it again does nothing twice.
+    const seconds = secondsToWait(res);
+    if (seconds === undefined) {
+      break;
+    }
+    await pause(seconds);
+    res = await send();
+  }
   const text = await res.text();
   let parsed: unknown = undefined;
   if (text.trim().length > 0) {
@@ -489,7 +522,8 @@ async function apiRequest<T>(path: string, init?: RequestInit): Promise<T> {
     }
   }
   if (!res.ok) {
-    if (res.status === 401 && !path.startsWith("/api/v1/auth/")) {
+    // An answer to a session that is over already says nothing about the one that is open now.
+    if (res.status === 401 && !path.startsWith("/api/v1/auth/") && path !== "/api/v1/demo" && session === currentSession()) {
       signedOut?.();
     }
     const errorMessage =
@@ -499,11 +533,14 @@ async function apiRequest<T>(path: string, init?: RequestInit): Promise<T> {
       typeof (parsed as { error?: unknown }).error === "string"
         ? (parsed as { error: string }).error
         : `Request failed (HTTP ${res.status})`;
-    const body = (parsed ?? {}) as { proposal?: ProposalDetailDto; field?: string; details?: readonly { readonly code: string; readonly path: readonly PropertyKey[] }[] };
+    const body = (parsed ?? {}) as { full?: boolean; proposal?: ProposalDetailDto; field?: string; details?: readonly { readonly code: string; readonly path: readonly PropertyKey[] }[] };
     const fields: Record<string, string> = body.field === undefined ? {} : { [body.field]: errorMessage };
     for (const { code, path } of body.details ?? []) {
       // The checker's own words are for developers.
       fields[path.map(String).join(".")] = code === "too_small" ? "Fill this in" : "Check this value";
+    }
+    if (res.status === 429 && body.full === true && session === currentSession()) {
+      setFull(true);
     }
     throw new ApiError(body.details === undefined ? errorMessage : "Some values are missing or not valid. Check them and save again.", res.status, body.proposal, fields);
   }
@@ -594,6 +631,42 @@ export function login(email: string, password: string): Promise<unknown> {
 
 export function logout(): Promise<unknown> {
   return apiRequest("/api/v1/auth/logout", { method: "POST", body: JSON.stringify({}) });
+}
+
+/** The public demo site. */
+export interface DemoDto {
+  /** When every demo company is removed. */
+  readonly resetsAt: string;
+}
+
+/** Nothing where there is no demo: an ordinary installation answers as for any route it does not have. */
+export async function fetchDemo(): Promise<DemoDto | null> {
+  try {
+    return await apiRequest<DemoDto>("/api/v1/demo");
+  } catch (err) {
+    if (err instanceof ApiError && (err.status === 401 || err.status === 404)) {
+      return null;
+    }
+    throw err;
+  }
+}
+
+/** `unfinished`: a save of the last person was still waiting or unanswered when the session changed. */
+export type Changed = { readonly unfinished: boolean };
+
+const opening = (path: string, body: unknown): Promise<Changed> =>
+  changingSession(() => apiRequest(path, { method: "POST", body: JSON.stringify(body) }, true), (error) => error instanceof ApiError);
+
+/** Opens a demo company as one of its five people. `fresh` leaves the one this browser is in for a new one. */
+export async function startDemo(as: PersonKey, fresh = false): Promise<Changed> {
+  const changed = await opening("/api/v1/demo/start", fresh ? { as, fresh } : { as });
+  setFull(false);
+  return changed;
+}
+
+/** Becomes another person of the same demo company. */
+export function switchPerson(as: PersonKey): Promise<Changed> {
+  return opening("/api/v1/demo/switch", { as });
 }
 
 export function fetchMe(): Promise<MeResponse> {
