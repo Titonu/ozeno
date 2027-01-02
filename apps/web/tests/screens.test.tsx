@@ -1,9 +1,9 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { ApiError, withDefaults, type BriefDto, type DashboardData, type FindingDto, type PartyDto, type ReportDto, type TrialBalanceDto, type WorkspaceDto } from "../src/api";
+import { ApiError, withDefaults, type BriefDto, type DashboardData, type EntryRecordDto, type FindingDto, type InvoiceRecordDto, type ListedEntryDto, type ListedInvoiceDto, type PartyDto, type ReportDto, type TrialBalanceDto, type WorkspaceDto } from "../src/api";
 import type { ReactElement } from "react";
-import { Accounting } from "../src/screens/Accounting";
+import { Accounting, AuditLogView, InvoicesView, JournalView, RecordView, TrialBalanceSection } from "../src/screens/Accounting";
 import { BillForm, EntryPage, InvoicePage, JournalForm } from "../src/screens/AccountingForms";
 import { Agents, NewAgent } from "../src/screens/Agents";
 import { Contacts, ContactsView } from "../src/screens/Contacts";
@@ -215,7 +215,7 @@ it("I-LOAD-11: only the pages that have not moved ask for the dashboard", () => 
   expect(Object.fromEntries(WORKSPACES.map(({ id }) => [id, needsDashboard(id)]))).toEqual({
     today: false,
     approvals: true,
-    accounting: true,
+    accounting: false,
     sales: true,
     inventory: true,
     purchasing: true,
@@ -473,6 +473,25 @@ const sale = {
 const all = () => true;
 const close = () => undefined;
 
+/** The same documents as the server now answers with them, one record at a time. */
+const billRecord: InvoiceRecordDto = { ...bill, contact: "Apex Supply", lines: bill.lines.map((line) => ({ ...line, account: "6000 Rent" })), settlements: [] };
+const recordedPayment = { ...settlement, isRecorded: true };
+const entryRecord: EntryRecordDto = { ...books.journalEntries[0]!, about: { kind: "invoice", direction: "vendor_bill", number: "4" }, lines: [] };
+const listedBill: ListedInvoiceDto = { id: bill.id, number: bill.number, direction: "vendor_bill", partyId: bill.partyId, issueDate: bill.issueDate, status: bill.status, total: money, unpaid: money, contact: "Apex Supply" };
+const listedEntry: ListedEntryDto = { id: "e-pay", number: "2", entryDate: "2026-07-20", about: { kind: "payment", direction: "vendor_bill", number: "4" }, amount: money };
+const listOf = <Row, Query>(query: Query, rows: readonly Row[], more: Partial<ListState<Row, Query>> = {}): ListState<Row, Query> => ({ ...emptyList<Row, Query>(query, false), rows, loaded: true, ...more });
+const pageProps = { workspace: workspaceOf(books), version: 0, onSaved: props.onSaved, openRecord: props.openRecord, mayOpenRecord: props.mayOpenRecord };
+const invoicePage = (invoice: InvoiceRecordDto, can: (permission: string) => boolean = all) => <InvoicePage {...pageProps} can={can} invoice={invoice} onClose={close} />;
+/** The three lists of the Accounting page with a row in each, as they look once loaded. */
+const accountingLists = (can: (permission: string) => boolean) => (
+  <>
+    <TrialBalanceSection balance={ready(balanced)} workspace={workspaceOf(books)} onRetry={close} />
+    <InvoicesView state={listOf({}, [listedBill], { hasMore: true })} search="" direction="all" status="" currency="USD" mayAdd={can("accounting:write")} onSearch={close} onDirection={close} onStatus={close} onNew={close} onOpen={close} onMore={close} onRetry={close} />
+    <JournalView state={listOf({}, [listedEntry])} search="" currency="USD" mayAdd={can("accounting:write")} onSearch={close} onNew={close} onOpen={close} onMore={close} onRetry={close} />
+    <AuditLogView state={listOf({}, [])} check={{ status: "unchecked" }} onCheck={close} onMore={close} onRetry={close} />
+  </>
+);
+
 it("an account can be marked as bank or cash, but not receivables or an expense, and the list shows it", () => {
   const form = (id: string) => html(<AccountForm account={books.accounts.find((account) => account.id === id)!} data={books} onSaved={props.onSaved} onClose={close} />);
   expect(form("acc-bank")).toMatch(/Bank or cash<\/label><select[^>]*>.*?Yes/);
@@ -517,17 +536,17 @@ describe("one purchase order", () => {
 });
 
 describe("one invoice or bill", () => {
-  const page = (changes: Partial<typeof bill>, can: (permission: string) => boolean = all) => html(<InvoicePage data={books} can={can} invoice={{ ...bill, ...changes }} onSaved={props.onSaved} onClose={close} openRecord={props.openRecord} mayOpenRecord={props.mayOpenRecord} />);
+  const page = (changes: Partial<InvoiceRecordDto>, can: (permission: string) => boolean = all) => html(invoicePage({ ...billRecord, ...changes }, can));
   const offers = (shown: string) => ["Record payment", ">Void</button", ">Reverse</button"].filter((label) => shown.includes(label));
 
   it("can be voided only without payments and without a purchase order, and a payment reversed only once", () => {
     expect(offers(page({}))).toEqual(["Record payment", ">Void</button"]);
     expect(offers(page({ isMatched: true }))).toEqual(["Record payment"]);
-    expect(offers(page({ status: "partially_paid", settlements: [settlement] }))).toEqual(["Record payment", ">Reverse</button"]);
-    expect(offers(page({ settlements: [{ ...settlement, reversedOn: "2026-07-21" }] }))).toEqual(["Record payment", ">Void</button"]);
-    expect(offers(page({ status: "paid", settlements: [settlement] }))).toEqual([">Reverse</button"]);
+    expect(offers(page({ status: "partially_paid", settlements: [recordedPayment] }))).toEqual(["Record payment", ">Reverse</button"]);
+    expect(offers(page({ settlements: [{ ...recordedPayment, reversedOn: "2026-07-21" }] }))).toEqual(["Record payment", ">Void</button"]);
+    expect(offers(page({ status: "paid", settlements: [recordedPayment] }))).toEqual([">Reverse</button"]);
     expect(offers(page({ status: "voided" }))).toEqual([]);
-    expect(offers(page({ settlements: [settlement] }, only("accounting:read")))).toEqual([]);
+    expect(offers(page({ settlements: [recordedPayment] }, only("accounting:read")))).toEqual([]);
   });
 
   it("I-DISC-04: shows what each line comes to, and a discount only when there is one", () => {
@@ -535,20 +554,25 @@ describe("one invoice or bill", () => {
     expect(plain).toMatch(/>Amount, USD<\/th>/);
     expect(plain).not.toMatch(/>Discount<\/th>/);
     const price = { ...money, minorUnits: "900000" };
-    const shown = page({ lines: [{ ...bill.lines[0]!, quantity: "2", unitPrice: price, discountBps: 1000, net: { ...money, minorUnits: "1620000" } }] });
+    const shown = page({ lines: [{ ...billRecord.lines[0]!, quantity: "2", unitPrice: price, discountBps: 1000, net: { ...money, minorUnits: "1620000" } }] });
     expect(shown).toMatch(/>Discount<\/th>/);
     expect(shown).toMatch(/>2<\/td>.*>9,000\.00<\/td>.*>10\.00%<\/td>.*>16,200\.00<\/td>/);
   });
 
   it("leaves a payment that came from the bank alone", () => {
-    expect(offers(page({ status: "paid", settlements: [{ ...settlement, entryId: "e-1" }] }))).toEqual([]);
+    expect(offers(page({ status: "paid", settlements: [{ ...recordedPayment, isRecorded: false }] }))).toEqual([]);
   });
 });
 
 describe("the accounting page", () => {
   it("says what each entry is about, without an id", () => {
-    const auditChain = [{ seq: 1, entity: "invoice", recordId: "i-1", action: "post", actorId: "user", hash: "sha256:abc", prevHash: "" }] as unknown as typeof books.auditChain;
-    const shown = html(<Accounting {...props} data={{ ...books, auditChain, invoices: [{ ...bill, settlements: [settlement] }] }} can={all} />);
+    const row = { seq: 1, entity: "invoice", recordId: "i-1", name: "Bill 4", action: "post", actorId: "user", hash: "sha256:abc", prevHash: "", createdAt: "2026-07-10T00:00:00Z" };
+    const shown = html(
+      <>
+        {accountingLists(all)}
+        <AuditLogView state={listOf({}, [row])} check={{ status: "unchecked" }} onCheck={close} onMore={close} onRetry={close} />
+      </>,
+    );
     expect(shown).toMatch(/>Bill 4<\/td>/);
     expect(shown).toContain("Payment of bill 4");
     expect(shown).not.toMatch(/>(?:i-1|e-1|e-pay|v)</);
@@ -557,14 +581,18 @@ describe("the accounting page", () => {
 
 describe("forms for new documents", () => {
   it("offer only active records, and never an account that documents keep", () => {
-    const shown = html(<JournalForm data={books} onSaved={props.onSaved} onClose={close} />);
+    const shown = html(<JournalForm workspace={workspaceOf(books)} onSaved={props.onSaved} onClose={close} />);
     expect(shown).toContain("1000 Bank");
     expect(shown).not.toMatch(/1100 Receivable|6900 Old expense/);
   });
 
   it("use neither Jade nor Indigo for what a person types", () => {
-    for (const Form of [SalesOrderForm, PurchaseOrderForm, JournalForm]) {
-      expect(html(<Form data={books} onSaved={props.onSaved} onClose={close} />)).not.toMatch(/--posted|--proposed|oz-proposed/);
+    for (const form of [
+      <SalesOrderForm data={books} onSaved={props.onSaved} onClose={close} />,
+      <PurchaseOrderForm data={books} onSaved={props.onSaved} onClose={close} />,
+      <JournalForm workspace={workspaceOf(books)} onSaved={props.onSaved} onClose={close} />,
+    ]) {
+      expect(html(form)).not.toMatch(/--posted|--proposed|oz-proposed/);
     }
   });
 });
@@ -638,7 +666,8 @@ describe("buttons (specs/zenui-v2-1.spec.md, section 3)", () => {
   /** Every screen and form page, as a role sees it. */
   const pages = (can: (permission: string) => boolean): Readonly<Record<string, string>> => ({
     Today: html(<TodayPage {...props} workspace={workspaceOf(full)} can={can} brief={ready(brief)} balance={ready(balanced)} onRetryBrief={close} onRetryBalance={close} />),
-    Accounting: html(<Accounting {...props} data={full} can={can} />),
+    Accounting: html(<Accounting {...props} workspace={workspaceOf(full)} can={can} />),
+    "the accounting lists": html(accountingLists(can)),
     Sales: html(<Sales {...props} data={full} can={can} />),
     Inventory: html(<Inventory {...props} data={full} can={can} />),
     Purchasing: html(<Purchasing {...props} data={full} can={can} />),
@@ -655,16 +684,16 @@ describe("buttons (specs/zenui-v2-1.spec.md, section 3)", () => {
     "a delivery": html(<DeliveryForm line={toSend} data={full} onSaved={props.onSaved} onClose={close} />),
     "a write-off": html(<WriteOffForm data={full} onSaved={props.onSaved} onClose={close} />),
     "a purchase order": html(<PurchaseOrderPage {...props} data={full} can={can} order={priced} onClose={close} />),
-    "a bill": html(<InvoicePage data={full} can={can} invoice={full.invoices[0]!} onSaved={props.onSaved} onClose={close} openRecord={props.openRecord} mayOpenRecord={props.mayOpenRecord} />),
+    "a bill": html(invoicePage({ ...billRecord, status: "partially_paid", settlements: [recordedPayment] }, can)),
     "a new sales order": html(<SalesOrderForm data={full} onSaved={props.onSaved} onClose={close} />),
     "a new purchase order": html(<PurchaseOrderForm data={full} onSaved={props.onSaved} onClose={close} />),
-    "a new journal entry": html(<JournalForm data={full} onSaved={props.onSaved} onClose={close} />),
-    "a new bill": html(<BillForm data={full} onSaved={props.onSaved} onClose={close} />),
+    "a new journal entry": html(<JournalForm workspace={workspaceOf(full)} onSaved={props.onSaved} onClose={close} />),
+    "a new bill": html(<BillForm workspace={workspaceOf(full)} onSaved={props.onSaved} onClose={close} />),
     "a new deal": html(<DealForm data={full} onSaved={props.onSaved} onClose={close} />),
     "an opening invoice": html(<OpeningInvoiceForm data={full} onSaved={props.onSaved} onClose={close} />),
     "opening stock": html(<OpeningStockForm data={full} onSaved={props.onSaved} onClose={close} />),
     "default accounts": html(<DefaultAccountsForm data={full} onSaved={props.onSaved} onClose={close} />),
-    "a journal entry": html(<EntryPage data={full} entry={full.journalEntries[0]!} onClose={close} />),
+    "a journal entry": html(<EntryPage entry={entryRecord} onClose={close} />),
     "sign in": html(<Login onSignedIn={close} />),
   });
   const cases = Object.entries(ROLES).flatMap(([role, permissions]) => Object.entries(pages(only(...permissions))).map(([page, shown]) => ({ role, page, shown })));
@@ -776,7 +805,7 @@ describe("Where it stands, and opening a record from another page (specs/record-
     const pages = [
       html(<SalesOrderPage {...props} data={data} can={all} order={sale} onClose={close} />),
       html(<PurchaseOrderPage {...props} data={data} can={all} order={order} onClose={close} />),
-      html(<InvoicePage data={data} can={all} invoice={bill} onSaved={props.onSaved} onClose={close} openRecord={props.openRecord} mayOpenRecord={props.mayOpenRecord} />),
+      html(invoicePage(billRecord)),
     ];
     for (const shown of pages) {
       expect(shown.match(/Where it stands/g)).toHaveLength(1);
@@ -789,7 +818,7 @@ describe("Where it stands, and opening a record from another page (specs/record-
       expect(shown).toMatch(/<div class="oz-record"><div class="oz-record-main"><dl class="oz-facts.*<\/div><section class="oz-trail"/s);
     }
     // A journal entry has no chain and no trail.
-    const entry = html(<EntryPage entry={data.journalEntries[0]!} data={data} onClose={close} />);
+    const entry = html(<EntryPage entry={entryRecord} onClose={close} />);
     expect(entry).not.toContain("Where it stands");
     expect(entry).not.toContain("oz-trail");
   });
@@ -804,9 +833,17 @@ describe("Where it stands, and opening a record from another page (specs/record-
     expect(title(html(<Purchasing {...props} data={data} can={all} target={{ kind: "purchase_order", id: order.id }} />))).toMatch(/^PO /);
     expect(title(html(<Purchasing {...props} data={data} can={all} />))).toBe("Purchasing");
 
-    const accounting = (kind: "invoice" | "journal_entry" | "sales_order", id: string) => title(html(<Accounting {...props} data={data} can={all} target={{ kind, id }} />));
-    expect(accounting("invoice", bill.id)).toMatch(/^Bill 4, /);
-    expect(accounting("journal_entry", "e-pay")).toMatch(/^Entry 2, /);
-    expect(accounting("sales_order", bill.id)).toBe("Accounting");
+    // Accounting reads the record itself: until it arrives, neither the list nor a claim about the record is shown.
+    const accounting = (kind: "invoice" | "journal_entry" | "sales_order", id: string) => html(<Accounting {...props} can={all} target={{ kind, id }} />);
+    for (const shown of [accounting("invoice", bill.id), accounting("journal_entry", "e-pay")]) {
+      expect(shown).toContain("Back to accounting");
+      expect(shown).toContain("Loading…");
+      expect(shown).not.toMatch(/<h1|<table|no longer available/);
+    }
+    expect(title(accounting("sales_order", bill.id))).toBe("Accounting");
+
+    const record = <T,>(value: T, draw: (value: T) => ReactElement) => title(html(<RecordView state={ready(value)} onRetry={close} onClose={close}>{draw}</RecordView>));
+    expect(record(billRecord, invoicePage)).toBe("Bill 4, Apex Supply");
+    expect(record(entryRecord, (entry) => <EntryPage entry={entry} onClose={close} />)).toBe("Entry 1, Bill 4");
   });
 });

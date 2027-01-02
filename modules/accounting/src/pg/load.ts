@@ -1,5 +1,5 @@
-import { and, asc, eq, inArray, isNull } from "drizzle-orm";
-import { companies, fiscalPeriods, groupRows, journalEntries, loadJournalEntry, toMinorUnits, type OzenoDb } from "@ozeno/kernel/db";
+import { and, asc, eq, inArray, isNull, type SQL } from "drizzle-orm";
+import { companies, fiscalPeriods, groupRows, journalEntries, loadJournalEntry, toMinorUnits, valueOf, type OzenoDb } from "@ozeno/kernel/db";
 import { createMoney, trimDecimalZeros, toRateString, type CurrencyCode, type JournalEntry, type SecurityContext } from "@ozeno/kernel";
 import type {
   BankStatementLine,
@@ -167,17 +167,11 @@ async function loadRows(db: OzenoDb, ctx: Scope, ids?: readonly string[]) {
       ),
     )
     .orderBy(asc(invoiceLines.invoiceId), asc(invoiceLines.lineNo));
+  // The entry's number decides the order. Every settlement has its entry.
+  const entryNumber = valueOf(journalEntries.number, journalEntries, ctx, settlements.entryId) as SQL<bigint>;
   const settledRows = await db
-    .select({ row: settlements, number: journalEntries.number })
+    .select({ row: settlements, number: entryNumber })
     .from(settlements)
-    .innerJoin(
-      journalEntries,
-      and(
-        eq(journalEntries.tenantId, settlements.tenantId),
-        eq(journalEntries.companyId, settlements.companyId),
-        eq(journalEntries.id, settlements.entryId),
-      ),
-    )
     .where(
       and(
         eq(settlements.tenantId, ctx.tenantId),
@@ -185,7 +179,7 @@ async function loadRows(db: OzenoDb, ctx: Scope, ids?: readonly string[]) {
         ids && inArray(settlements.invoiceId, [...ids]),
       ),
     )
-    .orderBy(asc(journalEntries.number));
+    .orderBy(asc(entryNumber));
   return { rows, lines, settled: settledRows };
 }
 

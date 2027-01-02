@@ -20,7 +20,7 @@ import { ACTION_UNCERTAIN, errorText, UNREACHABLE } from "./errors";
 import { Account } from "./Account";
 import { mayOpen, Menu, WORKSPACES, type Workspace, type WorkspaceId } from "./Menu";
 import { inTopBar, usePreference, useWide, type LayoutMode } from "./preferences";
-import { holdsRecord, RECORD_WORKSPACE, type RecordKind, type RecordTarget } from "./records";
+import { holdsRecord, loadsItself, RECORD_WORKSPACE, type RecordKind, type RecordTarget } from "./records";
 import { Accounting } from "./screens/Accounting";
 import { Agents } from "./screens/Agents";
 import { Approvals } from "./screens/Approvals";
@@ -34,7 +34,7 @@ import { Reports } from "./screens/Reports";
 import { Sales } from "./screens/Sales";
 import { Settings } from "./screens/Settings";
 import { Setup } from "./screens/Setup";
-import type { Message, MovedProps, ScreenProps } from "./screens/shared";
+import type { Message, MovedProps, RecordLinks, ScreenProps } from "./screens/shared";
 import { Today } from "./screens/Today";
 import { needsDashboard } from "./shell";
 import { inWords } from "./status";
@@ -42,9 +42,9 @@ import { Button } from "./ui/Button";
 import { Notice } from "./ui/Notice";
 
 /** The screens that read the dashboard. */
-const SCREENS: Partial<Record<WorkspaceId, ComponentType<ScreenProps>>> = { accounting: Accounting, sales: Sales, inventory: Inventory, purchasing: Purchasing };
+const SCREENS: Partial<Record<WorkspaceId, ComponentType<ScreenProps>>> = { sales: Sales, inventory: Inventory, purchasing: Purchasing };
 /** The screens that load their own sections, from the workspace on. */
-const MOVED: Partial<Record<WorkspaceId, ComponentType<MovedProps>>> = { contacts: Contacts, reports: Reports, settings: Settings };
+const MOVED: Partial<Record<WorkspaceId, ComponentType<MovedProps & RecordLinks>>> = { accounting: Accounting, contacts: Contacts, reports: Reports, settings: Settings };
 
 const NO_PROPOSALS: ProposalsResponse = { proposals: [], more: false };
 
@@ -108,7 +108,8 @@ export function App() {
 
   // A page chosen from the small-screen menu starts at its heading, not at the closed menu.
   // A page that waits for its data has no heading yet, so this looks again when the data arrives.
-  useEffect(() => {
+  // A record that loads by itself calls this when it arrives.
+  const focusHeading = useCallback(() => {
     if (headingNext.current) {
       const heading = document.querySelector<HTMLElement>(".oz-content h1");
       if (heading !== null) {
@@ -117,7 +118,8 @@ export function App() {
         heading.focus();
       }
     }
-  }, [visit, data, company]);
+  }, []);
+  useEffect(focusHeading, [focusHeading, visit, data, company]);
 
   useEffect(() => {
     const onHashChange = () => setLink(readLink(window.location.hash));
@@ -353,14 +355,19 @@ export function App() {
       return;
     }
     const next = { kind, id };
-    const held = data !== null && holdsRecord(data, next);
+    // Such a page looks for its record itself, so the dashboard is neither asked about it nor loaded.
+    const itself = loadsItself(kind);
+    const held = !itself && data !== null && holdsRecord(data, next);
     setTarget({ ...next, checked: held });
+    // Already on that page: it stays as it is, so its lists keep their search and rows for the way back.
+    if (!itself || active !== RECORD_WORKSPACE[kind]) {
+      setVisit((count) => count + 1);
+    }
     setActive(RECORD_WORKSPACE[kind]);
-    setVisit((count) => count + 1);
     setMessage(null);
     headingNext.current = true;
     setMenuOpen(false);
-    if (held) {
+    if (itself || held) {
       void refreshProposals();
       return;
     }
@@ -501,7 +508,9 @@ export function App() {
               ) : active === "today" ? (
                 <Today key={`${companyKey}|${visit}`} workspace={company} version={version} can={can} onSaved={screenProps.onSaved} open={openPage} />
               ) : (
-                Moved !== undefined && <Moved key={`${companyKey}|${visit}`} workspace={company} version={version} can={can} onSaved={screenProps.onSaved} />
+                Moved !== undefined && (
+                  <Moved key={`${companyKey}|${visit}`} workspace={company} version={version} can={can} onSaved={screenProps.onSaved} openRecord={openRecord} mayOpenRecord={mayOpenRecord} onRecordShown={focusHeading} {...(target === null ? {} : { target })} />
+                )
               )}
               {needsDashboard(active) &&
                 (data !== null ? (

@@ -1,5 +1,6 @@
-import { and, asc, desc, eq } from "drizzle-orm";
-import { appendAuditEvent, type AuditActorType, type AuditEvent, type SecurityContext } from "../index.js";
+import { and, asc, desc, eq, gt } from "drizzle-orm";
+import { appendAuditEvent, AUDIT_CHAIN_START, verifyAuditEvents, type AuditActorType, type AuditEvent, type SecurityContext } from "../index.js";
+import { paging, type Page, type PageRequest } from "./page.js";
 import { auditEvents } from "./schema.js";
 import type { OzenoDb } from "./tx.js";
 
@@ -94,4 +95,53 @@ export async function loadAuditChain(db: OzenoDb, ctx: Scope): Promise<readonly 
     .where(and(eq(auditEvents.tenantId, ctx.tenantId), eq(auditEvents.companyId, ctx.companyId)))
     .orderBy(asc(auditEvents.seq));
   return rows.map(eventOf);
+}
+
+/** One page of the company's events, newest first. */
+export async function pageAuditEvents(db: OzenoDb, ctx: Scope, request: PageRequest): Promise<Page<AuditEvent>> {
+  const pages = paging("audit", [[auditEvents.seq, "bigint"]], "desc", request);
+  const found = await db
+    .select({ row: auditEvents, position: pages.position })
+    .from(auditEvents)
+    .where(and(eq(auditEvents.tenantId, ctx.tenantId), eq(auditEvents.companyId, ctx.companyId), pages.after))
+    .orderBy(...pages.orderBy)
+    .limit(pages.limit);
+  const { rows, ...rest } = pages.page(found);
+  return { ...rest, rows: rows.map(({ row }) => eventOf(row)) };
+}
+
+/** How many events one query of a check reads. */
+export const AUDIT_CHECK_BATCH = 1000;
+
+export interface AuditCheck {
+  /** False when an event was changed, removed or put in another place. */
+  readonly valid: boolean;
+  /** The number of the last event that held. 0 when the log is empty, or when its first event does not hold. */
+  readonly checkedUpTo: number;
+}
+
+/**
+ * Checks the company's whole chain, a batch at a time and in order. It never holds more than one batch, and
+ * every query in between lets other requests run. Call it in one snapshot, so that the chain cannot grow under it.
+ */
+export async function checkAuditChain(db: OzenoDb, ctx: Scope, batch = AUDIT_CHECK_BATCH): Promise<AuditCheck> {
+  let position = AUDIT_CHAIN_START;
+  let last: bigint | undefined;
+  for (;;) {
+    // By the stored order, not by the number each event claims: a number out of place must be found, not skipped.
+    // So the first batch starts at the lowest number stored, whatever it is, also zero or below.
+    const rows = await db
+      .select()
+      .from(auditEvents)
+      .where(and(eq(auditEvents.tenantId, ctx.tenantId), eq(auditEvents.companyId, ctx.companyId), last === undefined ? undefined : gt(auditEvents.seq, last)))
+      .orderBy(asc(auditEvents.seq))
+      .limit(batch);
+    const checked = verifyAuditEvents(rows.map(eventOf), position);
+    position = checked.position;
+    const end = rows.at(-1);
+    if (!checked.valid || end === undefined || rows.length < batch) {
+      return { valid: checked.valid, checkedUpTo: position.seq };
+    }
+    last = end.seq;
+  }
 }

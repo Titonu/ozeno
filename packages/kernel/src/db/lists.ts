@@ -1,9 +1,8 @@
 import { and, asc, eq, inArray, or, sql } from "drizzle-orm";
-import { alias } from "drizzle-orm/pg-core";
 import { createMoney, type Money, type SecurityContext } from "../index.js";
 import { toMinorUnits } from "./ledger.js";
 import { getCompany } from "./masters.js";
-import { betweenDays, containsText, hasNumber, inCompany, paging, type Page, type PageRequest } from "./page.js";
+import { betweenDays, containsText, hasNumber, inCompany, paging, outer, valueOf, type Page, type PageRequest } from "./page.js";
 import { accounts, fiscalPeriods, journalEntries, journalLines, parties } from "./schema.js";
 import type { OzenoDb } from "./tx.js";
 
@@ -116,6 +115,8 @@ export interface ListedEntry {
   readonly entryDate: string;
   readonly memo: string | null;
   readonly sourceType: string;
+  /** The record the entry was posted for. */
+  readonly sourceId: string;
   /** The entry this one takes back. */
   readonly reversalOf: string | null;
   readonly lines: readonly { readonly accountId: string; readonly account: string; readonly contact: string | null; readonly side: "debit" | "credit"; readonly amount: Money }[];
@@ -129,7 +130,6 @@ export async function pageJournalEntries(
 ): Promise<Page<ListedEntry>> {
   const company = await getCompany(db, ctx);
   const pages = paging("journal", [[journalEntries.number, "bigint"]], "desc", filter);
-  const original = alias(journalEntries, "original");
   const { rows, ...rest } = pages.page(
     await db
       .select({
@@ -138,11 +138,12 @@ export async function pageJournalEntries(
         entryDate: journalEntries.entryDate,
         memo: journalEntries.memo,
         sourceType: journalEntries.sourceType,
-        reversalOf: original.number,
+        sourceId: journalEntries.sourceId,
+        // The same table under another name, which `valueOf` cannot give it.
+        reversalOf: sql<bigint | null>`(SELECT o.number FROM ${journalEntries} o WHERE o.tenant_id = ${ctx.tenantId} AND o.company_id = ${ctx.companyId} AND o.id = ${outer(journalEntries.reversalOfId)})`.mapWith(journalEntries.number),
         position: pages.position,
       })
       .from(journalEntries)
-      .leftJoin(original, and(inCompany(original, ctx), eq(original.id, journalEntries.reversalOfId)))
       .where(
         and(
           inCompany(journalEntries, ctx),
@@ -160,13 +161,12 @@ export async function pageJournalEntries(
       accountId: journalLines.accountId,
       code: accounts.code,
       name: accounts.name,
-      contact: parties.name,
+      contact: valueOf(parties.name, parties, ctx, journalLines.partyId),
       debit: journalLines.debit,
       credit: journalLines.credit,
     })
     .from(journalLines)
     .innerJoin(accounts, and(inCompany(accounts, ctx), eq(accounts.id, journalLines.accountId)))
-    .leftJoin(parties, and(inCompany(parties, ctx), eq(parties.id, journalLines.partyId)))
     .where(and(inCompany(journalLines, ctx), inArray(journalLines.entryId, rows.map((row) => row.id))))
     .orderBy(asc(journalLines.entryId), asc(journalLines.lineNo));
   return {

@@ -939,3 +939,81 @@ export function fetchPurchasingLimits(): Promise<PurchasingLimitsDto> {
 export function savePurchasingLimits(limits: PurchasingLimitsDto): Promise<unknown> {
   return apiRequest("/api/v1/settings/purchasing", { method: "POST", body: JSON.stringify(limits) });
 }
+
+/* ---- Accounting, a page at a time (specs/page-loading.spec.md, PR C) ---- */
+
+/** A row of the invoices list. The whole document comes from `fetchInvoice`. */
+export interface ListedInvoiceDto extends Pick<InvoiceDto, "id" | "number" | "direction" | "partyId" | "issueDate" | "dueDate" | "status" | "total" | "unpaid"> {
+  /** The customer's or supplier's name. */
+  readonly contact: string;
+}
+
+export interface InvoicesQuery {
+  readonly search?: string;
+  readonly direction?: InvoiceDto["direction"];
+  readonly status?: string;
+}
+
+/** One whole invoice or bill, with the names its page shows. */
+export interface InvoiceRecordDto extends Omit<InvoiceDto, "lines" | "settlements"> {
+  readonly contact: string;
+  readonly lines: readonly (InvoiceDto["lines"][number] & { readonly account: string })[];
+  /** `isRecorded` is false for a payment that came from a bank statement: it is undone there. */
+  readonly settlements: readonly (NonNullable<InvoiceDto["settlements"]>[number] & { readonly isRecorded: boolean })[];
+}
+
+/** What a journal entry is about. The page puts it into words. */
+export type EntryAboutDto =
+  | { readonly kind: "reverses"; readonly number: string }
+  | { readonly kind: "memo"; readonly text: string }
+  | { readonly kind: "invoice" | "payment"; readonly direction: InvoiceDto["direction"]; readonly number?: string }
+  | { readonly kind: "source"; readonly sourceType: string };
+
+export interface ListedEntryDto extends Pick<JournalEntryDto, "id" | "number" | "entryDate"> {
+  readonly about: EntryAboutDto;
+  /** The debit side, which equals the credit side. */
+  readonly amount: MoneyDto;
+}
+
+export interface EntryRecordDto extends Omit<JournalEntryDto, "lines"> {
+  readonly about: EntryAboutDto;
+  /** The number of the entry that takes this one back. */
+  readonly reversedBy?: string;
+  readonly lines: readonly (LedgerLineDto & { readonly account: string })[];
+}
+
+/** An event of the audit log, newest first, with the record's name where the reader may see it. */
+export interface AuditLogRowDto extends AuditEventDto {
+  readonly name?: string;
+}
+
+/** Whether the log's chain of fingerprints holds, and the number of the last entry that was checked. */
+export interface AuditCheckDto {
+  readonly valid: boolean;
+  readonly checkedUpTo: number;
+}
+
+export function fetchInvoices(query: InvoicesQuery, page: PageRequest): Promise<Page<ListedInvoiceDto>> {
+  return apiRequest(`/api/v1/lists/invoices${queryString({ limit: page.limit, cursor: page.cursor, search: query.search?.trim(), direction: query.direction, status: query.status })}`);
+}
+
+export function fetchJournal(query: { readonly search?: string }, page: PageRequest): Promise<Page<ListedEntryDto>> {
+  return apiRequest(`/api/v1/lists/journal${queryString({ limit: page.limit, cursor: page.cursor, search: query.search?.trim() })}`);
+}
+
+export function fetchAuditLog(_query: Readonly<Record<string, never>>, page: PageRequest): Promise<Page<AuditLogRowDto>> {
+  return apiRequest(`/api/v1/audit-log${queryString({ limit: page.limit, cursor: page.cursor })}`);
+}
+
+export function checkAuditLog(): Promise<AuditCheckDto> {
+  return apiRequest("/api/v1/audit-log/check");
+}
+
+/** A 404 means the record is gone, or was never this company's. */
+export function fetchInvoice(id: string): Promise<InvoiceRecordDto> {
+  return apiRequest(`/api/v1/records/invoice/${encodeURIComponent(id)}`);
+}
+
+export function fetchEntry(id: string): Promise<EntryRecordDto> {
+  return apiRequest(`/api/v1/records/journal_entry/${encodeURIComponent(id)}`);
+}

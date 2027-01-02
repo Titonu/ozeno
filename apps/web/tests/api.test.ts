@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ApiError, newId, runAction, setScope } from "../src/api";
+import { ApiError, checkAuditLog, fetchAuditLog, fetchContacts, fetchEntry, fetchInvoice, fetchInvoices, fetchJournal, fetchProducts, newId, runAction, setScope } from "../src/api";
 
 const fetchMock = vi.fn<typeof fetch>();
 
@@ -65,4 +65,48 @@ it("makes ids that are random UUIDs, without crypto.randomUUID", () => {
   for (const id of [...ids, original()]) {
     expect(id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
   }
+});
+
+describe("the address of each read", () => {
+  const address = async (read: () => Promise<unknown>): Promise<string> => {
+    fetchMock.mockClear();
+    await read();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [path, init] = fetchMock.mock.calls[0]!;
+    // A read: no method of its own, and the company in the headers.
+    expect(init?.method).toBeUndefined();
+    expect(init?.headers).toMatchObject({ "x-tenant-id": "t-1", "x-company-id": "c-1" });
+    return path as string;
+  };
+
+  it("of the invoices list carries what is set, and no empty value", async () => {
+    expect(await address(() => fetchInvoices({ search: " a&b ", direction: "vendor_bill", status: "partially_paid" }, { limit: 50, cursor: "next=1" }))).toBe(
+      "/api/v1/lists/invoices?limit=50&cursor=next%3D1&search=a%26b&direction=vendor_bill&status=partially_paid",
+    );
+    expect(await address(() => fetchInvoices({ search: "   ", status: "" }, { limit: 20 }))).toBe("/api/v1/lists/invoices?limit=20");
+  });
+
+  it("of the journal and the audit log", async () => {
+    expect(await address(() => fetchJournal({ search: "fee" }, { limit: 50, cursor: "c" }))).toBe("/api/v1/lists/journal?limit=50&cursor=c&search=fee");
+    expect(await address(() => fetchJournal({}, { limit: 100 }))).toBe("/api/v1/lists/journal?limit=100");
+    expect(await address(() => fetchAuditLog({}, { limit: 50 }))).toBe("/api/v1/audit-log?limit=50");
+    expect(await address(() => fetchAuditLog({}, { limit: 50, cursor: "9" }))).toBe("/api/v1/audit-log?limit=50&cursor=9");
+    expect(await address(checkAuditLog)).toBe("/api/v1/audit-log/check");
+  });
+
+  it("of one record, with the id made safe for a path", async () => {
+    expect(await address(() => fetchInvoice("a/b"))).toBe("/api/v1/records/invoice/a%2Fb");
+    expect(await address(() => fetchEntry("a?b"))).toBe("/api/v1/records/journal_entry/a%3Fb");
+  });
+
+  it("of the contacts and products lists, where inactive is a value and not an empty one", async () => {
+    for (const [read, path] of [
+      [fetchContacts, "/api/v1/lists/contacts"],
+      [fetchProducts, "/api/v1/lists/products"],
+    ] as const) {
+      expect(await address(() => read({ search: " ac ", isActive: true }, { limit: 20, cursor: "c" }))).toBe(`${path}?limit=20&cursor=c&search=ac&isActive=true`);
+      expect(await address(() => read({ isActive: false }, { limit: 20 }))).toBe(`${path}?limit=20&isActive=false`);
+      expect(await address(() => read({ search: "" }, { limit: 50 }))).toBe(`${path}?limit=50`);
+    }
+  });
 });
