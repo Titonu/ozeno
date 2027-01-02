@@ -17,9 +17,9 @@ interface Callbacks {
 }
 
 /** What agents propose, for the people who could do it themselves. */
-export function Approvals({ data, list, ...callbacks }: { readonly data: DashboardData; readonly list: ProposalsResponse } & Callbacks) {
+export function Approvals({ data, list, opened, ...callbacks }: { readonly data: DashboardData; readonly list: ProposalsResponse; /** The proposal another page opened. */ readonly opened?: string } & Callbacks) {
   // Chosen once and then only by the person: the page must not move on to another proposal under their pointer.
-  const [chosen, setChosen] = useState<string | null>(null);
+  const [chosen, setChosen] = useState<string | null>(opened ?? null);
   const waiting = list.proposals.filter((proposal) => proposal.status === "pending");
   const decided = list.proposals.filter((proposal) => proposal.status !== "pending");
   const first = waiting[0]?.id;

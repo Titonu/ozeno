@@ -51,7 +51,7 @@ const limited = withDefaults({
     },
   ],
 });
-const props = { data: limited, busy: false, run: () => undefined, onSaved: async () => undefined, open: () => undefined };
+const props = { data: limited, busy: false, run: () => undefined, onSaved: async () => undefined, open: () => undefined, openRecord: () => undefined, mayOpenRecord: () => true };
 
 describe("screens for a role that may not read accounting", () => {
   it.each([
@@ -388,7 +388,7 @@ describe("one purchase order", () => {
 });
 
 describe("one invoice or bill", () => {
-  const page = (changes: Partial<typeof bill>, can: (permission: string) => boolean = all) => html(<InvoicePage data={books} can={can} invoice={{ ...bill, ...changes }} onSaved={props.onSaved} onClose={close} />);
+  const page = (changes: Partial<typeof bill>, can: (permission: string) => boolean = all) => html(<InvoicePage data={books} can={can} invoice={{ ...bill, ...changes }} onSaved={props.onSaved} onClose={close} openRecord={props.openRecord} mayOpenRecord={props.mayOpenRecord} />);
   const offers = (shown: string) => ["Record payment", ">Void</button", ">Reverse</button"].filter((label) => shown.includes(label));
 
   it("can be voided only without payments and without a purchase order, and a payment reversed only once", () => {
@@ -526,7 +526,7 @@ describe("buttons (specs/zenui-v2-1.spec.md, section 3)", () => {
     "a delivery": html(<DeliveryForm line={toSend} data={full} onSaved={props.onSaved} onClose={close} />),
     "a write-off": html(<WriteOffForm data={full} onSaved={props.onSaved} onClose={close} />),
     "a purchase order": html(<PurchaseOrderPage {...props} data={full} can={can} order={priced} onClose={close} />),
-    "a bill": html(<InvoicePage data={full} can={can} invoice={full.invoices[0]!} onSaved={props.onSaved} onClose={close} />),
+    "a bill": html(<InvoicePage data={full} can={can} invoice={full.invoices[0]!} onSaved={props.onSaved} onClose={close} openRecord={props.openRecord} mayOpenRecord={props.mayOpenRecord} />),
     "a new sales order": html(<SalesOrderForm data={full} onSaved={props.onSaved} onClose={close} />),
     "a new purchase order": html(<PurchaseOrderForm data={full} onSaved={props.onSaved} onClose={close} />),
     "a new journal entry": html(<JournalForm data={full} onSaved={props.onSaved} onClose={close} />),
@@ -634,5 +634,43 @@ describe("low stock in the brief", () => {
     expect(said(4, 1)).toContain("4 products are low and 1 is waiting for a late order");
     expect(said(4, 1)).toContain("Low: C-1 Gear. Late: A-1 Bolt, B-1 Nut. 2 more not named.");
     expect(said(1, 0)).toContain("Open Inventory");
+  });
+});
+
+describe("Where it stands, and opening a record from another page (specs/record-page.spec.md section 3)", () => {
+  const order = limited.purchaseOrders[0]!;
+  const data = { ...books, salesOrders: [sale] };
+  const title = (shown: string) => /<h1[^>]*>(.*?)<\/h1>/.exec(shown)?.[1];
+  const STRIP = '<h2 id="oz-strip-title" class="oz-section">Where it stands</h2>';
+
+  it("is on the page of a sales order, a purchase order and an invoice, between the title and the facts", () => {
+    const pages = [
+      html(<SalesOrderPage {...props} data={data} can={all} order={sale} onClose={close} />),
+      html(<PurchaseOrderPage {...props} data={data} can={all} order={order} onClose={close} />),
+      html(<InvoicePage data={data} can={all} invoice={bill} onSaved={props.onSaved} onClose={close} openRecord={props.openRecord} mayOpenRecord={props.mayOpenRecord} />),
+    ];
+    for (const shown of pages) {
+      expect(shown.match(/Where it stands/g)).toHaveLength(1);
+      expect(shown.indexOf("</h1>")).toBeLessThan(shown.indexOf(STRIP));
+      expect(shown.indexOf(STRIP)).toBeLessThan(shown.indexOf('<dl class="oz-facts'));
+    }
+    // A journal entry has no chain.
+    expect(html(<EntryPage entry={data.journalEntries[0]!} data={data} onClose={close} />)).not.toContain("Where it stands");
+  });
+
+  it("starts a screen on the record it was opened for, and on its list for any other", () => {
+    const sales = (target?: { kind: "sales_order" | "invoice"; id: string }) => title(html(<Sales {...props} data={data} can={all} {...(target === undefined ? {} : { target })} />));
+    expect(sales({ kind: "sales_order", id: sale.id })).toBe("SO 12, Apex Supply");
+    expect(sales()).toBe("Sales");
+    expect(sales({ kind: "invoice", id: sale.id })).toBe("Sales");
+    expect(sales({ kind: "sales_order", id: "gone" })).toBe("Sales");
+
+    expect(title(html(<Purchasing {...props} data={data} can={all} target={{ kind: "purchase_order", id: order.id }} />))).toMatch(/^PO /);
+    expect(title(html(<Purchasing {...props} data={data} can={all} />))).toBe("Purchasing");
+
+    const accounting = (kind: "invoice" | "journal_entry" | "sales_order", id: string) => title(html(<Accounting {...props} data={data} can={all} target={{ kind, id }} />));
+    expect(accounting("invoice", bill.id)).toMatch(/^Bill 4, /);
+    expect(accounting("journal_entry", "e-pay")).toMatch(/^Entry 2, /);
+    expect(accounting("sales_order", bill.id)).toBe("Accounting");
   });
 });

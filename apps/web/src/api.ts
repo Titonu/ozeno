@@ -619,6 +619,81 @@ export function createResetLink(userId: string): Promise<{ readonly link: string
   return apiRequest(`/api/v1/members/${encodeURIComponent(userId)}/reset-link`, { method: "POST", body: JSON.stringify({}) });
 }
 
+/** One step of "Where it stands". */
+export type ChainStepDto = ChainOrderDto | ChainMovedDto | ChainDocumentsDto | ChainNothingDueDto | ChainPaymentDto | ChainHiddenDto;
+
+interface ChainShown {
+  readonly restricted?: undefined;
+}
+
+export interface ChainOrderDto extends ChainShown {
+  readonly step: "order";
+  readonly kind: "sales_order" | "purchase_order";
+  readonly here: boolean;
+  readonly id: string;
+  readonly number?: string;
+  readonly status: string;
+  readonly date: string;
+}
+
+export interface ChainMovedDto extends ChainShown {
+  readonly step: "delivery" | "receipt";
+  readonly state: "not_needed" | "none" | "part" | "all";
+  /** Lines moved in full, of the lines that move stock. */
+  readonly done: number;
+  readonly of: number;
+}
+
+export interface ChainDocumentsDto extends ChainShown {
+  readonly step: "invoice" | "bill";
+  readonly here: boolean;
+  readonly documents: readonly ChainDocumentDto[];
+  readonly total?: MoneyDto;
+}
+
+export interface ChainNothingDueDto extends ChainShown {
+  readonly step: "payment";
+  readonly state: "not_due";
+}
+
+export interface ChainPaymentDto extends ChainShown {
+  readonly step: "payment";
+  readonly state: "none" | "part" | "paid";
+  readonly received: MoneyDto;
+  readonly open: MoneyDto;
+  readonly dueDate?: string;
+}
+
+/** A step the reader's role may not read: only what the order's status already tells. */
+export interface ChainHiddenDto {
+  readonly step: "delivery" | "receipt" | "invoice" | "bill" | "payment";
+  readonly restricted: true;
+  readonly here?: boolean;
+  readonly told?: "invoiced" | "not_invoiced" | "nothing_received" | "part_received" | "received" | "billed";
+}
+
+export interface ChainDocumentDto {
+  readonly id: string;
+  readonly number?: string;
+  readonly direction: "customer_invoice" | "vendor_bill";
+  readonly status: string;
+  readonly total: MoneyDto;
+}
+
+export type ChainKind = "sales_order" | "purchase_order" | "invoice";
+
+export interface ChainDto {
+  readonly kind: ChainKind;
+  readonly id: string;
+  readonly currency: string;
+  readonly steps: readonly ChainStepDto[];
+}
+
+/** Where a record stands: its order, what moved, what was invoiced and what was paid. */
+export function fetchChain(kind: ChainKind, id: string): Promise<ChainDto> {
+  return apiRequest(`/api/v1/records/${kind}/${encodeURIComponent(id)}/chain`);
+}
+
 export function fetchProposals(): Promise<ProposalsResponse> {
   return apiRequest("/api/v1/proposals");
 }

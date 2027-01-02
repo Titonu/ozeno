@@ -14,6 +14,7 @@ import { LedgerTable } from "../ui/LedgerTable";
 import { LinesInput, type Line } from "../ui/LinesInput";
 import { pricedFigures, readPricedLine, useLines } from "./documentLines";
 import { DocumentStatus, RecordPage } from "./RecordPage";
+import { WhereItStands } from "./WhereItStands";
 import type { ScreenProps } from "./shared";
 import { DeliveryForm, placesOf } from "./StockForms";
 
@@ -153,7 +154,7 @@ export function SalesOrderForm({ data, onSaved, onClose }: FormProps) {
 type SalesLine = SalesOrderDto["lines"][number] & { readonly index: number };
 
 /** One sales order with its lines, and what can be done with it now. */
-export function SalesOrderPage({ order, data, can, busy, run, onSaved, onClose }: { readonly order: SalesOrderDto; readonly onClose: () => void } & ScreenProps) {
+export function SalesOrderPage({ order, data, can, busy, run, onSaved, onClose, openRecord, mayOpenRecord }: { readonly order: SalesOrderDto; readonly onClose: () => void } & ScreenProps) {
   const [cancelling, setCancelling] = useState(false);
   const [delivering, setDelivering] = useState<DeliveryDto | null>(null);
   const dated = useDated(busy);
@@ -191,6 +192,7 @@ export function SalesOrderPage({ order, data, can, busy, run, onSaved, onClose }
       from="sales"
       onClose={onClose}
       asking={dated.form}
+      strip={<WhereItStands kind="sales_order" id={order.id} version={data} openRecord={openRecord} mayOpenRecord={mayOpenRecord} />}
       facts={[
         ["Status", <DocumentStatus key="status" kind="salesOrder" status={order.status} />],
         ["Order date", order.orderDate],

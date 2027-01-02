@@ -3,6 +3,7 @@ import { formatBps, formatMinorUnits } from "@ozeno/zenui";
 import { runAction, type OpportunityDto, type PipelineStageDto, type SalesOrderDto } from "../api";
 import { saleName } from "../documents";
 import { moneyColumn } from "../money";
+import { targetOf } from "../records";
 import { inWords, statusOf } from "../status";
 import { Button } from "../ui/Button";
 import { Field } from "../ui/Field";
@@ -22,7 +23,10 @@ type Page = "new-deal" | "new-order" | { readonly move: OpportunityDto } | { rea
 
 export function Sales(props: ScreenProps) {
   const { data, can, onSaved } = props;
-  const [page, setPage] = useState<Page | null>(null);
+  const [page, setPage] = useState<Page | null>(() => {
+    const order = targetOf(props.target, "sales_order");
+    return order === undefined ? null : { order };
+  });
   const close = () => setPage(null);
   const stages = new Map(data.pipelineStages.map((stage) => [stage.id, stage.name]));
   const names = new Map(data.parties.map((party) => [party.id, party.name]));

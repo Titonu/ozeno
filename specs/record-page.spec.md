@@ -39,8 +39,8 @@ A row of steps at the top of a record page, under the title: one `surface` with 
 |---|---|---|
 | Order | The status word the page already uses, and its date | none |
 | Delivery, Receipt | "Nothing delivered yet", "2 of 3 lines delivered", "All delivered" (or "received"). "Nothing to deliver" when no line moves stock. | lines in full, of lines that move stock |
-| Invoice, Bill | The number as a link, and its status. Posted gets the seal, "Voided" gets none. "Not invoiced yet" when there is none. Several bills show their count and total. | total |
-| Payment | "Nothing received yet", "Part received", "Paid". "Nothing due" when the invoice is voided or missing. | received, open, and the earliest due date that is still open |
+| Invoice, Bill | The number as a link, and its status. Posted gets the seal, "Voided" gets none. "Not invoiced yet" when there is none, "Not billed yet" for a bill. Several bills show their count and total. | total |
+| Payment | "Nothing received yet", "Part received", "Paid". For a bill: "Nothing paid yet", "Part paid", "Paid". "Nothing due" when the invoice is voided or missing. | received (for a bill: paid), open, and the earliest due date that is still open |
 
 - The currency is stated once, in the strip's caption.
 - Quantities and amounts are `Decimal` and `Money` strings from the server. The web app does no arithmetic on them.
@@ -240,3 +240,7 @@ Documents that change with the code:
 4. **The name on screen** is "Trail".
 5. **Layouts in this slice** are "Menu at the side" and "Menu at the top". A layout that keeps the menu closed at every width is left for later.
 6. **The layout is stored per browser.** No preferences table is added.
+
+## 11. Amended after freeze
+
+- **2027-01-02, by the founder:** a bill's steps use the buying words. The Bill step says "Not billed yet" when there is none. The Payment step says "Nothing paid yet", "Part paid" and "Paid", and names its figure "Paid" in place of "Received".

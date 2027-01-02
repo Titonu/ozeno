@@ -13,6 +13,7 @@ import { LedgerTable } from "../ui/LedgerTable";
 import { LinesInput } from "../ui/LinesInput";
 import { pricedFigures, readPricedLine, useLines } from "./documentLines";
 import { DocumentStatus, RecordPage } from "./RecordPage";
+import { WhereItStands } from "./WhereItStands";
 import { contactHelp } from "./SalesForms";
 import type { ScreenProps } from "./shared";
 
@@ -175,7 +176,7 @@ function TakeBackForm({ title, intro, action, dateField, save, done, onSaved, on
 }
 
 /** One invoice or bill with its lines and payments, and what can be done with it now. */
-export function InvoicePage({ invoice, data, can, onSaved, onClose }: FormProps & Pick<ScreenProps, "can"> & { readonly invoice: InvoiceDto }) {
+export function InvoicePage({ invoice, data, can, onSaved, onClose, openRecord, mayOpenRecord }: FormProps & Pick<ScreenProps, "can" | "openRecord" | "mayOpenRecord"> & { readonly invoice: InvoiceDto }) {
   const [page, setPage] = useState<"pay" | "void" | Settlement | null>(null);
   const back = () => setPage(null);
   const name = invoiceName(invoice);
@@ -228,6 +229,7 @@ export function InvoicePage({ invoice, data, can, onSaved, onClose }: FormProps 
       title={`${name}, ${contact}`}
       from="accounting"
       onClose={onClose}
+      strip={<WhereItStands kind="invoice" id={invoice.id} version={data} openRecord={openRecord} mayOpenRecord={mayOpenRecord} />}
       facts={[
         ["Status", <DocumentStatus key="status" kind="invoice" status={invoice.status} />],
         ["Date", invoice.issueDate],

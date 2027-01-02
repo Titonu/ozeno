@@ -17,6 +17,7 @@ import { ACTION_UNCERTAIN, errorText, UNREACHABLE } from "./errors";
 import { Account } from "./Account";
 import { mayOpen, Menu, WORKSPACES, type Workspace, type WorkspaceId } from "./Menu";
 import { inTopBar, usePreference, useWide, type LayoutMode } from "./preferences";
+import { holdsRecord, RECORD_WORKSPACE, type RecordKind, type RecordTarget } from "./records";
 import { Accounting } from "./screens/Accounting";
 import { Agents } from "./screens/Agents";
 import { Approvals } from "./screens/Approvals";
@@ -55,6 +56,8 @@ export function App() {
   const [busy, setBusy] = useState(false);
   /** Changes on every click in the menu, so choosing a page again leaves an open form. */
   const [visit, setVisit] = useState(0);
+  /** The record another page asked for. `checked` once the data was loaded again to look for it. */
+  const [target, setTarget] = useState<(RecordTarget & { readonly checked: boolean }) | null>(null);
   const [link, setLink] = useState(() => readLink(window.location.hash));
   const [me, setMe] = useState<MeResponse | null>(null);
   const [authChecked, setAuthChecked] = useState(false);
@@ -63,6 +66,9 @@ export function App() {
   const [message, setMessage] = useState<Message | null>(null);
   const [loadFailed, setLoadFailed] = useState(false);
   const latestLoad = useRef(0);
+  /** The record asked for last, for an answer that comes after the person moved on. */
+  const latestTarget = useRef<RecordTarget | null>(null);
+  latestTarget.current = target;
   /** The closed-menu bar of small screens, and of the top layout below 1280px. Where the menu is always there, this stays false. */
   const [menuOpen, setMenuOpen] = useState(false);
   const menuButton = useRef<HTMLButtonElement>(null);
@@ -106,6 +112,8 @@ export function App() {
     latestLoad.current += 1;
     setData(null);
     setProposals(NO_PROPOSALS);
+    // A record that was asked for belongs to the company it was asked in.
+    setTarget(null);
     setAccessDenied(false);
     setLoadFailed(false);
     setScope(next);
@@ -239,12 +247,51 @@ export function App() {
       : me.memberships.findIndex((m) => m.tenantId === scope.tenantId && m.companyId === scope.companyId);
 
   const openPage = (id: WorkspaceId) => {
+    setTarget(null);
     setActive(id);
     setVisit((count) => count + 1);
     setMessage(null);
     headingNext.current = menuOpen;
     setMenuOpen(false);
     void refreshProposals();
+  };
+
+  const mayOpenRecord = (kind: RecordKind) => visible(WORKSPACES.find((w) => w.id === RECORD_WORKSPACE[kind])!);
+
+  /** Opens a record's own page from any other page. Nothing in the address changes, as with `openPage`. */
+  const openRecord = (kind: RecordKind, id: string) => {
+    if (!mayOpenRecord(kind)) {
+      return;
+    }
+    const next = { kind, id };
+    const held = data !== null && holdsRecord(data, next);
+    setTarget({ ...next, checked: held });
+    setActive(RECORD_WORKSPACE[kind]);
+    setVisit((count) => count + 1);
+    setMessage(null);
+    headingNext.current = true;
+    setMenuOpen(false);
+    if (held) {
+      void refreshProposals();
+      return;
+    }
+    // It may be newer than the data on screen: look once more before saying it is gone.
+    void loadAll().then((fresh) => {
+      const asked = latestTarget.current;
+      // The person may have gone elsewhere meanwhile: then their page is left as it is.
+      if (asked?.kind !== kind || asked.id !== id) {
+        return;
+      }
+      if (!fresh) {
+        // The data could not be loaded, so nothing is known about the record. The load said why.
+        setTarget(null);
+        return;
+      }
+      setTarget({ ...next, checked: true });
+      // The screen starts again, now with the record, and the focus goes to its heading.
+      headingNext.current = true;
+      setVisit((count) => count + 1);
+    });
   };
 
   const handleSignOut = async () => {
@@ -257,6 +304,13 @@ export function App() {
       setActive("today");
     }
   }, [me, scope, activeWorkspace]);
+
+  useEffect(() => {
+    if (target?.checked === true && data !== null && !holdsRecord(data, target)) {
+      setTarget(null);
+      setMessage({ state: "attention", title: "This record is no longer available." });
+    }
+  }, [target, data]);
 
   if (link !== null) {
     return (
@@ -284,7 +338,7 @@ export function App() {
   const waiting = proposals.proposals.filter((proposal) => proposal.status === "pending").length;
   const waitingCount = `${waiting}${proposals.more && waiting === proposals.proposals.length ? "+" : ""}`;
   const company = `${scope?.tenantId}|${scope?.companyId}`;
-  const screenProps = { can, busy, run: (done: string, action: () => Promise<unknown>, posts = false) => void runAction(done, action, posts), onSaved: (done: string, posts = false) => showSaved(done, posts) };
+  const screenProps = { can, busy, run: (done: string, action: () => Promise<unknown>, posts = false) => void runAction(done, action, posts), onSaved: (done: string, posts = false) => showSaved(done, posts), openRecord, mayOpenRecord, ...(target === null ? {} : { target }) };
 
   const companyChoice = (
     <select
@@ -358,7 +412,7 @@ export function App() {
               ) : (
                 Screen !== undefined && <Screen key={`${company}|${visit}`} data={data} {...screenProps} />
               )}
-              {active === "approvals" && <Approvals key={company} data={data} list={proposals} onMessage={setMessage} onSaved={showSaved} onStale={refreshProposals} />}
+              {active === "approvals" && <Approvals key={`${company}|${target?.kind === "proposal" ? target.id : ""}`} {...(target?.kind === "proposal" ? { opened: target.id } : {})} data={data} list={proposals} onMessage={setMessage} onSaved={showSaved} onStale={refreshProposals} />}
               {active === "agents" && <Agents key={company} onError={showError} onDone={showDone} />}
               {active === "members" && <Members key={company} onError={showError} onDone={showDone} />}
             </>

@@ -803,6 +803,66 @@ select {
   margin: 0;
 }
 
+/* Where a record stands: one surface, a line between steps. On a narrow screen the steps go below each other. */
+.oz-strip {
+  display: flex;
+  flex-wrap: wrap;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  list-style: none;
+  border: 1px solid var(--oz-line);
+  border-radius: var(--oz-radius-sheet);
+  background: var(--oz-surface);
+}
+
+.oz-strip > li {
+  display: flex;
+  flex: 1 1 200px;
+  flex-direction: column;
+  gap: var(--oz-space-1);
+  min-width: 0;
+  /* The lines of the first row and column fall outside the surface and are cut off. */
+  margin: -1px 0 0 -1px;
+  padding: var(--oz-space-3) var(--oz-space-4);
+  border-top: 1px solid var(--oz-line);
+  border-left: 1px solid var(--oz-line);
+}
+
+.oz-strip-name {
+  font-weight: 600;
+}
+
+.oz-strip-name .oz-muted {
+  font-weight: 400;
+}
+
+.oz-strip-words,
+.oz-strip-list,
+.oz-strip dl {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--oz-space-3);
+  margin: 0;
+}
+
+.oz-strip dl > div {
+  display: flex;
+  gap: var(--oz-space-1);
+}
+
+.oz-strip dt {
+  color: var(--oz-muted);
+}
+
+.oz-strip dd {
+  margin: 0;
+}
+
+.oz-strip-caption {
+  margin: 0;
+}
+
 /* A value an agent suggests, until someone approves it */
 .oz-proposed {
   display: inline-block;
