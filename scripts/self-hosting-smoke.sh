@@ -177,10 +177,14 @@ code="$(curl --silent --output /dev/null --write-out '%{http_code}' --header "Or
 
 step "13. Create the demo company"
 DEMO_PASSWORD="$(secret)"
-printf '%s\n' "$DEMO_PASSWORD" | docker compose run --rm migrate ./apps/server/node_modules/.bin/tsx apps/server/src/admin.ts \
-  create-demo | grep -q 'demo/kayu-raya: built' || fail "The demo company was not built."
-docker compose run --rm migrate ./apps/server/node_modules/.bin/tsx apps/server/src/admin.ts \
-  create-demo < /dev/null | grep -q 'demo/kayu-raya: already-present' || fail "A second run of create-demo did not leave the demo company alone."
+# The answer is kept whole before it is searched: the command prints two lines, and a search that stops
+# at the first would close the pipe on the second and fail the step.
+answer="$(printf '%s\n' "$DEMO_PASSWORD" | docker compose run --rm migrate ./apps/server/node_modules/.bin/tsx apps/server/src/admin.ts \
+  create-demo)"
+[[ "$answer" == *"demo/kayu-raya: built"* ]] || fail "The demo company was not built."
+answer="$(docker compose run --rm migrate ./apps/server/node_modules/.bin/tsx apps/server/src/admin.ts \
+  create-demo < /dev/null)"
+[[ "$answer" == *"demo/kayu-raya: already-present"* ]] || fail "A second run of create-demo did not leave the demo company alone."
 code="$(curl --silent --output /dev/null --write-out '%{http_code}' --header "Origin: ${BASE}" --header "Content-Type: application/json" \
   --data "$(jq -n --arg password "$DEMO_PASSWORD" '{email: "budi@kayuraya.example", password: $password}')" "${BASE}/api/v1/auth/login")"
 [ "$code" = "200" ] || fail "The demo company's accountant cannot sign in (status ${code})."
