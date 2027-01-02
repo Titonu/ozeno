@@ -1,12 +1,16 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { ApiError, withDefaults, type BriefDto, type FindingDto, type ReportDto } from "../src/api";
+import { ApiError, withDefaults, type BriefDto, type DashboardData, type FindingDto, type PartyDto, type ReportDto, type TrialBalanceDto, type WorkspaceDto } from "../src/api";
 import type { ReactElement } from "react";
 import { Accounting } from "../src/screens/Accounting";
 import { BillForm, EntryPage, InvoicePage, JournalForm } from "../src/screens/AccountingForms";
 import { Agents, NewAgent } from "../src/screens/Agents";
-import { Contacts } from "../src/screens/Contacts";
+import { Contacts, ContactsView } from "../src/screens/Contacts";
+import { emptyList, type ListState, type Loaded } from "../src/loading";
+import type { ContactsQuery } from "../src/api";
+import { needsDashboard } from "../src/shell";
+import { WORKSPACES } from "../src/Menu";
 import { Inventory } from "../src/screens/Inventory";
 import { StockLevels } from "../src/screens/StockLevels";
 import { typedLevel } from "../src/typed";
@@ -19,7 +23,7 @@ import { DefaultAccountsForm, OpeningInvoiceForm, OpeningStockForm } from "../sr
 import { DealForm, SalesOrderForm, SalesOrderPage } from "../src/screens/SalesForms";
 import { Answer, periodWord, readyFor, ReportForm, Reports, titleOf, toQuestion } from "../src/screens/Reports";
 import { Sales } from "../src/screens/Sales";
-import { AccountForm, Settings } from "../src/screens/Settings";
+import { AccountForm, LimitsView, Settings } from "../src/screens/Settings";
 import { Setup } from "../src/screens/Setup";
 import { changedFields } from "../src/screens/shared";
 import { DeliveryForm, inStock, WriteOffForm } from "../src/screens/StockForms";
@@ -51,7 +55,26 @@ const limited = withDefaults({
     },
   ],
 });
-const props = { data: limited, busy: false, run: () => undefined, onSaved: async () => undefined, open: () => undefined, openRecord: () => undefined, mayOpenRecord: () => true };
+/** What the moved pages are handed in place of the dashboard. */
+const workspaceOf = ({ tenantId, companyId, role, currency, scale, needsSetup, accounts, fiscalPeriods, settingAccounts }: DashboardData): WorkspaceDto => ({
+  tenantId,
+  companyId,
+  role,
+  currency,
+  scale,
+  needsSetup,
+  accounts,
+  fiscalPeriods,
+  ...(settingAccounts === undefined ? {} : { settingAccounts }),
+  tooLong: [],
+});
+const props = { data: limited, workspace: workspaceOf(limited), version: 0, busy: false, run: () => undefined, onSaved: async () => undefined, open: () => undefined, openRecord: () => undefined, mayOpenRecord: () => true };
+const contactList = (rows: readonly PartyDto[], more: Partial<ListState<PartyDto, ContactsQuery>> = {}): ListState<PartyDto, ContactsQuery> => ({ ...emptyList<PartyDto, ContactsQuery>({}, false), rows, loaded: true, ...more });
+const contactsView = (state: ListState<PartyDto, ContactsQuery>, area: string | null = "crm", search = "") => (
+  <ContactsView state={state} search={search} area={area} onSearch={() => undefined} onNew={() => undefined} onEdit={() => undefined} onMore={() => undefined} onRetry={() => undefined} />
+);
+const ready = <T,>(value: T): Loaded<T> => ({ status: "ready", value, reloading: false });
+const balanced: TrialBalanceDto = { totalDebits: "0", totalCredits: "0", isBalanced: true, accounts: [] };
 
 describe("screens for a role that may not read accounting", () => {
   it.each([
@@ -98,8 +121,8 @@ describe("lists of records", () => {
       [Settings, "Open next year", "accounting:close_period"],
     ] as const) {
       const data = { ...limited, fiscalPeriods: [{ id: "a", startDate: "2027-01-01", endDate: "2027-01-31", status: "open" }] };
-      expect(html(<Screen {...props} data={data} can={only(permission)} />)).toContain(button);
-      expect(html(<Screen {...props} data={data} can={only()} />)).not.toContain(button);
+      expect(html(<Screen {...props} data={data} workspace={workspaceOf(data)} can={only(permission)} />)).toContain(button);
+      expect(html(<Screen {...props} data={data} workspace={workspaceOf(data)} can={only()} />)).not.toContain(button);
     }
   });
 
@@ -109,7 +132,7 @@ describe("lists of records", () => {
       { id: "b", startDate: "2027-02-01", endDate: "2027-02-28", status: "open" },
       { id: "c", startDate: "2027-03-01", endDate: "2027-03-31", status: "open" },
     ];
-    const shown = html(<Settings {...props} data={{ ...limited, fiscalPeriods: periods }} can={only("accounting:close_period")} />);
+    const shown = html(<Settings {...props} workspace={workspaceOf({ ...limited, fiscalPeriods: periods })} can={only("accounting:close_period")} />);
     expect(shown.match(/aria-label="Close [^"]+"/g)).toEqual(['aria-label="Close February 2027"']);
   });
 
@@ -117,6 +140,90 @@ describe("lists of records", () => {
     for (const Screen of [Contacts, Inventory, Settings]) {
       expect(html(<Screen {...props} can={() => true} />)).not.toMatch(/--posted|--proposed|oz-proposed/);
     }
+  });
+});
+
+describe("the contacts list", () => {
+  const apex: PartyDto = { id: "id-apex", kind: "organization", name: "Apex Supply", isActive: true };
+  const zed: PartyDto = { id: "id-zed", kind: "person", name: "Zed", email: "zed@x.test", isActive: false };
+
+  it("keeps the server's order, shows no id, and offers Edit only to those who may change", () => {
+    const shown = html(contactsView(contactList([zed, apex])));
+    expect(shown.indexOf("Zed")).toBeLessThan(shown.indexOf("Apex Supply"));
+    expect(shown).toMatch(/Search contacts<\/label><input/);
+    expect(shown).toContain('aria-label="Edit Zed"');
+    expect(shown).not.toMatch(/id-apex|id-zed|Show more|Loading/);
+    expect(html(contactsView(contactList([apex]), null))).not.toMatch(/Edit|New contact/);
+  });
+
+  it("says Loading before the first rows, and that there are none only after an answer", () => {
+    const loading = html(contactsView(emptyList({}, true)));
+    expect(loading).toContain("Loading…");
+    expect(loading).not.toMatch(/<table|No contacts/);
+    expect(html(contactsView(contactList([])))).toContain("No contacts yet");
+    expect(html(contactsView(contactList([], { query: { search: "q" } }), "crm", "q"))).toContain("No contacts match.");
+  });
+
+  it("offers Show more only when there is more", () => {
+    expect(html(contactsView(contactList([apex], { hasMore: true })))).toContain("Show more");
+    expect(html(contactsView(contactList([apex], { hasMore: true, loadingMore: true })))).toMatch(/disabled=""[^>]*>Loading…/);
+  });
+
+  it("I-LOAD-12: offers Try again after a failure, and keeps the rows when only more failed", () => {
+    const error = new ApiError("The server did not answer", 500);
+    const first = html(contactsView(contactList([], { loaded: false, failed: { during: "load", error } })));
+    expect(first).toMatch(/could not be loaded.*The server did not answer.*Try again/s);
+    expect(first).not.toMatch(/<table|Loading/);
+    const more = html(contactsView(contactList([apex], { hasMore: true, failed: { during: "more", error } })));
+    expect(more).toMatch(/Apex Supply.*More contacts could not be loaded.*Try again/s);
+    expect(more).not.toContain("Show more");
+  });
+});
+
+describe("the purchasing limits on Settings (I-LOAD-12)", () => {
+  const view = (loaded: Parameters<typeof LimitsView>[0]["loaded"]) => renderToStaticMarkup(<LimitsView loaded={loaded} onRetry={() => undefined} onChange={() => undefined} />);
+
+  it("say that they are loading, and offer to try again when they fail", () => {
+    expect(view({ status: "loading" })).toContain("Loading…");
+    const failed = view({ status: "failed", error: new Error("no") });
+    expect(failed).toContain("Try again");
+    expect(failed).not.toContain("Change limits");
+    const ready = view({ status: "ready", reloading: false, value: { maxPriceVarianceBps: 500, allowUnreceivedBilling: false } });
+    expect(ready).toContain("Change limits");
+    expect(ready).not.toContain("Try again");
+  });
+});
+
+describe("Settings with a list that is too long", () => {
+  const shown = (...tooLong: string[]) => {
+    const { accounts: _accounts, fiscalPeriods: _periods, ...rest } = workspaceOf({ ...limited, settingAccounts: { arAccountId: "a", apAccountId: "b", taxReceivableAccountId: "c" } });
+    return html(<Settings {...props} workspace={{ ...rest, tooLong }} can={() => true} />);
+  };
+
+  it("says so in that section, in place of an empty list", () => {
+    const accounts = shown("accounts");
+    expect(accounts).toContain("There are more than 2,000 accounts, so they cannot be listed here.");
+    expect(accounts).toContain("default accounts cannot be shown or changed here");
+    expect(accounts).not.toMatch(/No accounts yet|Not chosen yet|Change default accounts/);
+    const periods = shown("fiscalPeriods");
+    expect(periods).toContain("There are more than 2,000 periods, so they cannot be listed here.");
+    expect(periods).not.toMatch(/No periods yet|Open next year|more than 2,000 accounts/);
+  });
+});
+
+it("I-LOAD-11: only the pages that have not moved ask for the dashboard", () => {
+  expect(Object.fromEntries(WORKSPACES.map(({ id }) => [id, needsDashboard(id)]))).toEqual({
+    today: false,
+    approvals: true,
+    accounting: true,
+    sales: true,
+    inventory: true,
+    purchasing: true,
+    contacts: false,
+    reports: false,
+    settings: false,
+    agents: false,
+    members: false,
   });
 });
 
@@ -158,8 +265,17 @@ const brief: BriefDto = {
 };
 
 describe("Today", () => {
-  const today = (shown: BriefDto | null, failed: string | null = null, can: (permission: string) => boolean = () => true) =>
-    html(<TodayPage {...props} data={{ ...limited, fiscalPeriods: [] }} can={can} brief={shown} failed={failed} />);
+  const today = (shown: BriefDto | null, failed: string | null = null, can: (permission: string) => boolean = () => true, balance: Loaded<TrialBalanceDto | null> = ready(balanced)) =>
+    html(
+      <TodayPage
+        {...props}
+        can={can}
+        brief={shown === null ? (failed === null ? { status: "loading" } : { status: "failed", error: new ApiError(failed, 500) }) : ready(shown)}
+        balance={balance}
+        onRetryBrief={close}
+        onRetryBalance={close}
+      />,
+    );
 
   it("says how many things need a look, in words, each with its mark and the page that handles it", () => {
     const page = today(brief);
@@ -215,6 +331,19 @@ describe("Today", () => {
     expect(page).toContain("could not be loaded");
     expect(page).toMatch(/balance/);
     expect(page).not.toMatch(/needs? a look/);
+    expect(page).toMatch(/Try again/);
+  });
+
+  it("I-LOAD-12: loads and fails the ledger line on its own", () => {
+    const loading = today(brief, null, all, { status: "loading" });
+    expect(loading).toContain("Loading…");
+    expect(loading).not.toMatch(/The ledger balances|oz-state--posted/);
+    const failed = today(brief, null, all, { status: "failed", error: new ApiError("The server did not answer", 500) });
+    expect(failed).toContain("The trial balance could not be loaded");
+    expect(failed).toContain("Try again");
+    expect(failed).toContain("7 things need a look");
+    expect(failed).not.toContain("The ledger balances");
+    expect(today(brief, null, only("crm:read"), { status: "failed", error: new Error("x") })).not.toContain("trial balance");
   });
 });
 
@@ -350,7 +479,7 @@ it("an account can be marked as bank or cash, but not receivables or an expense,
   for (const id of ["acc-ar", "acc-1"]) {
     expect(form(id)).not.toContain("Bank or cash");
   }
-  const list = (isCash: boolean) => html(<Settings {...props} data={{ ...books, accounts: [{ ...books.accounts[1]!, isCash }] }} can={all} />);
+  const list = (isCash: boolean) => html(<Settings {...props} workspace={workspaceOf({ ...books, accounts: [{ ...books.accounts[1]!, isCash }] })} can={all} />);
   expect(list(true)).toMatch(/Bank or cash<\/th>.*<td>Yes<\/td>/);
   expect(list(false)).not.toContain("<td>Yes</td>");
 });
@@ -508,14 +637,14 @@ describe("buttons (specs/zenui-v2-1.spec.md, section 3)", () => {
   const priced = { ...order, status: "partially_received", lines: order.lines.map((line) => ({ ...line, receivedQty: "2", unitPrice: money })) };
   /** Every screen and form page, as a role sees it. */
   const pages = (can: (permission: string) => boolean): Readonly<Record<string, string>> => ({
-    Today: html(<TodayPage {...props} data={full} can={can} brief={brief} failed={null} />),
+    Today: html(<TodayPage {...props} workspace={workspaceOf(full)} can={can} brief={ready(brief)} balance={ready(balanced)} onRetryBrief={close} onRetryBalance={close} />),
     Accounting: html(<Accounting {...props} data={full} can={can} />),
     Sales: html(<Sales {...props} data={full} can={can} />),
     Inventory: html(<Inventory {...props} data={full} can={can} />),
     Purchasing: html(<Purchasing {...props} data={full} can={can} />),
-    Contacts: html(<Contacts {...props} data={full} can={can} />),
-    Reports: html(<Reports {...props} data={full} can={can} />),
-    Settings: html(<Settings {...props} data={full} can={can} />),
+    Contacts: html(contactsView(contactList(full.parties, { hasMore: true }), can("crm:write") ? "crm" : can("purchase:write") ? "purchase" : null)),
+    Reports: html(<Reports {...props} workspace={workspaceOf(full)} can={can} />),
+    Settings: html(<Settings {...props} workspace={workspaceOf(full)} can={can} />),
     Setup: html(<Setup can={can} onSaved={props.onSaved} />),
     Agents: html(<Agents onError={close} onDone={close} />),
     "a new agent": html(<NewAgent name="Helper" token="ozeno_agent_x" address="https://erp.example/mcp" onCopy={close} onClose={close} />),
@@ -589,7 +718,7 @@ describe("buttons (specs/zenui-v2-1.spec.md, section 3)", () => {
   });
 
   it("only a destructive row action that first asks is a red link", () => {
-    expect(html(<Settings {...props} data={full} can={all} />)).toMatch(/<button[^>]*class="oz-act oz-act--stop"[^>]*>Close<\/button>/);
+    expect(html(<Settings {...props} workspace={workspaceOf(full)} can={all} />)).toMatch(/<button[^>]*class="oz-act oz-act--stop"[^>]*>Close<\/button>/);
     expect(html(<Members onError={close} onDone={close} />)).not.toContain("oz-act--stop");
   });
 });

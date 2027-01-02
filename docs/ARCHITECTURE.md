@@ -9,7 +9,7 @@
 | PostgreSQL ledger, triggers, RLS, numbering, audit hash chain | Built (`packages/kernel/migrations/0001`–`0004`) |
 | Accounting, CRM, inventory, purchasing module logic | Built: pure TypeScript functions plus PostgreSQL command layers (`modules/*/src/pg`) |
 | Sign-in: local accounts (scrypt), sessions, lockout, roles and enforced permissions, invitation and reset links | Built (`0005_identity.sql`, `apps/server/src/auth.ts`, `permissions.ts`) |
-| HTTP API (`Hono`): dashboard, one route for every action, health | Built (`apps/server/src/app.ts`) |
+| HTTP API (`Hono`): workspace and paged lists, dashboard, one route for every action, health | Built (`apps/server/src/app.ts`) |
 | Web app (`Vite` + `React 19`) | Built: setup, contacts, products, accounts, periods, deals, orders, deliveries, stock write-offs, bills, payments, journal entries, opening balances, approvals |
 | Demo company | Base chapter built (`admin create-demo`, `apps/server/src/demo/`, `specs/demo-company.spec.md`) |
 | Typed RPC and OpenAPI (`oRPC`) | Planned |
@@ -97,8 +97,9 @@ ozeno/
 - **Sessions:** random 256-bit token, only its SHA-256 stored; idle expiry 12 hours, absolute 7 days; logout and password change revoke.
 - **Permissions:** every command and read declares the permissions it needs and is refused without them before any database work. Composite actions need every step's permission. The dashboard shows only the sections the role may read.
 - **Composite actions** run every write of one user action in one serializable transaction. A failure rolls back all of it.
-- **Reads** (the dashboard) run in a read-only repeatable-read snapshot.
-- **Whole lists** take a fixed number of queries, however many records the company has. They never send one query, or one parameter, for each record. The plan to load pages of rows instead is `specs/page-loading.spec.md`.
+- **Reads** run in a read-only repeatable-read snapshot.
+- **Pages load their own sections** (`specs/page-loading.spec.md`). After sign-in the web app reads `GET /api/v1/workspace`: currency, role, setup state and the short lists (accounts, periods, deal stages, stock places; a list over 2,000 rows is named instead of sent). Each page then reads what it shows: `GET /api/v1/trial-balance` (added up in PostgreSQL) and `GET /api/v1/lists/{list}` (50 rows a page, "Show more", search). Contacts and products are the first lists. These routes are for signed-in people; agents keep their own reads over the same queries, and neither side gains a field from the other. Today, Contacts, Reports and Settings load this way. Accounting, Sales, Inventory, Purchasing and Approvals still read the dashboard, each when it is opened, until they move.
+- **Whole lists** take a fixed number of queries, however many records the company has. They never send one query, or one parameter, for each record. Lists that can grow are read a page at a time.
 
 ## 6. Verification Harness (CI Gate)
 

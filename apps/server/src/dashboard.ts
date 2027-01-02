@@ -1,15 +1,16 @@
 import { subtractMoney } from "@ozeno/kernel";
 import { computeInvoiceTotals, computeTrialBalance } from "@ozeno/accounting";
-import { findPostingSettings, listInvoices, loadInvoiceNumbers } from "@ozeno/accounting/pg";
+import { listInvoices, loadInvoiceNumbers } from "@ozeno/accounting/pg";
 import { computeStockAvailability } from "@ozeno/inventory";
 import { computeSalesOrderTotals, computeWeightedPipeline } from "@ozeno/crm";
 import { listDeliveries, listOpportunities, listSalesOrders, listStageEvents, loadStages } from "@ozeno/crm/pg";
 import { computePurchaseOrderTotals } from "@ozeno/purchase";
 import { readStockLevels } from "@ozeno/pulse/pg";
 import { listMatchedBills, listPurchaseOrders } from "@ozeno/purchase/pg";
-import { loadInventoryState, loadValuationAccounts } from "@ozeno/inventory/pg";
+import { loadInventoryState } from "@ozeno/inventory/pg";
 import { verifyAuditChain } from "@ozeno/kernel";
 import { withoutInventoryCosts, withoutPurchaseCost } from "./costs.js";
+import { readSettingAccounts } from "./pages.js";
 import { needsSetup } from "./setup.js";
 import {
   getCompany,
@@ -86,19 +87,7 @@ export async function readDashboard(db: OzenoDb, ctx: AuthorizedContext, today: 
     });
     const headers = await loadEntryHeaders(db, ctx);
     out["journalEntries"] = journalEntries.map((entry) => ({ ...entry, ...headers.get(entry.id) }));
-    const posting = await findPostingSettings(db, ctx);
-    const stock = await loadValuationAccounts(db, ctx);
-    out["stockInterimAccountId"] = stock?.stockInterimAccountId;
-    out["settingAccounts"] =
-      posting === undefined
-        ? undefined
-        : {
-            ...posting.accounts,
-            inventoryAssetAccountId: stock?.inventoryAssetAccountId,
-            stockInterimAccountId: stock?.stockInterimAccountId,
-            salesAccountId: posting.salesAccountId,
-            openingBalanceAccountId: posting.openingBalanceAccountId,
-          };
+    Object.assign(out, await readSettingAccounts(db, ctx));
     out["trialBalance"] = computeTrialBalance(journalEntries);
     out["auditChain"] = auditChain.map(({ payload: _payload, tenantId: _tenant, companyId: _company, ...event }) => event);
     out["auditChainValid"] = verifyAuditChain(auditChain);

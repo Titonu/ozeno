@@ -5,13 +5,16 @@ import {
   fetchDashboard,
   fetchMe,
   fetchProposals,
+  fetchWorkspace,
   logout,
   setScope,
+  setSignedOutHandler,
   withDefaults,
   type DashboardData,
   type MeResponse,
   type ProposalsResponse,
   type Scope,
+  type WorkspaceDto,
 } from "./api";
 import { ACTION_UNCERTAIN, errorText, UNREACHABLE } from "./errors";
 import { Account } from "./Account";
@@ -31,14 +34,17 @@ import { Reports } from "./screens/Reports";
 import { Sales } from "./screens/Sales";
 import { Settings } from "./screens/Settings";
 import { Setup } from "./screens/Setup";
-import type { Message, ScreenProps } from "./screens/shared";
+import type { Message, MovedProps, ScreenProps } from "./screens/shared";
 import { Today } from "./screens/Today";
+import { needsDashboard } from "./shell";
 import { inWords } from "./status";
 import { Button } from "./ui/Button";
 import { Notice } from "./ui/Notice";
 
-/** The screens that need only the company's data. The others load their own. */
-const SCREENS: Partial<Record<WorkspaceId, ComponentType<ScreenProps>>> = { accounting: Accounting, sales: Sales, inventory: Inventory, purchasing: Purchasing, contacts: Contacts, reports: Reports, settings: Settings };
+/** The screens that read the dashboard. */
+const SCREENS: Partial<Record<WorkspaceId, ComponentType<ScreenProps>>> = { accounting: Accounting, sales: Sales, inventory: Inventory, purchasing: Purchasing };
+/** The screens that load their own sections, from the workspace on. */
+const MOVED: Partial<Record<WorkspaceId, ComponentType<MovedProps>>> = { contacts: Contacts, reports: Reports, settings: Settings };
 
 const NO_PROPOSALS: ProposalsResponse = { proposals: [], more: false };
 
@@ -51,7 +57,12 @@ export function App() {
   /** In the row of pages the company choice has no room, so it is in the account panel. Anywhere else the menu is the same in both layouts. */
   const topBar = inTopBar(layout, useWide());
   const [active, setActive] = useState<WorkspaceId>("today");
+  const [company, setCompany] = useState<WorkspaceDto | null>(null);
+  /** Goes up after every save. */
+  const [version, setVersion] = useState(0);
+  /** The dashboard, for the pages that still read it. Loaded when one of them is opened. */
   const [data, setData] = useState<DashboardData | null>(null);
+  const [dashboardFailed, setDashboardFailed] = useState(false);
   const [proposals, setProposals] = useState(NO_PROPOSALS);
   const [busy, setBusy] = useState(false);
   /** Changes on every click in the menu, so choosing a page again leaves an open form. */
@@ -66,6 +77,12 @@ export function App() {
   const [message, setMessage] = useState<Message | null>(null);
   const [loadFailed, setLoadFailed] = useState(false);
   const latestLoad = useRef(0);
+  const latestDashboard = useRef(0);
+  /** The dashboard request on its way, so that it is not asked for twice. */
+  const dashboardAsked = useRef<Promise<boolean> | null>(null);
+  /** The page on screen now, for a save that ends after the person moved on. */
+  const shownPage = useRef(active);
+  shownPage.current = active;
   /** The record asked for last, for an answer that comes after the person moved on. */
   const latestTarget = useRef<RecordTarget | null>(null);
   latestTarget.current = target;
@@ -90,16 +107,17 @@ export function App() {
   }, [menuOpen]);
 
   // A page chosen from the small-screen menu starts at its heading, not at the closed menu.
+  // A page that waits for its data has no heading yet, so this looks again when the data arrives.
   useEffect(() => {
     if (headingNext.current) {
-      headingNext.current = false;
       const heading = document.querySelector<HTMLElement>(".oz-content h1");
       if (heading !== null) {
+        headingNext.current = false;
         heading.tabIndex = -1;
         heading.focus();
       }
     }
-  }, [visit]);
+  }, [visit, data, company]);
 
   useEffect(() => {
     const onHashChange = () => setLink(readLink(window.location.hash));
@@ -110,7 +128,11 @@ export function App() {
   const chooseScope = useCallback((next: Scope | undefined) => {
     // Never show one company's figures under another company's name, also when an answer comes late.
     latestLoad.current += 1;
+    latestDashboard.current += 1;
+    dashboardAsked.current = null;
+    setCompany(null);
     setData(null);
+    setDashboardFailed(false);
     setProposals(NO_PROPOSALS);
     // A record that was asked for belongs to the company it was asked in.
     setTarget(null);
@@ -127,37 +149,81 @@ export function App() {
     chooseScope(undefined);
   }, [chooseScope]);
 
-  /** Resolves to false when the page does not show fresh data afterwards. */
-  const loadAll = useCallback(async (): Promise<boolean> => {
+  /** What a failed load of the workspace or the dashboard has in common. True when nothing more is to be said. */
+  const refused = useCallback(
+    (err: unknown): boolean => {
+      if (err instanceof ApiError && err.status === 401) {
+        signOutLocally();
+        return true;
+      }
+      if (err instanceof ApiError && err.status === 403) {
+        setCompany(null);
+        setData(null);
+        setAccessDenied(true);
+        return true;
+      }
+      setMessage(stopped(errorText(err, UNREACHABLE)));
+      return false;
+    },
+    [signOutLocally],
+  );
+
+  /** Loads the workspace and the proposals. Resolves to false when they are not fresh afterwards. */
+  const loadCompany = useCallback(async (): Promise<boolean> => {
     latestLoad.current += 1;
     const load = latestLoad.current;
     setLoadFailed(false);
     try {
-      const [dash, proposed] = await Promise.all([fetchDashboard(), fetchProposals()]);
+      // The proposals are their own section: without them the pages still open, with the list as it was.
+      const [workspace, proposed] = await Promise.all([fetchWorkspace(), fetchProposals().catch((err: unknown) => (err instanceof ApiError && err.status === 401 ? Promise.reject(err) : null))]);
       if (load !== latestLoad.current) {
         return false;
       }
-      setData(withDefaults(dash));
-      setProposals(proposed);
+      setCompany(workspace);
+      if (proposed !== null) {
+        setProposals(proposed);
+      }
       setAccessDenied(false);
-      return true;
+      return proposed !== null;
     } catch (err) {
-      if (load !== latestLoad.current) {
-        return false;
+      if (load === latestLoad.current && !refused(err)) {
+        setLoadFailed(true);
       }
-      if (err instanceof ApiError && err.status === 401) {
-        signOutLocally();
-        return false;
-      }
-      if (err instanceof ApiError && err.status === 403) {
-        setData(null);
-        setAccessDenied(true);
-        return false;
-      }
-      setLoadFailed(true);
-      setMessage(stopped(errorText(err, UNREACHABLE)));
       return false;
     }
+  }, [refused]);
+
+  /** Always asks anew, and overtakes a request on its way. Resolves to false when the data is not fresh afterwards. */
+  const loadDashboard = useCallback((): Promise<boolean> => {
+    latestDashboard.current += 1;
+    const load = latestDashboard.current;
+    setDashboardFailed(false);
+    const asked = fetchDashboard().then(
+      (dash) => {
+        if (load !== latestDashboard.current) {
+          return false;
+        }
+        dashboardAsked.current = null;
+        setData(withDefaults(dash));
+        return true;
+      },
+      (err: unknown) => {
+        if (load === latestDashboard.current) {
+          dashboardAsked.current = null;
+          if (!refused(err)) {
+            setDashboardFailed(true);
+          }
+        }
+        return false;
+      },
+    );
+    dashboardAsked.current = asked;
+    return asked;
+  }, [refused]);
+
+  useEffect(() => {
+    setSignedOutHandler(signOutLocally);
+    return () => setSignedOutHandler(undefined);
   }, [signOutLocally]);
 
   const loadSession = useCallback(async () => {
@@ -182,9 +248,9 @@ export function App() {
 
   useEffect(() => {
     if (me !== null && scope !== undefined) {
-      void loadAll();
+      void loadCompany();
     }
-  }, [me, scope, loadAll]);
+  }, [me, scope, loadCompany]);
 
   /** Agents submit at any time, so the list is read again when a person comes back to the page. */
   const refreshProposals = useCallback(async () => {
@@ -210,7 +276,17 @@ export function App() {
 
   /** Reloads the data after something was saved, then says what was done. */
   const showSaved = async (done: string, posts: boolean) => {
-    const fresh = await loadAll();
+    setVersion((count) => count + 1);
+    const onScreen = needsDashboard(shownPage.current);
+    if (!onScreen) {
+      // No page shows it, and it is old now: it loads again when a page needs it.
+      latestDashboard.current += 1;
+      dashboardAsked.current = null;
+      setData(null);
+      setDashboardFailed(false);
+    }
+    const loaded = await Promise.all([loadCompany(), onScreen ? loadDashboard() : true]);
+    const fresh = loaded.every(Boolean);
     setMessage({
       title: done,
       ...(posts ? { state: "posted" } : {}),
@@ -225,7 +301,10 @@ export function App() {
       await action();
       await showSaved(done, posts);
     } catch (err) {
-      setMessage(stopped(errorText(err, ACTION_UNCERTAIN)));
+      // A session that is over has signed the person out already.
+      if (!(err instanceof ApiError && err.status === 401)) {
+        setMessage(stopped(errorText(err, ACTION_UNCERTAIN)));
+      }
     } finally {
       setBusy(false);
     }
@@ -246,7 +325,17 @@ export function App() {
       ? -1
       : me.memberships.findIndex((m) => m.tenantId === scope.tenantId && m.companyId === scope.companyId);
 
+  // Only a page that still reads the dashboard asks for it.
+  const wantsDashboard = me !== null && scope !== undefined && needsDashboard(active) && visible(activeWorkspace) && data === null && !dashboardFailed && !accessDenied;
+  useEffect(() => {
+    if (wantsDashboard && dashboardAsked.current === null) {
+      void loadDashboard();
+    }
+  }, [wantsDashboard, scope, loadDashboard]);
+
   const openPage = (id: WorkspaceId) => {
+    // Choosing a page again after a failure tries again.
+    setDashboardFailed(false);
     setTarget(null);
     setActive(id);
     setVisit((count) => count + 1);
@@ -276,7 +365,8 @@ export function App() {
       return;
     }
     // It may be newer than the data on screen: look once more before saying it is gone.
-    void loadAll().then((fresh) => {
+    void refreshProposals();
+    void loadDashboard().then((fresh) => {
       const asked = latestTarget.current;
       // The person may have gone elsewhere meanwhile: then their page is left as it is.
       if (asked?.kind !== kind || asked.id !== id) {
@@ -335,9 +425,10 @@ export function App() {
   }
 
   const Screen = SCREENS[active];
+  const Moved = MOVED[active];
   const waiting = proposals.proposals.filter((proposal) => proposal.status === "pending").length;
   const waitingCount = `${waiting}${proposals.more && waiting === proposals.proposals.length ? "+" : ""}`;
-  const company = `${scope?.tenantId}|${scope?.companyId}`;
+  const companyKey = `${scope?.tenantId}|${scope?.companyId}`;
   const screenProps = { can, busy, run: (done: string, action: () => Promise<unknown>, posts = false) => void runAction(done, action, posts), onSaved: (done: string, posts = false) => showSaved(done, posts), openRecord, mayOpenRecord, ...(target === null ? {} : { target }) };
 
   const companyChoice = (
@@ -400,21 +491,40 @@ export function App() {
       <div className="oz-main">
         <main className="oz-content">
           {message !== null && <Notice {...message} onDismiss={() => setMessage(null)} />}
-          {data !== null ? (
+          {company !== null ? (
             <>
               {active === "today" && waiting > 0 && (
                 <Notice state="proposed" title={waiting === 1 ? "1 proposal waits for your decision" : `${waitingCount} proposals wait for your decision`} detail="Open Approvals to check what would change." />
               )}
-              {active === "today" && data.needsSetup ? (
-                <Setup key={company} can={can} onSaved={screenProps.onSaved} />
+              {active === "today" && company.needsSetup ? (
+                <Setup key={companyKey} can={can} onSaved={screenProps.onSaved} />
               ) : active === "today" ? (
-                <Today key={`${company}|${visit}`} data={data} {...screenProps} open={openPage} />
+                <Today key={`${companyKey}|${visit}`} workspace={company} version={version} can={can} onSaved={screenProps.onSaved} open={openPage} />
               ) : (
-                Screen !== undefined && <Screen key={`${company}|${visit}`} data={data} {...screenProps} />
+                Moved !== undefined && <Moved key={`${companyKey}|${visit}`} workspace={company} version={version} can={can} onSaved={screenProps.onSaved} />
               )}
-              {active === "approvals" && <Approvals key={`${company}|${target?.kind === "proposal" ? target.id : ""}`} {...(target?.kind === "proposal" ? { opened: target.id } : {})} data={data} list={proposals} onMessage={setMessage} onSaved={showSaved} onStale={refreshProposals} />}
-              {active === "agents" && <Agents key={company} onError={showError} onDone={showDone} />}
-              {active === "members" && <Members key={company} onError={showError} onDone={showDone} />}
+              {needsDashboard(active) &&
+                (data !== null ? (
+                  <>
+                    {Screen !== undefined && <Screen key={`${companyKey}|${visit}`} data={data} {...screenProps} />}
+                    {active === "approvals" && <Approvals key={`${companyKey}|${target?.kind === "proposal" ? target.id : ""}`} {...(target?.kind === "proposal" ? { opened: target.id } : {})} data={data} list={proposals} onMessage={setMessage} onSaved={showSaved} onStale={refreshProposals} />}
+                  </>
+                ) : dashboardFailed ? (
+                  <div>
+                    <Button
+                      onClick={() => {
+                        setMessage(null);
+                        void loadDashboard();
+                      }}
+                    >
+                      Try again
+                    </Button>
+                  </div>
+                ) : (
+                  <p className="oz-muted">Loading…</p>
+                ))}
+              {active === "agents" && <Agents key={companyKey} onError={showError} onDone={showDone} />}
+              {active === "members" && <Members key={companyKey} onError={showError} onDone={showDone} />}
             </>
           ) : scope === undefined ? (
             <Notice state="attention" title="You do not belong to a company yet" detail="Ask an owner to invite you." />
@@ -425,7 +535,7 @@ export function App() {
               <Button
                 onClick={() => {
                   setMessage(null);
-                  void loadAll();
+                  void loadCompany();
                 }}
               >
                 Try again

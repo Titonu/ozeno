@@ -1,6 +1,8 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
+import type { Loaded } from "../loading";
+import { useLoaded } from "../useLoading";
 import { formatBps } from "@ozeno/zenui";
-import { fetchPurchasingLimits, newId, runAction, savePurchasingLimits, type AccountDto, type FiscalPeriodDto, type PurchasingLimitsDto } from "../api";
+import { fetchPurchasingLimits, newId, runAction, savePurchasingLimits, type AccountDto, type DashboardData, type FiscalPeriodDto, type PurchasingLimitsDto } from "../api";
 import { dayAfter, periodName } from "../dates";
 import { errorText, UNREACHABLE } from "../errors";
 import { bpsToPercent, percentToBps } from "../percent";
@@ -12,7 +14,7 @@ import { FormPage } from "../ui/FormPage";
 import { LedgerTable } from "../ui/LedgerTable";
 import { Notice } from "../ui/Notice";
 import { DefaultAccountsForm, OpeningInvoiceForm, OpeningStockForm } from "./OpeningForms";
-import { ActiveField, activeWord, changedFields, type ScreenProps } from "./shared";
+import { ActiveField, activeWord, changedFields, type MovedProps, type ScreenProps } from "./shared";
 
 type Page =
   | { readonly kind: "account"; readonly account: AccountDto | null }
@@ -24,11 +26,15 @@ type Page =
 const ACCOUNT_TYPES = ["asset", "liability", "equity", "revenue", "expense"] as const;
 
 /** Accounts and periods, and for the owner the limits supplier bills are checked against. */
-export function Settings({ data, can, onSaved }: ScreenProps) {
+export function Settings({ workspace, version, can, onSaved }: MovedProps) {
   const [page, setPage] = useState<Page | null>(null);
   const close = () => setPage(null);
+  /** A list that is too long is absent, and only the sections that need it say so. */
+  const tooManyAccounts = workspace.tooLong.includes("accounts");
+  const tooManyPeriods = workspace.tooLong.includes("fiscalPeriods");
+  const data = { ...workspace, accounts: workspace.accounts ?? [], fiscalPeriods: workspace.fiscalPeriods ?? [] };
 
-  if (data.needsSetup) {
+  if (workspace.needsSetup) {
     return (
       <>
         <h1 className="oz-title">Settings</h1>
@@ -96,41 +102,49 @@ export function Settings({ data, can, onSaved }: ScreenProps) {
             </Button>
           )}
         </div>
-        <LedgerTable
-          label="Accounts"
-          rows={data.accounts}
-          rowKey={(account) => account.id}
-          empty="No accounts yet."
-          columns={[
-            { head: "Code", cell: (account) => account.code },
-            { head: "Name", cell: (account) => account.name },
-            { head: "Type", cell: (account) => inWords(account.type) },
-            { head: "Bank or cash", cell: (account) => (account.isCash ? "Yes" : "") },
-            { head: "Status", cell: (account) => activeWord(account.isActive) },
-            {
-              head: "Action",
-              cell: (account) =>
-                can("accounting:write") && (
-                  <Button kind="link" aria-label={`Edit ${account.code} ${account.name}`} onClick={() => setPage({ kind: "account", account })}>
-                    Edit
-                  </Button>
-                ),
-            },
-          ]}
-        />
+        {tooManyAccounts ? (
+          <p className="oz-muted">There are more than 2,000 accounts, so they cannot be listed here.</p>
+        ) : (
+          <LedgerTable
+            label="Accounts"
+            rows={data.accounts}
+            rowKey={(account) => account.id}
+            empty="No accounts yet."
+            columns={[
+              { head: "Code", cell: (account) => account.code },
+              { head: "Name", cell: (account) => account.name },
+              { head: "Type", cell: (account) => inWords(account.type) },
+              { head: "Bank or cash", cell: (account) => (account.isCash ? "Yes" : "") },
+              { head: "Status", cell: (account) => activeWord(account.isActive) },
+              {
+                head: "Action",
+                cell: (account) =>
+                  can("accounting:write") && (
+                    <Button kind="link" aria-label={`Edit ${account.code} ${account.name}`} onClick={() => setPage({ kind: "account", account })}>
+                      Edit
+                    </Button>
+                  ),
+              },
+            ]}
+          />
+        )}
       </section>
       {data.settingAccounts !== undefined && (
         <section>
           <div className="oz-section-head">
             <h2 className="oz-section">Default accounts</h2>
-            {can("accounting:write") && <Button onClick={() => setPage({ kind: "default-accounts" })}>Change default accounts</Button>}
+            {can("accounting:write") && !tooManyAccounts && <Button onClick={() => setPage({ kind: "default-accounts" })}>Change default accounts</Button>}
           </div>
-          <Facts
-            facts={[
-              ["Sales", accountName(data.settingAccounts.salesAccountId)],
-              ["Opening balance", accountName(data.settingAccounts.openingBalanceAccountId)],
-            ]}
-          />
+          {tooManyAccounts ? (
+            <p className="oz-muted">There are more than 2,000 accounts, so the default accounts cannot be shown or changed here.</p>
+          ) : (
+            <Facts
+              facts={[
+                ["Sales", accountName(data.settingAccounts.salesAccountId)],
+                ["Opening balance", accountName(data.settingAccounts.openingBalanceAccountId)],
+              ]}
+            />
+          )}
         </section>
       )}
       {can("accounting:write") && (
@@ -152,34 +166,43 @@ export function Settings({ data, can, onSaved }: ScreenProps) {
             </Button>
           )}
         </div>
-        <LedgerTable
-          label="Periods"
-          rows={data.fiscalPeriods}
-          rowKey={(period) => period.id}
-          empty="No periods yet."
-          columns={[
-            { head: "Period", cell: (period) => periodName(period) },
-            { head: "Status", cell: (period) => inWords(period.status) },
-            {
-              head: "Action",
-              // Periods close in order, so only the oldest open one has the button.
-              cell: (period) =>
-                period === oldestOpen &&
-                can("accounting:close_period") && (
-                  <Button kind="link" stop aria-label={`Close ${periodName(period)}`} onClick={() => setPage({ kind: "close", period })}>
-                    Close
-                  </Button>
-                ),
-            },
-          ]}
-        />
+        {tooManyPeriods ? (
+          <p className="oz-muted">There are more than 2,000 periods, so they cannot be listed here.</p>
+        ) : (
+          <LedgerTable
+            label="Periods"
+            rows={data.fiscalPeriods}
+            rowKey={(period) => period.id}
+            empty="No periods yet."
+            columns={[
+              { head: "Period", cell: (period) => periodName(period) },
+              { head: "Status", cell: (period) => inWords(period.status) },
+              {
+                head: "Action",
+                // Periods close in order, so only the oldest open one has the button.
+                cell: (period) =>
+                  period === oldestOpen &&
+                  can("accounting:close_period") && (
+                    <Button kind="link" stop aria-label={`Close ${periodName(period)}`} onClick={() => setPage({ kind: "close", period })}>
+                      Close
+                    </Button>
+                  ),
+              },
+            ]}
+          />
+        )}
       </section>
-      {can("company:configure") && <Limits onChange={(limits) => setPage({ kind: "limits", limits })} />}
+      {can("company:configure") && <Limits version={version} onChange={(limits) => setPage({ kind: "limits", limits })} />}
     </>
   );
 }
 
-export function AccountForm({ account, data, onSaved, onClose }: { readonly account: AccountDto | null; readonly onClose: () => void } & Pick<ScreenProps, "data" | "onSaved">) {
+export function AccountForm({
+  account,
+  data,
+  onSaved,
+  onClose,
+}: { readonly account: AccountDto | null; readonly data: Pick<DashboardData, "settingAccounts">; readonly onClose: () => void } & Pick<ScreenProps, "onSaved">) {
   const [id] = useState(newId);
   const [code, setCode] = useState(account?.code ?? "");
   const [name, setName] = useState(account?.name ?? "");
@@ -251,21 +274,13 @@ export function AccountForm({ account, data, onSaved, onClose }: { readonly acco
   );
 }
 
-function Limits({ onChange }: { readonly onChange: (limits: PurchasingLimitsDto) => void }) {
-  const [limits, setLimits] = useState<PurchasingLimitsDto | null>(null);
-  const [failed, setFailed] = useState<string | null>(null);
+function Limits({ version, onChange }: { readonly version: number; readonly onChange: (limits: PurchasingLimitsDto) => void }) {
+  const loaded = useLoaded(fetchPurchasingLimits, [], version);
+  return <LimitsView loaded={loaded.state} onRetry={loaded.reload} onChange={onChange} />;
+}
 
-  useEffect(() => {
-    let current = true;
-    fetchPurchasingLimits().then(
-      (loaded) => current && setLimits(loaded),
-      (err: unknown) => current && setFailed(errorText(err, UNREACHABLE)),
-    );
-    return () => {
-      current = false;
-    };
-  }, []);
-
+export function LimitsView({ loaded, onRetry, onChange }: { readonly loaded: Loaded<PurchasingLimitsDto>; readonly onRetry: () => void; readonly onChange: (limits: PurchasingLimitsDto) => void }) {
+  const limits = loaded.status === "ready" ? loaded.value : null;
   return (
     <section>
       <div className="oz-section-head">
@@ -276,7 +291,15 @@ function Limits({ onChange }: { readonly onChange: (limits: PurchasingLimitsDto)
           </Button>
         )}
       </div>
-      {failed !== null && <Notice state="stopped" title={failed} />}
+      {loaded.status === "loading" && <p className="oz-muted">Loading…</p>}
+      {loaded.status === "failed" && (
+        <>
+          <Notice state="stopped" title={errorText(loaded.error, UNREACHABLE)} />
+          <div className="oz-actions">
+            <Button onClick={onRetry}>Try again</Button>
+          </div>
+        </>
+      )}
       {limits !== null && (
         <p>
           A supplier bill may be up to {formatBps(limits.maxPriceVarianceBps)} above or below the ordered price.{" "}

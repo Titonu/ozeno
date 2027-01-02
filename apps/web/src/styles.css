@@ -1145,6 +1145,76 @@ textarea {
   accent-color: var(--oz-ink);
 }
 
+/* A field that is typed in to choose from many: the matches float below it */
+.oz-search {
+  position: relative;
+}
+
+.oz-search input {
+  width: 100%;
+}
+
+.oz-search-popup {
+  position: absolute;
+  top: calc(100% + var(--oz-space-1));
+  right: 0;
+  left: 0;
+  z-index: 3;
+  min-width: 220px;
+  max-height: 320px;
+  overflow-y: auto;
+  border: 1px solid var(--oz-line);
+  border-radius: var(--oz-radius-control);
+  background: var(--oz-surface);
+  box-shadow: var(--oz-shadow-float);
+}
+
+.oz-search-popup ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.oz-search-popup li {
+  display: flex;
+  align-items: center;
+  min-height: var(--oz-row);
+  padding: var(--oz-space-1) var(--oz-space-3);
+  overflow-wrap: anywhere;
+  white-space: normal;
+  cursor: pointer;
+}
+
+.oz-search-popup li:hover {
+  background: var(--oz-sunken);
+}
+
+/* A line at the side as well, so colour is not the only sign. */
+.oz-search-popup li[aria-selected="true"] {
+  background: var(--oz-sunken);
+  box-shadow: inset 2px 0 0 var(--oz-ink);
+}
+
+.oz-search-note {
+  padding: var(--oz-space-2) var(--oz-space-3);
+  color: var(--oz-muted);
+}
+
+.oz-search-popup .oz-btn {
+  margin: 0 var(--oz-space-3) var(--oz-space-3);
+}
+
+[data-density="compact"] .oz-search-popup li {
+  font-size: var(--oz-text-dense);
+  line-height: 18px;
+}
+
+/* A table scrolls on its own and would cut a floating list off, so here it makes the row taller. */
+.oz-lines .oz-search-popup {
+  position: static;
+  margin-top: var(--oz-space-1);
+}
+
 @media (max-width: 900px) {
   .oz-findings li {
     grid-template-columns: minmax(0, 1fr);

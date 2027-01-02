@@ -1,56 +1,109 @@
 import { useState } from "react";
-import { newId, runAction, type PartyDto } from "../api";
+import { fetchContacts, newId, runAction, type ContactsQuery, type PartyDto } from "../api";
+import { errorText, UNREACHABLE } from "../errors";
+import type { ListState } from "../loading";
+import { useList } from "../useLoading";
 import { Button } from "../ui/Button";
 import { Field } from "../ui/Field";
 import { FormPage } from "../ui/FormPage";
 import { LedgerTable } from "../ui/LedgerTable";
-import { ActiveField, activeWord, changedFields, type ScreenProps } from "./shared";
+import { Notice } from "../ui/Notice";
+import { ActiveField, activeWord, changedFields, type MovedProps, type ScreenProps } from "./shared";
 
 const KINDS = { organization: "Company", person: "Person" } as const;
 
 /** Customers and suppliers. One contact can be both. */
-export function Contacts({ data, can, onSaved }: ScreenProps) {
+export function Contacts({ can, onSaved, version }: MovedProps) {
   const [open, setOpen] = useState<PartyDto | "new" | null>(null);
+  const [search, setSearch] = useState("");
+  const typed = search.trim();
+  const list = useList(fetchContacts, typed === "" ? {} : { search: typed }, version);
   // Sales and purchasing have the same action under their own permission.
   const area = can("crm:write") ? "crm" : can("purchase:write") ? "purchase" : null;
   if (open !== null && area !== null) {
     return <ContactForm contact={open === "new" ? null : open} area={area} onSaved={onSaved} onClose={() => setOpen(null)} />;
   }
   return (
+    <ContactsView
+      state={list.state}
+      search={search}
+      area={area}
+      onSearch={setSearch}
+      onNew={() => setOpen("new")}
+      onEdit={setOpen}
+      onMore={list.more}
+      onRetry={list.retry}
+    />
+  );
+}
+
+interface ContactsViewProps {
+  readonly state: ListState<PartyDto, ContactsQuery>;
+  readonly search: string;
+  /** Null for someone who may not change contacts. */
+  readonly area: string | null;
+  readonly onSearch: (text: string) => void;
+  readonly onNew: () => void;
+  readonly onEdit: (contact: PartyDto) => void;
+  readonly onMore: () => void;
+  readonly onRetry: () => void;
+}
+
+/** The page with no state of its own, so that a test can draw it in any state. Rows keep the server's order. */
+export function ContactsView({ state, search, area, onSearch, onNew, onEdit, onMore, onRetry }: ContactsViewProps) {
+  const { rows, loaded, loading, loadingMore, hasMore, failed } = state;
+  return (
     <>
       <div className="oz-section-head">
         <h1 className="oz-title">Contacts</h1>
-        {area !== null && (
-          <Button onClick={() => setOpen("new")}>
-            New contact
-          </Button>
-        )}
+        {area !== null && <Button onClick={onNew}>New contact</Button>}
       </div>
-      <LedgerTable
-        label="Contacts"
-        rows={[...data.parties].sort((a, b) => a.name.localeCompare(b.name))}
-        rowKey={(contact) => contact.id}
-        empty="No contacts yet. Add the people and companies you sell to and buy from."
-        columns={[
-          { head: "Name", cell: (contact) => contact.name },
-          { head: "Type", cell: (contact) => KINDS[contact.kind] },
-          { head: "Email", cell: (contact) => contact.email ?? "None" },
-          { head: "Phone", cell: (contact) => contact.phone ?? "None" },
-          { head: "Status", cell: (contact) => activeWord(contact.isActive) },
-          ...(area === null
-            ? []
-            : [
-                {
-                  head: "Action",
-                  cell: (contact: PartyDto) => (
-                    <Button kind="link" aria-label={`Edit ${contact.name}`} onClick={() => setOpen(contact)}>
-                      Edit
-                    </Button>
-                  ),
-                },
-              ]),
-        ]}
-      />
+      <div className="oz-form">
+        <Field label="Search contacts">{(control) => <input {...control} type="search" maxLength={200} value={search} onChange={(e) => onSearch(e.target.value)} />}</Field>
+      </div>
+      {loaded && (
+        <LedgerTable
+          label="Contacts"
+          rows={rows}
+          rowKey={(contact) => contact.id}
+          empty={state.query?.search === undefined ? "No contacts yet. Add the people and companies you sell to and buy from." : "No contacts match."}
+          columns={[
+            { head: "Name", cell: (contact) => contact.name },
+            { head: "Type", cell: (contact) => KINDS[contact.kind] },
+            { head: "Email", cell: (contact) => contact.email ?? "None" },
+            { head: "Phone", cell: (contact) => contact.phone ?? "None" },
+            { head: "Status", cell: (contact) => activeWord(contact.isActive) },
+            ...(area === null
+              ? []
+              : [
+                  {
+                    head: "Action",
+                    cell: (contact: PartyDto) => (
+                      <Button kind="link" aria-label={`Edit ${contact.name}`} onClick={() => onEdit(contact)}>
+                        Edit
+                      </Button>
+                    ),
+                  },
+                ]),
+          ]}
+        />
+      )}
+      {!loaded && failed === undefined && <p className="oz-muted">Loading…</p>}
+      {failed !== undefined && (
+        <>
+          <Notice state="stopped" title={failed.during === "more" ? "More contacts could not be loaded" : "The contacts could not be loaded"} detail={errorText(failed.error, UNREACHABLE)} />
+          <div className="oz-actions">
+            <Button onClick={onRetry}>Try again</Button>
+          </div>
+        </>
+      )}
+      {hasMore && failed === undefined && (
+        <div className="oz-actions">
+          <Button disabled={loading || loadingMore} onClick={onMore}>
+            {loadingMore ? "Loading…" : "Show more"}
+          </Button>
+        </div>
+      )}
     </>
   );
 }

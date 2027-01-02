@@ -1,24 +1,27 @@
 import { useState } from "react";
-import { newId, runAction, type DashboardData } from "../api";
-import { accountsOfType, contactOptions, productOptions } from "../choices";
+import { fetchContacts, fetchProducts, newId, runAction, type DashboardData } from "../api";
+import { accountsOfType, type Option } from "../choices";
 import { Typed } from "../typed";
 import { FormPage } from "../ui/FormPage";
 import { DateInput, NumberInput, SelectInput, TextInput } from "../ui/inputs";
-import { contactHelp } from "./SalesForms";
+import { MOST_MATCHES, SearchInput } from "../ui/SearchInput";
 import type { ScreenProps } from "./shared";
 
-interface FormProps extends Pick<ScreenProps, "onSaved"> {
-  readonly data: DashboardData;
+interface FormProps<Data = DashboardData> extends Pick<ScreenProps, "onSaved"> {
+  readonly data: Data;
   readonly onClose: () => void;
 }
 
 /** Opening balances usually go on the first open day. */
-const firstOpenDay = (data: DashboardData) => data.fiscalPeriods.find((period) => period.status === "open")?.startDate ?? "";
+const firstOpenDay = (data: Pick<DashboardData, "fiscalPeriods">) => data.fiscalPeriods.find((period) => period.status === "open")?.startDate ?? "";
 
-export function OpeningInvoiceForm({ data, onSaved, onClose }: FormProps) {
+const searchContacts = async (search: string): Promise<readonly Option[]> =>
+  (await fetchContacts({ search, isActive: true }, { limit: MOST_MATCHES })).rows.map((contact) => ({ value: contact.id, label: contact.name }));
+
+export function OpeningInvoiceForm({ data, onSaved, onClose }: FormProps<Pick<DashboardData, "currency" | "scale" | "fiscalPeriods">>) {
   const [id] = useState(newId);
   const [direction, setDirection] = useState("");
-  const [partyId, setPartyId] = useState("");
+  const [party, setParty] = useState<Option | null>(null);
   const [description, setDescription] = useState("");
   const [amount, setAmount] = useState("");
   const [issueDate, setIssueDate] = useState("");
@@ -30,7 +33,7 @@ export function OpeningInvoiceForm({ data, onSaved, onClose }: FormProps) {
     const typed = new Typed(data.scale);
     const amountMinor = typed.amount("amountMinor", amount, true);
     typed.check();
-    await runAction("accounting.opening_invoice.post", { id, direction, partyId, description, issueDate, ...(dueDate === "" ? {} : { dueDate }), postingDate, amountMinor });
+    await runAction("accounting.opening_invoice.post", { id, direction, partyId: party?.value ?? "", description, issueDate, ...(dueDate === "" ? {} : { dueDate }), postingDate, amountMinor });
   };
   return (
     <FormPage
@@ -55,7 +58,7 @@ export function OpeningInvoiceForm({ data, onSaved, onClose }: FormProps) {
             onChange={setDirection}
             {...error("direction")}
           />
-          <SelectInput label={isBill ? "Supplier" : "Customer"} choose="Choose a contact" options={contactOptions(data)} {...contactHelp(data)} value={partyId} onChange={setPartyId} {...error("partyId")} />
+          <SearchInput label={isBill ? "Supplier" : "Customer"} value={party} onChange={setParty} search={searchContacts} {...error("partyId")} />
           <TextInput label="Description" help="What you recognise it by, such as its old number." maxLength={500} value={description} onChange={setDescription} {...error("description")} />
           <NumberInput label={`Left to pay, ${data.currency}`} value={amount} onChange={setAmount} {...error("amountMinor")} />
           <DateInput label="Original date" value={issueDate} onChange={setIssueDate} {...error("issueDate")} />
@@ -67,17 +70,33 @@ export function OpeningInvoiceForm({ data, onSaved, onClose }: FormProps) {
   );
 }
 
-export function OpeningStockForm({ data, onSaved, onClose }: FormProps) {
+/** A product to choose, with the unit it is counted in. */
+interface ProductOption extends Option {
+  readonly uom: string;
+}
+
+const searchProducts = async (search: string): Promise<readonly ProductOption[]> =>
+  (await fetchProducts({ search, isActive: true }, { limit: MOST_MATCHES })).rows.map((product) => ({ value: product.id, label: `${product.sku} ${product.name}`, uom: product.uom }));
+
+export function OpeningStockForm({ data, onSaved, onClose }: FormProps<Pick<DashboardData, "currency" | "scale" | "fiscalPeriods">>) {
   const [id] = useState(newId);
-  const [productId, setProductId] = useState("");
+  const [product, setProduct] = useState<ProductOption | null>(null);
+  /** The units of the products found so far: the field hands back a name and an id only. */
+  const [units] = useState(() => new Map<string, string>());
+  const search = async (text: string) => {
+    const found = await searchProducts(text);
+    for (const option of found) {
+      units.set(option.value, option.uom);
+    }
+    return found;
+  };
   const [quantity, setQuantity] = useState("");
   const [unitCost, setUnitCost] = useState("");
   const [postingDate, setPostingDate] = useState(() => firstOpenDay(data));
-  const product = data.inventory.products.find((candidate) => candidate.id === productId);
 
   const save = async () => {
     const typed = new Typed(data.scale);
-    const input = { id, productId, quantity: typed.quantity("quantity", quantity), unitCostMinor: typed.amount("unitCostMinor", unitCost, true), postingDate };
+    const input = { id, productId: product?.value ?? "", quantity: typed.quantity("quantity", quantity), unitCostMinor: typed.amount("unitCostMinor", unitCost, true), postingDate };
     typed.check();
     await runAction("inventory.opening_stock.post", input);
   };
@@ -87,13 +106,13 @@ export function OpeningStockForm({ data, onSaved, onClose }: FormProps) {
       intro="What you had in stock when you started with Ozeno. Goods that arrive later are received on their purchase order."
       action="Post opening stock"
       save={save}
-      onSaved={() => onSaved(`${quantity.trim()} ${product?.name ?? ""} brought in`, true)}
+      onSaved={() => onSaved(`${quantity.trim()} ${product?.label ?? ""} brought in`, true)}
       onClose={onClose}
     >
       {(error) => (
         <>
-          <SelectInput label="Product" choose="Choose a product" autoFocus options={productOptions(data)} value={productId} onChange={setProductId} {...error("productId")} />
-          <NumberInput label={product === undefined ? "Quantity" : `Quantity, ${product.uom}`} value={quantity} onChange={setQuantity} {...error("quantity")} />
+          <SearchInput label="Product" autoFocus value={product} onChange={(next) => setProduct(next === null ? null : { ...next, uom: units.get(next.value) ?? "" })} search={search} {...error("productId")} />
+          <NumberInput label={product === null || product.uom === "" ? "Quantity" : `Quantity, ${product.uom}`} value={quantity} onChange={setQuantity} {...error("quantity")} />
           <NumberInput label={`Cost of one, ${data.currency}`} value={unitCost} onChange={setUnitCost} {...error("unitCostMinor")} />
           <DateInput label="Post on" help="A date in an open period, usually your first day with Ozeno." value={postingDate} onChange={setPostingDate} {...error("postingDate")} />
         </>
@@ -102,7 +121,7 @@ export function OpeningStockForm({ data, onSaved, onClose }: FormProps) {
   );
 }
 
-export function DefaultAccountsForm({ data, onSaved, onClose }: FormProps) {
+export function DefaultAccountsForm({ data, onSaved, onClose }: FormProps<Pick<DashboardData, "accounts" | "settingAccounts">>) {
   const [salesAccountId, setSales] = useState(data.settingAccounts?.salesAccountId ?? "");
   const [openingBalanceAccountId, setOpening] = useState(data.settingAccounts?.openingBalanceAccountId ?? "");
   return (
