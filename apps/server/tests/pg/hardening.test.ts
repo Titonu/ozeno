@@ -9,7 +9,7 @@ import { postStockMove } from "@ozeno/inventory/pg";
 import { createTestDatabase, disposeTestDatabase, rawTx, tx, type TestDatabase } from "@ozeno/kernel/db/testing";
 import { createOzenoApp } from "../../src/app.js";
 import { advanceOpportunity } from "../../src/commands.js";
-import { DEMO_COMPANY_ID, DEMO_TENANT_ID, seedDemoWorkspace } from "../../src/seed.js";
+import { DEMO_COMPANY_ID, DEMO_TENANT_ID, seedDemoWorkspace } from "./seed-fixture.js";
 import { call, createUser, grant, provisionCompany, signIn, type AppHandle } from "./fixtures.js";
 
 /** specs/hardening.spec.md §10: I-HRD-01 to 04, 08, and the refusals of §5 and §6. */

@@ -1,23 +1,26 @@
 import { parseArgs } from "node:util";
 import process, { env, stderr, stdin, stdout } from "node:process";
-import { sql } from "drizzle-orm";
 import type { Pool, PoolClient } from "pg";
-import type { SecurityContext } from "@ozeno/kernel";
-import { createCompany, getCompany, withCompanyTransaction, WorkspaceNotFoundError, type OzenoDb } from "@ozeno/kernel/db";
+import { buildDemo, CHAPTER_NAMES, DemoRefusedError, type Chapter } from "./demo/build.js";
+import { CAST, CAST_KEYS, DEMO_COMPANY, type CastIds, type CastKey } from "./demo/cast.js";
+import { isDemoDay, serverDay } from "./demo/dates.js";
 import { assertNewPassword, hashNewPassword } from "./password.js";
-import { openPool } from "./pool.js";
+import { bypassesRowSecurity, openPool } from "./pool.js";
+import { companyMembers, createCompanyWithMembers, lookupUser } from "./provision.js";
 
 /**
- * Owner-side administration. Runs with DATABASE_OWNER_URL only; the application login cannot reach
- * these operations. Passwords are read from a terminal with echo off, or from the first line of
+ * Owner-side administration. Runs with DATABASE_OWNER_URL; the application login cannot reach these
+ * operations. Only `create-demo` also takes DATABASE_URL, to fill the demo company as the application does. Passwords are read from a terminal with echo off, or from the first line of
  * piped stdin. They are never accepted as arguments.
  */
 
 const USAGE = `Usage:
   admin create-company --tenant <id> --company <id> --name <text> --currency <ISO> --scale <0-6> --email <owner email>
   admin reset-password --email <email>
+  admin create-demo [--tenant <id>] [--company <id>] [--today <YYYY-MM-DD>] [--chapters <names, comma separated>]
 
-Set DATABASE_OWNER_URL. The owner password is prompted for, or piped on stdin (first line).`;
+Set DATABASE_OWNER_URL. create-demo also needs DATABASE_URL, the application login.
+A password is prompted for, or piped on stdin (first line).`;
 
 function fail(message: string): never {
   stderr.write(`${message}\n`);
@@ -89,37 +92,10 @@ async function createCompanyCommand(client: Pool, values: Record<string, string 
   if (!tenantId || !companyId || !name || !currency || !email || !Number.isInteger(scale)) {
     fail(USAGE);
   }
-  const ctx: SecurityContext = {
-    tenantId,
-    companyId,
-    actorType: "system",
-    actorId: "admin-cli",
-  };
   const existing = await lookupUser(client, email);
   const password = existing === undefined ? await readPassword() : undefined;
   const record = password === undefined ? undefined : await hashNewPassword(password);
-
-  await withCompanyTransaction(client, ctx, async (db: OzenoDb) => {
-    let companyExists = true;
-    try {
-      await getCompany(db, ctx);
-    } catch (error) {
-      if (!(error instanceof WorkspaceNotFoundError)) {
-        throw error;
-      }
-      companyExists = false;
-    }
-    if (companyExists) {
-      throw new Error("Company already exists");
-    }
-    await createCompany(db, ctx, { name, functionalCurrency: currency, scale });
-
-    const userId = await ensureUser(db, email, record);
-    await db.execute(sql`INSERT INTO ozeno_auth.memberships (user_id, tenant_id, company_id, role) VALUES (${userId}, ${tenantId}, ${companyId}, 'owner')`);
-    await db.execute(
-      sql`INSERT INTO ozeno_auth.auth_events (action, email, actor_user_id, tenant_id, company_id) VALUES ('company_created', ${email}, ${userId}, ${tenantId}, ${companyId})`,
-    );
-  });
+  await createCompanyWithMembers(client, { tenantId, companyId, name, currency, scale }, [{ email, role: "owner", record }]);
   stdout.write(`Created company ${tenantId}/${companyId} with owner ${email}${existing ? " (existing account, password unchanged)" : ""}\n`);
 }
 
@@ -154,28 +130,68 @@ async function resetPasswordCommand(client: Pool, values: Record<string, string 
   stdout.write(`Password reset for ${email}; its sessions were revoked\n`);
 }
 
-async function lookupUser(client: Pool, email: string): Promise<{ id: string } | undefined> {
-  const result = await client.query<{ id: string }>("SELECT id FROM ozeno_auth.users WHERE email = $1", [email]);
-  return result.rows[0];
-}
+/** PT Kayu Raya (specs/demo-company.spec.md). The owner login creates the company and the cast; the rest runs on the application login. */
+async function createDemoCommand(owner: Pool, values: Record<string, string | undefined>): Promise<void> {
+  const appUrl = env["DATABASE_URL"]?.trim();
+  if (appUrl === undefined || appUrl.length === 0) {
+    fail("DATABASE_URL is required: the demo's records are written on the application login");
+  }
+  const scope = { tenantId: values["tenant"] ?? DEMO_COMPANY.tenantId, companyId: values["company"] ?? DEMO_COMPANY.companyId };
+  const today = values["today"] ?? serverDay();
+  if (!isDemoDay(today)) {
+    fail("Give --today as YYYY-MM-DD, from 2000-05-01 to 2099-12-31");
+  }
+  const chapters = values["chapters"]?.split(",").map((name) => name.trim());
+  const unknown = chapters?.find((name) => !(CHAPTER_NAMES as readonly string[]).includes(name));
+  if (unknown !== undefined) {
+    fail(`No chapter is called "${unknown}". The chapters are: ${CHAPTER_NAMES.join(", ")}`);
+  }
 
-async function ensureUser(db: OzenoDb, email: string, record: Awaited<ReturnType<typeof hashNewPassword>> | undefined): Promise<string> {
-  const rows = await db.execute<{ id: string }>(sql`SELECT id FROM ozeno_auth.users WHERE email = ${email}`);
-  const found = rows.rows[0]?.id;
-  if (found !== undefined) {
-    return found;
+  // Checked before anything is created: a company cannot be removed afterwards.
+  const app = openPool(appUrl, 2);
+  try {
+    if (await bypassesRowSecurity(app)) {
+      fail("DATABASE_URL logs in as a superuser or a role with BYPASSRLS; the demo is written under row-level security, as the application writes");
+    }
+    let members = await companyMembers(owner, scope);
+    if (members === undefined) {
+      const missing = new Set<string>();
+      for (const key of CAST_KEYS) {
+        if ((await lookupUser(owner, CAST[key].email)) === undefined) {
+          missing.add(key);
+        }
+      }
+      const password = missing.size === 0 ? undefined : await readPassword();
+      const cast = [];
+      for (const key of CAST_KEYS) {
+        cast.push({ email: CAST[key].email, role: CAST[key].role, record: password !== undefined && missing.has(key) ? await hashNewPassword(password) : undefined });
+      }
+      await createCompanyWithMembers(owner, { ...scope, name: DEMO_COMPANY.name, currency: DEMO_COMPANY.currency, scale: DEMO_COMPANY.scale }, cast);
+      const kept = CAST_KEYS.filter((key) => !missing.has(key)).map((key) => CAST[key].email);
+      if (kept.length > 0) {
+        stdout.write(`These accounts existed already and keep their own password: ${kept.join(", ")}\n`);
+      }
+      members = await companyMembers(owner, scope);
+    }
+    // The cast has to be there, each in their own role. People invited since are no reason to refuse.
+    const found = members ?? [];
+    const castOf = (key: CastKey) => found.find((member) => member.email === CAST[key].email && member.role === CAST[key].role);
+    if (CAST_KEYS.some((key) => castOf(key) === undefined)) {
+      fail(`Company ${scope.tenantId}/${scope.companyId} exists without the demo's five people in their roles, so nothing was changed`);
+    }
+    const ids = Object.fromEntries(CAST_KEYS.map((key) => [key, castOf(key)!.id])) as CastIds;
+
+    const result = await buildDemo(app, scope, ids, { today, ...(chapters === undefined ? {} : { chapters: chapters as Chapter[] }) });
+    stdout.write(`Demo company ${scope.tenantId}/${scope.companyId}: ${result}\n`);
+    stdout.write(`Sign in as ${CAST_KEYS.map((key) => `${CAST[key].email} (${CAST[key].role})`).join(", ")}\n`);
+  } catch (error) {
+    if (error instanceof DemoRefusedError) {
+      fail(error.message);
+    }
+    throw error;
+  } finally {
+    await app.end();
   }
-  if (record === undefined) {
-    throw new Error("A new account needs a password");
-  }
-  const inserted = await db.execute<{ id: string }>(
-    sql`INSERT INTO ozeno_auth.users (email, password_salt, password_params, password_digest) VALUES (${email}, ${record.salt}, ${record.params}, sha256(${record.key})) RETURNING id`,
-  );
-  const id = inserted.rows[0]?.id;
-  if (id === undefined) {
-    throw new Error("Account was not created");
-  }
-  return id;
 }
 
 async function main(): Promise<void> {
@@ -194,6 +210,8 @@ async function main(): Promise<void> {
       scale: { type: "string" },
       email: { type: "string" },
       password: { type: "string" },
+      today: { type: "string" },
+      chapters: { type: "string" },
     },
     strict: true,
   });
@@ -206,6 +224,8 @@ async function main(): Promise<void> {
       await createCompanyCommand(pool, values);
     } else if (command === "reset-password") {
       await resetPasswordCommand(pool, values);
+    } else if (command === "create-demo") {
+      await createDemoCommand(pool, values);
     } else {
       fail(USAGE);
     }

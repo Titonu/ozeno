@@ -28,7 +28,7 @@
 - **MCP server:** AI apps that speak the Model Context Protocol connect to `/mcp` with an agent's token. Small paged reads give an agent the ids and figures it needs, and every action it may propose is a tool. Nothing is saved until a person approves it, and there is no tool to approve. Purchase prices and costs need the accounting read permission, and contacts' email addresses and phone numbers are never given.
 - **HTTP API:** a dashboard snapshot for people, one route that runs every action (`POST /api/v1/actions/:name`: company setup, contacts, products, accounts, periods, deals, orders, receipts, deliveries, write-offs, invoices and bills, payments, corrections, journal entries and opening balances), the same actions for agents to propose, and a health check that reports PostgreSQL status.
 - **Web app:** screens for sales, inventory, purchasing, contacts, accounting and settings, with the same actions, an Approvals screen that shows every change a proposal would make, and an Agents screen where owners create and revoke agents and see how to connect one. The menu groups the pages as work, setup and people, and on a phone it is one bar that opens on request. Each person chooses whether the menu is at the side or at the top. An order or invoice shows where it stands: what was delivered, invoiced and paid, with links to those records. Beside it is its Trail: what happened to it and who did it, the proposals that wait on it, and the notes people wrote for each other. Only a button that saves or decides is filled.
-- **Demo data:** `seed` loads a small company through the same commands the API uses.
+- **Demo company:** `admin create-demo` builds PT Kayu Raya, an invented teak furniture maker in rupiah, with one account for each role. Every record is made by a registered action, run as the cast member whose job it is, and its dates are counted from the day it is built. So far it holds the starting position: accounts, contacts, products, opening stock and opening balances.
 
 ## What is planned, not built
 
@@ -54,8 +54,8 @@ docker compose up -d --build         # a one-shot `migrate` service runs first, 
 docker compose run --rm migrate ./apps/server/node_modules/.bin/tsx apps/server/src/admin.ts \
   create-company --tenant tenant-demo --company company-hq --name "Ozeno HQ" \
   --currency USD --scale 2 --email owner@example.com
-docker compose exec ozeno ./apps/server/node_modules/.bin/tsx apps/server/src/seed.ts \
-  --tenant tenant-demo --company company-hq      # optional demo data
+docker compose run --rm migrate ./apps/server/node_modules/.bin/tsx apps/server/src/admin.ts \
+  create-demo                                    # optional: the demo company, PT Kayu Raya
 ```
 
 Open `http://localhost:4000` and sign in with the owner email and password. The API is on the same port.
@@ -73,7 +73,7 @@ pnpm --filter @ozeno/server run migrate                    # once, as the owner;
 pnpm --filter @ozeno/server run admin create-company --tenant tenant-demo --company company-hq \
   --name "Ozeno HQ" --currency USD --scale 2 --email owner@example.com
 pnpm --filter @ozeno/server run dev                        # API on :4000 (needs DATABASE_URL only)
-pnpm --filter @ozeno/server run seed --tenant tenant-demo --company company-hq
+pnpm --filter @ozeno/server run admin create-demo          # optional: the demo company, PT Kayu Raya (needs both URLs)
 pnpm --filter @ozeno/web run dev                           # web app on :5173, proxies /api to :4000
 ```
 
@@ -107,7 +107,7 @@ Passwords go inside URLs, so use letters and digits only. The API refuses to sta
 | `modules/` | `AGPLv3` | Community & Core `Zenblocks` (`P1` Wedge: Accounting, CRM & Sales, Inventory & Purchase) |
 | `enterprise/` | `OEL` | Source-available Enterprise extensions (Multi-Entity Consolidation, Autopilot Governance, SSO/SCIM, Studio Pro) |
 | `apps/web/` | `AGPLv3` | `Vite + React 19` ERP Workspace SPA |
-| `apps/server/` | `AGPLv3` | `Hono` API over PostgreSQL: sign-in, permissions, commands, dashboard read, seed, admin and migration tools |
+| `apps/server/` | `AGPLv3` | `Hono` API over PostgreSQL: sign-in, permissions, commands, dashboard read, the demo company, admin and migration tools |
 | `specs/` | `AGPLv3` | Frozen technical specs (`specs/<module>.spec.md`) |
 
 ---

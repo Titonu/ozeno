@@ -23,7 +23,7 @@ import { AGENT_PERMISSIONS } from "../../src/agents.js";
 import { createOzenoApp } from "../../src/app.js";
 import { advanceOpportunity } from "../../src/commands.js";
 import { TABLE_RULES } from "../../src/tables.js";
-import { DEMO_COMPANY_ID, DEMO_TENANT_ID, seedDemoWorkspace } from "../../src/seed.js";
+import { DEMO_COMPANY_ID, DEMO_TENANT_ID, seedDemoWorkspace } from "./seed-fixture.js";
 import { call, createUser, grant, provisionCompany, signIn, type AppHandle } from "./fixtures.js";
 
 /** specs/proposals.spec.md §9, over HTTP and with the agent tokens real agents use. */

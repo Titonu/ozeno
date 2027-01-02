@@ -2,7 +2,7 @@ import process, { env } from "node:process";
 import { serve } from "@hono/node-server";
 import { pendingMigrations } from "@ozeno/kernel/db";
 import { createOzenoApp } from "./app.js";
-import { openPool } from "./pool.js";
+import { bypassesRowSecurity, openPool } from "./pool.js";
 
 function parsePort(raw: string | undefined): number {
   if (raw === undefined || raw.trim().length === 0) {
@@ -38,15 +38,7 @@ async function bootstrap(): Promise<void> {
     fail("DATABASE_URL is required: the ozeno_app login, e.g. postgresql://ozeno_app:<password>@localhost:5432/ozeno");
   }
   const pool = openPool(databaseUrl, 10);
-  const identity = await pool.query<{ rolsuper: boolean; rolbypassrls: boolean }>(
-    "SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = current_user",
-  );
-  const who = identity.rows[0];
-  if (who === undefined) {
-    await pool.end();
-    fail("could not read the database role of DATABASE_URL");
-  }
-  if (who.rolsuper || who.rolbypassrls) {
+  if (await bypassesRowSecurity(pool)) {
     await pool.end();
     fail("DATABASE_URL logs in as a superuser or a role with BYPASSRLS; row-level security would not apply");
   }
