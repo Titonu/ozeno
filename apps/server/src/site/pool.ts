@@ -3,6 +3,7 @@ import { sqlstateOf, withCompanyTransaction } from "@ozeno/kernel/db";
 import { runAssistant } from "../demo/assistant.js";
 import { stepsFor } from "../demo/build.js";
 import { CAST, CAST_KEYS, DEMO_COMPANY, type CastIds } from "../demo/cast.js";
+import { serverDay } from "../demo/dates.js";
 import { runStepsIn, type Scope } from "../demo/runner.js";
 import { hashNewPassword } from "../password.js";
 import { createCompanyWithMembers } from "../provision.js";
@@ -28,6 +29,8 @@ export interface PoolOptions {
   readonly perHour: number;
   readonly secret: Buffer;
   readonly say?: (line: string) => void;
+  /** The UTC day, for tests. */
+  readonly day?: () => string;
 }
 
 export type PoolResult =
@@ -35,6 +38,8 @@ export type PoolResult =
   | { readonly outcome: "full"; readonly built: number; readonly spares: number }
   /** The hour's ceiling stopped the run. */
   | { readonly outcome: "ceiling"; readonly built: number; readonly spares: number }
+  /** The UTC day ended. The reset is waiting, and what is built now would be removed by it. */
+  | { readonly outcome: "day-over"; readonly built: number }
   /** Another run is building. */
   | { readonly outcome: "busy"; readonly built: 0 };
 
@@ -147,7 +152,7 @@ export async function buildSandbox({ owner, app }: PoolLogins, secret: Buffer, p
 }
 
 /** Builds spares until `keep` are ready, the hour's ceiling is reached, or three builds of this run failed. */
-export async function runPool(logins: PoolLogins, { keep, perHour, secret, say = () => undefined }: PoolOptions): Promise<PoolResult> {
+export async function runPool(logins: PoolLogins, { keep, perHour, secret, say = () => undefined, day = serverDay }: PoolOptions): Promise<PoolResult> {
   const lock: PoolClient = await logins.owner.connect();
   try {
     const held = (await lock.query<{ held: boolean }>("SELECT pg_try_advisory_lock(hashtextextended($1, 0)) AS held", [RUN_LOCK])).rows[0]!.held;
@@ -157,7 +162,12 @@ export async function runPool(logins: PoolLogins, { keep, perHour, secret, say =
     try {
       let built = 0;
       let failures = 0;
+      const today = day();
       for (;;) {
+        // Spares count for one day only, so a run that went on would start again from none.
+        if (day() !== today) {
+          return { outcome: "day-over", built };
+        }
         const ready = await spares(logins.owner);
         if (ready >= keep) {
           return { outcome: "full", built, spares: ready };

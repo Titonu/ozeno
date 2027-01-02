@@ -1,0 +1,85 @@
+# The public demo site (docs/demo-site.md, specs/demo-site.spec.md section 11). Not for your own company's books:
+# everything in it is removed every night. To run Ozeno for yourself, use docker-compose.yml.
+#
+# Its own project, volume and settings, so that it never touches another Ozeno on the same machine.
+# Start it through the scripts: scripts/demo-pool.sh and scripts/demo-reset.sh.
+name: ozeno-demo
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: 10m
+    max-file: "3"
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg17@sha256:5b07d56d9dff59b4dcfa6bb385f1870c9c4a2f30389bab4444e8d361e0739061
+    restart: unless-stopped
+    logging: *logging
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      POSTGRES_USER: ozeno
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in the demo site's settings}
+      POSTGRES_DB: ozeno
+    volumes:
+      - ozeno_demo_data:/var/lib/postgresql/data
+    healthcheck:
+      # Over TCP: while a new volume is prepared, PostgreSQL answers on its socket and then restarts.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U ozeno -d ozeno"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  # One-shot: runs the migrations, and by scripts/demo-pool.sh the pool. Only it receives the owner login.
+  migrate:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: "no"
+    logging: *logging
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      DATABASE_OWNER_URL: postgresql://ozeno:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in the demo site's settings}@postgres:5432/ozeno
+      OZENO_APP_PASSWORD: ${OZENO_APP_PASSWORD:?set OZENO_APP_PASSWORD in the demo site's settings}
+      DATABASE_URL: postgresql://ozeno_app:${OZENO_APP_PASSWORD:?set OZENO_APP_PASSWORD in the demo site's settings}@postgres:5432/ozeno
+      OZENO_DEMO_SECRET: ${OZENO_DEMO_SECRET:?set OZENO_DEMO_SECRET in the demo site's settings}
+    command: ["./apps/server/node_modules/.bin/tsx", "apps/server/src/migrate.ts"]
+
+  ozeno:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    logging: *logging
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    depends_on:
+      postgres:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    environment:
+      NODE_ENV: production
+      PORT: "4000"
+      STATIC_DIR: /app/apps/web/dist
+      DATABASE_URL: postgresql://ozeno_app:${OZENO_APP_PASSWORD:?set OZENO_APP_PASSWORD in the demo site's settings}@postgres:5432/ozeno
+      OZENO_PUBLIC_ORIGIN: ${OZENO_PUBLIC_ORIGIN:?set OZENO_PUBLIC_ORIGIN in the demo site's settings}
+      # Turns demo mode on.
+      OZENO_DEMO_SECRET: ${OZENO_DEMO_SECRET:?set OZENO_DEMO_SECRET in the demo site's settings}
+      # The one proxy on this host. The limits count by the address it writes.
+      OZENO_TRUSTED_PROXIES: "1"
+      OZENO_PUSH: "off"
+    ports:
+      # This machine only. Past the proxy, a caller could claim any address.
+      - "127.0.0.1:${OZENO_DEMO_PORT:-4100}:4000"
+
+volumes:
+  ozeno_demo_data:

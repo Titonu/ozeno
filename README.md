@@ -60,7 +60,7 @@ docker compose run --rm migrate ./apps/server/node_modules/.bin/tsx apps/server/
 
 Open `http://localhost:4000` and sign in with the owner email and password. The API is on the same port.
 
-The [self-hosting guide](./docs/self-hosting.md) explains each step and covers HTTPS, updates, and backup and restore. CI follows that guide on every pull request.
+The [self-hosting guide](./docs/self-hosting.md) explains each step and covers HTTPS, updates, and backup and restore. CI follows that guide on every pull request. To host a public demo, see [Run the public demo site](./docs/demo-site.md).
 
 **From source**
 

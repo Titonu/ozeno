@@ -341,7 +341,7 @@ export async function readProposalNames(db: OzenoDb, ctx: AuthorizedContext, cha
 }
 
 /** One page of the audit log, newest first, without what each event recorded. */
-export async function readAuditLog(db: OzenoDb, ctx: AuthorizedContext, query: Readonly<Record<string, string>>) {
+export async function readAuditLog(db: OzenoDb, ctx: AuthorizedContext, query: Readonly<Record<string, string | undefined>>) {
   const { rows, ...rest } = await pageAuditEvents(db, ctx, z.object(paged).strict().parse(query));
   const names = await recordNames(db, ctx, [...new Set(rows.map((event) => event.recordId))]);
   return {
