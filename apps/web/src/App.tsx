@@ -16,7 +16,7 @@ import {
 import { ACTION_UNCERTAIN, errorText, UNREACHABLE } from "./errors";
 import { Account } from "./Account";
 import { mayOpen, Menu, WORKSPACES, type Workspace, type WorkspaceId } from "./Menu";
-import { usePreference } from "./preferences";
+import { inTopBar, usePreference, useWide, type LayoutMode } from "./preferences";
 import { Accounting } from "./screens/Accounting";
 import { Agents } from "./screens/Agents";
 import { Approvals } from "./screens/Approvals";
@@ -46,6 +46,9 @@ const stopped = (title: string): Message => ({ state: "stopped", title });
 export function App() {
   const [theme, setTheme] = usePreference<ThemeMode>("theme");
   const [density, setDensity] = usePreference<GridDensity>("density");
+  const [layout, setLayout] = usePreference<LayoutMode>("layout");
+  /** In the row of pages the company choice has no room, so it is in the account panel. Anywhere else the menu is the same in both layouts. */
+  const topBar = inTopBar(layout, useWide());
   const [active, setActive] = useState<WorkspaceId>("today");
   const [data, setData] = useState<DashboardData | null>(null);
   const [proposals, setProposals] = useState(NO_PROPOSALS);
@@ -60,7 +63,7 @@ export function App() {
   const [message, setMessage] = useState<Message | null>(null);
   const [loadFailed, setLoadFailed] = useState(false);
   const latestLoad = useRef(0);
-  /** The small-screen menu. On a wide screen the menu is always there and this stays false. */
+  /** The closed-menu bar of small screens, and of the top layout below 1280px. Where the menu is always there, this stays false. */
   const [menuOpen, setMenuOpen] = useState(false);
   const menuButton = useRef<HTMLButtonElement>(null);
   const headingNext = useRef(false);
@@ -283,6 +286,24 @@ export function App() {
   const company = `${scope?.tenantId}|${scope?.companyId}`;
   const screenProps = { can, busy, run: (done: string, action: () => Promise<unknown>, posts = false) => void runAction(done, action, posts), onSaved: (done: string, posts = false) => showSaved(done, posts) };
 
+  const companyChoice = (
+    <select
+      aria-label="Company"
+      value={String(scopeIndex)}
+      onChange={(e) => {
+        const next = me.memberships[Number(e.target.value)];
+        setMessage(null);
+        chooseScope(next === undefined ? undefined : { tenantId: next.tenantId, companyId: next.companyId });
+      }}
+    >
+      {me.memberships.map((m, index) => (
+        <option key={`${m.tenantId}|${m.companyId}`} value={String(index)}>
+          {m.companyName}, {inWords(m.role).toLowerCase()}
+        </option>
+      ))}
+    </select>
+  );
+
   return (
     <div className="oz-app">
       <nav
@@ -305,22 +326,19 @@ export function App() {
         <div id="oz-side-body" className="oz-side-body">
           <Menu can={can} active={active} waiting={waiting > 0 ? waitingCount : ""} onOpen={openPage} />
           <div className="oz-side-foot">
-            <select
-              aria-label="Company"
-              value={String(scopeIndex)}
-              onChange={(e) => {
-                const next = me.memberships[Number(e.target.value)];
-                setMessage(null);
-                chooseScope(next === undefined ? undefined : { tenantId: next.tenantId, companyId: next.companyId });
-              }}
-            >
-              {me.memberships.map((m, index) => (
-                <option key={`${m.tenantId}|${m.companyId}`} value={String(index)}>
-                  {m.companyName}, {inWords(m.role).toLowerCase()}
-                </option>
-              ))}
-            </select>
-            <Account email={me.user.email} density={density} theme={theme} onDensity={setDensity} onTheme={setTheme} onSignOut={() => void handleSignOut()} />
+            {!topBar && companyChoice}
+            <Account
+              email={me.user.email}
+              label={topBar ? (currentMembership?.companyName ?? me.user.email) : me.user.email}
+              company={topBar ? companyChoice : undefined}
+              density={density}
+              theme={theme}
+              layout={layout}
+              onDensity={setDensity}
+              onTheme={setTheme}
+              onLayout={setLayout}
+              onSignOut={() => void handleSignOut()}
+            />
           </div>
         </div>
       </nav>

@@ -1073,3 +1073,146 @@ select {
     line-height: 36px;
   }
 }
+
+/* Menu at the top: one bar that stays in view, with the pages in a row. */
+@media (min-width: 1280px) {
+  [data-layout="top"] {
+    scroll-padding-top: 72px;
+  }
+
+  [data-layout="top"] .oz-app {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: 56px 1fr;
+  }
+
+  [data-layout="top"] .oz-side {
+    z-index: 1;
+    height: 56px;
+    overflow: visible;
+    flex-direction: row;
+    align-items: center;
+    padding: 0 var(--oz-space-6);
+    background: var(--oz-canvas);
+  }
+
+  [data-layout="top"] .oz-logo {
+    width: 102px;
+    height: 28px;
+  }
+
+  [data-layout="top"] .oz-side-body {
+    flex-direction: row;
+    align-items: center;
+    min-width: 0;
+  }
+
+  [data-layout="top"] .oz-menu, [data-layout="top"] .oz-menu-group {
+    flex-direction: row;
+    gap: 0;
+  }
+
+  [data-layout="top"] .oz-menu-line {
+    align-self: center;
+    width: 0;
+    height: 20px;
+    margin: 0 var(--oz-space-2);
+    border-top: 0;
+    border-left: 1px solid var(--oz-line);
+  }
+
+  [data-layout="top"] .oz-nav {
+    min-height: 56px;
+    padding: 0 var(--oz-space-2);
+    border-radius: 0;
+    white-space: nowrap;
+  }
+
+  /* A line under the current page: a shape, so colour is not the only sign. */
+  [data-layout="top"] .oz-nav[aria-current] {
+    background: none;
+    box-shadow: inset 0 -2px 0 var(--oz-ink);
+  }
+
+  [data-layout="top"] .oz-side-foot {
+    margin: 0 0 0 auto;
+    padding: 0;
+  }
+
+  [data-layout="top"] .oz-account .oz-account-toggle {
+    max-width: 180px;
+    white-space: nowrap;
+  }
+
+  [data-layout="top"] .oz-account-panel {
+    left: auto;
+    right: var(--oz-space-6);
+  }
+
+  [data-layout="top"] .oz-main {
+    border-left: 0;
+    border-top: 1px solid var(--oz-line);
+  }
+}
+
+/* Where the row of pages does not fit, the top layout is the closed-menu bar of small screens.
+   These are the bar's rules from the block above, word for word; a test keeps the two in step. */
+@media (min-width: 901px) and (max-width: 1279px) {
+  [data-layout="top"] .oz-app {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto 1fr;
+  }
+
+  [data-layout="top"] .oz-side {
+    position: static;
+    height: auto;
+    gap: 0;
+    padding: var(--oz-space-2) var(--oz-space-4);
+  }
+
+  [data-layout="top"] .oz-side-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--oz-space-3);
+  }
+
+  [data-layout="top"] .oz-side-bar .oz-menu-toggle {
+    display: inline-flex;
+    gap: var(--oz-space-2);
+    min-height: 44px;
+  }
+
+  [data-layout="top"] .oz-side-body {
+    display: none;
+    padding-block: var(--oz-space-3) var(--oz-space-2);
+  }
+
+  [data-layout="top"] .oz-side.is-open .oz-side-body {
+    display: flex;
+  }
+
+  [data-layout="top"] .oz-nav {
+    min-height: 44px;
+  }
+
+  [data-layout="top"] .oz-account .oz-account-toggle {
+    display: none;
+  }
+
+  [data-layout="top"] .oz-account-panel {
+    position: static;
+    display: flex;
+    width: auto;
+    max-width: none;
+    padding: var(--oz-space-2) 0 0;
+    border: 0;
+    background: none;
+    box-shadow: none;
+  }
+
+  [data-layout="top"] .oz-main {
+    border-left: 0;
+    border-top: 1px solid var(--oz-line);
+  }
+}
+
