@@ -63,6 +63,7 @@ export const invoiceLines = ozeno.table("invoice_lines", {
   description: text("description").notNull(),
   quantity: money("quantity").notNull(),
   unitPrice: money("unit_price").notNull(),
+  discountBps: integer("discount_bps").notNull(),
   taxRateBps: integer("tax_rate_bps").notNull(),
   accountId: text("account_id").notNull(),
 });

@@ -520,3 +520,17 @@ describe("I-MCPS-07: the tools are enough to propose every action", () => {
     }
   }, 120_000);
 });
+
+it("I-DISC-04: an agent reads an invoice with the quantity, price and discount of its order", async () => {
+  const id = "4d1f5a0e-3c5b-4b0e-9a53-6a1d0c7e2b11";
+  const line = { description: "Gateway", quantity: "2", unitPriceMinor: "900000", discountBps: 1000, taxRateBps: 1100 };
+  await ok("crm.order.create", { id, partyId: "party-acme", orderDate: "2026-04-05", lines: [line] });
+  await ok("crm.order.confirm", { orderId: id, confirmedDate: "2026-04-06" });
+  await ok("crm.order.invoice_and_post", { orderId: id, issueDate: "2026-04-07" });
+  const { invoiceId } = await read<{ invoiceId: string }>(all, "crm.order.get", { orderId: id });
+  const invoice = await read(all, "accounting.invoice.get", { invoiceId });
+  expect(invoice).toMatchObject({
+    total: { minor: "1798200" },
+    lines: [{ quantity: "2", unitPrice: { minor: "900000" }, discountBps: 1000, taxRateBps: 1100, net: { minor: "1620000" } }],
+  });
+});

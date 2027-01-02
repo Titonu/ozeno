@@ -134,6 +134,7 @@ const FIRST: readonly string[] = [
   "credit",
   "quantity",
   "unit_price",
+  "discount_bps",
   "party_id",
   "direction",
   "grand_total",

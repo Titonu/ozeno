@@ -395,6 +395,40 @@ describe("I-CRM-04: Zero-Drift Order-to-Invoice Bridge (@ozeno/accounting)", () 
     );
   });
 
+  it("I-DISC-01: repeats every order line on the invoice, and each line comes to the same", () => {
+    const line = fc.record({
+      quantity: fc.oneof(fc.integer({ min: 1, max: 1_000 }).map(String), fc.integer({ min: 1, max: 99_999_999 }).map((n) => `${Math.floor(n / 1e6)}.${String(n % 1e6).padStart(6, "0")}`)).filter((q) => /[1-9]/.test(q)),
+      minor: fc.oneof(fc.bigInt({ min: 0n, max: 20n }), fc.bigInt({ min: 0n, max: 10n ** 10n })),
+      discountBps: fc.oneof(fc.constantFrom(0, 1, 5_000, 10_000), fc.integer({ min: 0, max: 10_000 })),
+      taxRateBps: fc.integer({ min: 0, max: 10_000 }),
+    });
+    fc.assert(
+      fc.property(fc.array(line, { minLength: 1, maxLength: 5 }), fc.constantFrom(0, 2, 6), (drawn, scale) => {
+        const lines: SalesOrderLine[] = drawn.map(({ minor, ...rest }, index) => ({
+          ...rest,
+          description: `Line ${index}`,
+          unitPrice: createMoney(minor, USD, scale),
+          revenueAccountId: "4000-rev",
+        }));
+        const order = makeOrder(lines, { scale, status: "confirmed" });
+        const totals = computeSalesOrderTotals(lines, USD, scale);
+        if (totals.grandTotal.minorUnits === 0n) {
+          expect(() => convertOrderToDraftInvoice(order, "inv", "2026-04-10")).toThrow(SalesOrderError);
+          return;
+        }
+        const { draftInvoice } = convertOrderToDraftInvoice(order, "inv", "2026-04-10");
+        expect(draftInvoice.lines).toEqual(
+          lines.map(({ revenueAccountId, ...same }) => ({ ...same, revenueOrExpenseAccountId: revenueAccountId })),
+        );
+        const invoiced = computeInvoiceTotals(draftInvoice.lines, USD, scale);
+        expect(invoiced.lineSubtotals).toEqual(totals.lineNetSubtotals);
+        expect(invoiced.lineTaxes).toEqual(totals.lineTaxes);
+        expect(invoiced.grandTotal).toEqual(totals.grandTotal);
+      }),
+      { numRuns: 1000 },
+    );
+  });
+
   it("I-PULSE-00: validates optional dueDate >= issueDate on draft invoices", () => {
     const order = confirmSalesOrder(
       makeOrder([

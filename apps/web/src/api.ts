@@ -62,7 +62,10 @@ export interface InvoiceDto {
     readonly description: string;
     readonly quantity: string;
     readonly unitPrice: MoneyDto;
+    readonly discountBps: number;
     readonly taxRateBps: number;
+    /** After the discount, before tax. */
+    readonly net: MoneyDto;
     readonly revenueOrExpenseAccountId: string;
   }[];
   readonly settlements?: readonly { readonly entryId: string; readonly date: string; readonly amount: MoneyDto; readonly reversedOn?: string }[];

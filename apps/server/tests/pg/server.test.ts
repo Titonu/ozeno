@@ -109,6 +109,12 @@ describe("I-API-03: CRM opportunity advance and order-to-invoice posting", () =>
     expect(accountTotals(trial, "4000-rev")).toEqual({ debit: "0", credit: "4020000" });
     expect(accountTotals(trial, "2200-tax-out")).toEqual({ debit: "0", credit: "418200" });
   });
+
+  it("I-DISC-04: the invoice shows the quantity, price and discount of the order", async () => {
+    const dashboard = await json<{ invoices: { lines: { description: string }[] }[] }>(await api("/api/v1/dashboard"));
+    const line = dashboard.invoices.flatMap((invoice) => invoice.lines).find(({ description }) => description === "IoT Telemetry Gateway Pack");
+    expect(line).toMatchObject({ quantity: "2", unitPrice: { minorUnits: "900000" }, discountBps: 1000, taxRateBps: 1100, net: { minorUnits: "1620000" } });
+  });
 });
 
 describe("I-API-04: purchase receipt, three-way match and stock interim clearing", () => {
