@@ -21,7 +21,9 @@ pnpm --filter @ozeno/server run admin create-demo
 
 - It asks for one password and gives it to the five people below.
 - It creates the company `demo/kayu-raya`, beside any company you already have. A company cannot be removed afterwards, because records in Ozeno are never deleted.
-- Running it again changes nothing.
+- Running it again changes nothing, and a finished demo asks for no password.
+- If a run stops half way, run it again. It goes on where it stopped, and may ask for Sari's password to finish the assistant's chapter. If the first run was on an earlier day, give that day with `--today`.
+- The assistant's chapter needs all the others. A company built with `--chapters` and without them is refused when you ask for it, and nothing is changed.
 - `--today 2027-03-01` builds it as if that were today. `--chapters buying,stock` builds only those chapters and the ones they need.
 
 ## The people
@@ -37,6 +39,8 @@ Sign in as any of them to see Ozeno as that role sees it.
 | Rina Hartono | `rina@kayuraya.example` | viewer | Reads only. She takes no step in the demo |
 
 Budi places the purchase orders because only the owner and the accountant may write them.
+
+There is also an agent, the **Kayu Raya assistant**. It has no sign-in. It can read and propose in sales, purchasing, stock and the books, and nothing it proposes is saved until one of the people approves it. The command creates it as Sari and shows its token to nobody, so connect an agent of your own under **Agents** if you want to try one.
 
 ## How it is made
 
@@ -106,13 +110,28 @@ Look at: **Sales**, and on **Today** the late customers and the one customer who
 
 Look at: **Accounting**, its periods, and **Reports**.
 
+### Assistant
+
+The assistant made five proposals. Each says why, in its own words, and shows every change it would make.
+
+| Proposal | State |
+|---|---|
+| Order nine cans of teak oil, which is under its stock level | Waiting |
+| Book Rp 20,000,000 from Hotel Nusa Indah on their late invoice | Waiting |
+| Add Hotel Bukit Cemara as a contact | Waiting |
+| Add a deal with Kopi Senja for ten bar stools | Approved by Dewi, so the deal exists |
+| Cancel the architects' order, which had no delivery yet | Rejected by Dewi, with her reason |
+
+Sign in as Budi to approve the payment or the purchase order, or as Dewi for the contact. A waiting proposal expires seven days after the build.
+
+Look at: **Approvals**, **Agents**, and the new deal under **Sales**.
+
 ## Chapters to come
 
 A module is not finished until it has added its chapter here.
 
 | Chapter | Story | Arrives with |
 |---|---|---|
-| Assistant | An agent proposes a purchase order for the teak oil, a payment and a new contact. Three proposals wait for approval, one was approved and one rejected | The next part of this work |
 | Manufacturing | Boards and hardware become the chairs and tables Kayu Raya buys ready-made today | The manufacturing module |
 | Showroom till | Walk-in sales at a counter | The point-of-sale module |
 | Projects | A hotel fit-out with milestones | The projects module |
@@ -120,7 +139,7 @@ A module is not finished until it has added its chapter here.
 ## What a demo cannot show
 
 - **When things happened.** The audit log and a deal's stage history record the moment a step really ran, which is the moment you created the demo. The documents carry their own, older dates.
-- **A demo ages.** Late invoices get later and what is "not due yet" becomes due. What this page describes is true on the day of the build and for six days after it. Create a new demo company, under another name, when you need a fresh one:
+- **A demo ages.** Late invoices get later, what is "not due yet" becomes due, and the waiting proposals expire after seven days. What this page describes is true on the day of the build and for six days after it. Create a new demo company, under another name, when you need a fresh one:
 
 ```sh
 pnpm --filter @ozeno/server run admin create-demo --company kayu-raya-2

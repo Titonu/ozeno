@@ -89,6 +89,8 @@ describe("admin create-demo", () => {
     const built = createDemo(["--today", "2026-10-15"], `${PASSWORD}\n`, { owner: limitedUrl });
     expect([built.status, built.stderr]).toEqual([0, ""]);
     expect(built.stdout).toMatch(/Demo company demo\/kayu-raya: built/);
+    // This run created the agent. Its token is shown to nobody.
+    expect(built.stdout + built.stderr).not.toMatch(/ozeno_agent_/);
     expect(await count("parties", "kayu-raya")).toBe(25);
     expect(await count("journal_entries", "kayu-raya")).toBeGreaterThan(30);
   }, 120_000);
@@ -113,12 +115,41 @@ describe("admin create-demo", () => {
     expect([invited.status, invited.stdout.split("\n")[0]]).toEqual([0, "Demo company demo/kayu-raya: already-present"]);
   }, 120_000);
 
-  it("reuses the cast's accounts for a second demo company and says they keep their password", async () => {
-    const second = createDemo(["--company", "kayu-raya-2", "--today", "2027-01-02"], "");
-    expect([second.status, second.stderr]).toEqual([0, ""]);
-    expect(second.stdout).toMatch(/existed already and keep their own password: sari@kayuraya\.example/);
-    expect(second.stdout).toMatch(/demo\/kayu-raya-2: built/);
+  it("builds one assistant with the first run, and asks a finished demo for no password", async () => {
+    const found = await test.owner.query<{ name: string }>("SELECT name FROM ozeno_auth.agents WHERE company_id = 'kayu-raya'");
+    expect(found.rows).toEqual([{ name: "Kayu Raya assistant" }]);
+    expect(await count("proposals", "kayu-raya")).toBe(5);
+  }, 120_000);
+
+  it("reuses the cast's accounts for a second demo company, which keep their password", async () => {
+    // The people's chapters need no sign-in. The assistant's does, and a wrong password stops there.
+    const wrong = createDemo(["--company", "kayu-raya-2", "--today", "2027-01-02"], "not the password at all\n");
+    expect(wrong.status).toBe(1);
+    expect(wrong.stdout).toMatch(/existed already and keep their own password: sari@kayuraya\.example/);
+    expect(wrong.stderr).toMatch(/does not sign sari@kayuraya\.example in/);
+    expect([await count("parties", "kayu-raya-2"), await count("proposals", "kayu-raya-2")]).toEqual([25, 0]);
+
+    const right = createDemo(["--company", "kayu-raya-2", "--today", "2027-01-02"], `${PASSWORD}\n`);
+    expect([right.status, right.stderr]).toEqual([0, ""]);
+    expect(right.stdout.split("\n")[0]).toBe("Demo company demo/kayu-raya-2: already-present, and the assistant's chapter was added");
+    expect(right.stdout + right.stderr).not.toMatch(/ozeno_agent_/);
+    expect(await count("proposals", "kayu-raya-2")).toBe(5);
+    expect(createDemo(["--company", "kayu-raya-2"], "").stdout.split("\n")[0]).toBe("Demo company demo/kayu-raya-2: already-present");
     await signIn(app, "sari@kayuraya.example", PASSWORD);
+  }, 180_000);
+
+  it("asks for no password when the assistant's chapter is not among the chosen ones", async () => {
+    const part = createDemo(["--company", "kayu-raya-3", "--chapters", "base"], "");
+    expect([part.status, part.stderr, part.stdout.split("\n").at(-3)]).toEqual([0, "", "Demo company demo/kayu-raya-3: built"]);
+    expect([await count("parties", "kayu-raya-3"), await count("sales_orders", "kayu-raya-3"), await count("proposals", "kayu-raya-3")]).toEqual([25, 0, 0]);
+
+    // Asked for every chapter afterwards, it is refused before an agent is created: the other chapters are not there.
+    const whole = createDemo(["--company", "kayu-raya-3"], `${PASSWORD}\n`);
+    expect(whole.status).toBe(1);
+    expect(whole.stderr).toMatch(/assistant's chapter was not built, and nothing was changed/);
+    const made = await test.owner.query("SELECT 1 FROM ozeno_auth.agents WHERE company_id = 'kayu-raya-3'");
+    expect([made.rows.length, await count("proposals", "kayu-raya-3")]).toEqual([0, 0]);
+    expect(createDemo(["--company", "kayu-raya-3", "--chapters", "base"], "").stdout.split("\n")[0]).toBe("Demo company demo/kayu-raya-3: already-present");
   }, 120_000);
 
   it("refuses a company that is not the demo's, and one whose cast changed", async () => {
