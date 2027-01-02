@@ -884,9 +884,9 @@ describe("migrations", () => {
   it("is idempotent: a rerun applies nothing and records one row", async () => {
     const result = await migrateDatabase(owner, { appPassword: appPassword });
     expect(result.applied).toEqual([]);
-    expect(result.skipped).toEqual(["0001_foundation.sql", "0002_subledger.sql", "0003_operations.sql", "0004_drop_legacy.sql", "0005_identity.sql", "0006_hardening.sql", "0007_proposals.sql", "0008_setup.sql", "0009_orders.sql", "0010_deliveries.sql"]);
+    expect(result.skipped).toEqual(["0001_foundation.sql", "0002_subledger.sql", "0003_operations.sql", "0004_drop_legacy.sql", "0005_identity.sql", "0006_hardening.sql", "0007_proposals.sql", "0008_setup.sql", "0009_orders.sql", "0010_deliveries.sql", "0011_void_date.sql"]);
     const rows = await owner.query<{ n: string }>("SELECT count(*)::text AS n FROM ozeno.schema_migrations");
-    expect(rows.rows[0]?.n).toBe("10");
+    expect(rows.rows[0]?.n).toBe("11");
   });
 
   it("throws when an applied migration's checksum has changed", async () => {
@@ -920,7 +920,7 @@ describe("migrations", () => {
     const probe = new Pool({ connectionString: probeUrl.toString(), max: 2 });
     try {
       const result = await migrateDatabase(probe);
-      expect(result.applied).toEqual(["0001_foundation.sql", "0002_subledger.sql", "0003_operations.sql", "0004_drop_legacy.sql", "0005_identity.sql", "0006_hardening.sql", "0007_proposals.sql", "0008_setup.sql", "0009_orders.sql", "0010_deliveries.sql"]);
+      expect(result.applied).toEqual(["0001_foundation.sql", "0002_subledger.sql", "0003_operations.sql", "0004_drop_legacy.sql", "0005_identity.sql", "0006_hardening.sql", "0007_proposals.sql", "0008_setup.sql", "0009_orders.sql", "0010_deliveries.sql", "0011_void_date.sql"]);
       const check = await probe.query<{ rolsuper: boolean }>("SELECT rolsuper FROM pg_roles WHERE rolname = current_user");
       expect(check.rows[0]?.rolsuper).toBe(false);
     } finally {

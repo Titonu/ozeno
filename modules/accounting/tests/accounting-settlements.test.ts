@@ -62,8 +62,6 @@ function addDays(iso: string, days: number): string {
   return new Date(Date.parse(`${iso}T00:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
 }
 
-const toIsoDate = (d: Date): string => d.toISOString().slice(0, 10);
-
 function draft(
   id: string,
   direction: DocumentDirection,
@@ -601,20 +599,19 @@ describe("I-SETTLE-01: amountPaid equals active settlements after any sequence",
   interface Sim {
     seq: number;
     invoices: Map<string, Invoice>;
-    clocks: Map<string, string>;
     postEntries: Map<string, JournalEntry>;
     entries: JournalEntry[];
     recon: ReconRecord[];
   }
 
+  /** Voids of a document that was paid before, to show that the sequences reach both answers. */
+  const voids = { accepted: 0, refused: 0 };
+
   function remaining(invoice: Invoice): bigint {
     return grandTotal(invoice) - invoice.amountPaid.minorUnits;
   }
 
-  function clockOf(sim: Sim, id: string): string {
-    return sim.clocks.get(id) ?? BASE;
-  }
-
+  /** Each date counts from the document or payment it follows, so steps can be entered out of date order. */
   function stepOf(sim: Sim, action: Action): void {
     const next = ++sim.seq;
     const candidatesFor = (statuses: readonly string[]): Invoice[] =>
@@ -630,7 +627,6 @@ describe("I-SETTLE-01: amountPaid equals active settlements after any sequence",
       const result = postedDraft(id, action.direction, action.amount, date);
       sim.invoices.set(id, result.invoice);
       sim.postEntries.set(id, result.entry);
-      sim.clocks.set(id, date);
       sim.entries.push(result.entry);
       return;
     }
@@ -641,8 +637,7 @@ describe("I-SETTLE-01: amountPaid equals active settlements after any sequence",
       const rem = remaining(target);
       const alloc = BigInt(Math.max(1, Math.floor((Number(rem) * action.fraction) / 100)));
       const amount = alloc > rem ? rem : alloc;
-      const date = addDays(clockOf(sim, target.id), action.gap);
-      sim.clocks.set(target.id, date);
+      const date = addDays(target.postedOn!, action.gap);
       if (action.kind === "reconcile") {
         const sign = target.direction === "customer_invoice" ? 1n : -1n;
         const result = reconcileBankLineToInvoices(
@@ -680,11 +675,9 @@ describe("I-SETTLE-01: amountPaid equals active settlements after any sequence",
       const record = pick(active);
       if (record === undefined) return;
       const target = sim.invoices.get(record.invoiceId)!;
-      const base = clockOf(sim, target.id) > record.entry.entryDate ? clockOf(sim, target.id) : record.entry.entryDate;
-      const date = addDays(base, action.gap);
+      const date = addDays(record.entry.entryDate, action.gap);
       const result = unreconcileBankLine(record.line, record.entry, `je-unrec-${next}`, OPEN, date, [target]);
       sim.invoices.set(target.id, result.invoices[0]!);
-      sim.clocks.set(target.id, date);
       sim.entries.push(result.reversalEntry);
       record.active = false;
       return;
@@ -700,18 +693,22 @@ describe("I-SETTLE-01: amountPaid equals active settlements after any sequence",
       ),
     );
     if (voidable === undefined) return;
-    const date = addDays(clockOf(sim, voidable.id), action.gap);
-    const result = voidInvoice(voidable, sim.postEntries.get(voidable.id)!, `je-void-${next}`, date, OPEN);
-    sim.invoices.set(voidable.id, result.invoice);
-    sim.clocks.set(voidable.id, date);
-    sim.entries.push(result.reversalEntry);
+    const date = addDays(voidable.postedOn!, action.gap);
+    try {
+      const result = voidInvoice(voidable, sim.postEntries.get(voidable.id)!, `je-void-${next}`, date, OPEN);
+      sim.invoices.set(voidable.id, result.invoice);
+      sim.entries.push(result.reversalEntry);
+      if (voidable.settlements !== undefined) voids.accepted += 1;
+    } catch (error) {
+      if (!(error instanceof InvalidInvoiceError)) throw error;
+      voids.refused += 1;
+    }
   }
 
   function run(actions: readonly Action[]): Sim {
     const sim: Sim = {
       seq: 0,
       invoices: new Map(),
-      clocks: new Map(),
       postEntries: new Map(),
       entries: [],
       recon: [],
@@ -734,14 +731,14 @@ describe("I-SETTLE-01: amountPaid equals active settlements after any sequence",
     );
   });
 
-  it("I-SETTLE-02: as-of open AR/AP equals ledger balances from entries dated on or before d (1,000 runs)", () => {
-    const dateArb = fc
-      .date({ min: new Date("2025-12-01T00:00:00.000Z"), max: new Date("2028-12-31T00:00:00.000Z") })
-      .map(toIsoDate);
+  it("I-SETTLE-02, I-VOID-01: as-of open AR/AP equals the ledger on every date something happened (1,000 runs)", () => {
+    voids.accepted = 0;
+    voids.refused = 0;
     fc.assert(
-      fc.property(fc.array(actionArb, { maxLength: 25 }), fc.array(dateArb, { minLength: 1, maxLength: 3 }), (actions, dates) => {
+      fc.property(fc.array(actionArb, { maxLength: 25, size: "max" }), (actions) => {
         const sim = run(actions);
-        for (const d of dates) {
+        // Both sides only change on an entry date, so these dates cover all the others.
+        for (const d of new Set(sim.entries.map((entry) => entry.entryDate))) {
           const upTo = sim.entries.filter((e) => e.entryDate <= d);
           let arNet = 0n;
           let apNet = 0n;
@@ -768,6 +765,8 @@ describe("I-SETTLE-01: amountPaid equals active settlements after any sequence",
       }),
       { numRuns: 1000 },
     );
+    expect(voids.accepted).toBeGreaterThan(0);
+    expect(voids.refused).toBeGreaterThan(0);
   });
 });
 

@@ -469,6 +469,13 @@ export function voidInvoice(
       `It was posted on ${originalEntry.entryDate}, so it cannot be voided on ${reversalDate}`,
     );
   }
+  // An earlier void would leave the payment alone on the control account until it was reversed.
+  const lastReversal = (invoice.settlements ?? []).reduce((last, s) => (s.reversedOn !== undefined && s.reversedOn > last ? s.reversedOn : last), "");
+  if (reversalDate < lastReversal) {
+    throw new InvalidInvoiceError(
+      `Its payment was reversed on ${lastReversal}, so it cannot be voided on ${reversalDate}`,
+    );
+  }
   const reversalEntry = reverseJournalEntry(originalEntry, reversalEntryId, reversalDate);
 
   return Object.freeze({

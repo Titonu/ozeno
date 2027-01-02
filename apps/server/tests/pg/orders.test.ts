@@ -423,6 +423,18 @@ describe("I-SET-11: taking something back", () => {
     const direct = tx(test, ctx, (db) => voidInvoiceCommand(db, ctx, { invoiceId: bill.id, reversalDate: "2026-07-13" }));
     await expect(direct).rejects.toMatchObject({ cause: { message: expect.stringMatching(/matched to a purchase order/) as unknown } });
   });
+
+  it("I-VOID-04: refuses to void before the payment was reversed", async () => {
+    const it = await company();
+    const sale = await it.sale();
+    await it.ok("crm.order.confirm", { orderId: sale, confirmedDate: "2026-07-10" });
+    await it.ok("crm.order.invoice_and_post", { orderId: sale, issueDate: "2026-07-11" });
+    const invoice = (await it.dashboard()).invoices[0]!;
+    await it.ok("accounting.payment.reverse", { paymentId: await it.pay(invoice.id, "2500"), reversalDate: "2026-08-05" });
+    await it.refused("accounting.invoice.void", { invoiceId: invoice.id, voidDate: "2026-07-21" }, 400, /^Its payment was reversed on 2026-08-05, so it cannot be voided on 2026-07-21$/);
+    await it.ok("accounting.invoice.void", { invoiceId: invoice.id, voidDate: "2026-08-05" });
+    expect(await it.balances()).toEqual({});
+  });
 });
 
 describe("orders", () => {
