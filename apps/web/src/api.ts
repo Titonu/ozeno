@@ -624,6 +624,8 @@ export type ChainStepDto = ChainOrderDto | ChainMovedDto | ChainDocumentsDto | C
 
 interface ChainShown {
   readonly restricted?: undefined;
+  /** A pending proposal, which this person may see, would change this step. */
+  readonly proposed?: true;
 }
 
 export interface ChainOrderDto extends ChainShown {
@@ -668,6 +670,7 @@ export interface ChainPaymentDto extends ChainShown {
 export interface ChainHiddenDto {
   readonly step: "delivery" | "receipt" | "invoice" | "bill" | "payment";
   readonly restricted: true;
+  readonly proposed?: true;
   readonly here?: boolean;
   readonly told?: "invoiced" | "not_invoiced" | "nothing_received" | "part_received" | "received" | "billed";
 }
@@ -692,6 +695,90 @@ export interface ChainDto {
 /** Where a record stands: its order, what moved, what was invoiced and what was paid. */
 export function fetchChain(kind: ChainKind, id: string): Promise<ChainDto> {
   return apiRequest(`/api/v1/records/${kind}/${encodeURIComponent(id)}/chain`);
+}
+
+/** Who did it. Ozeno stores an email for a person, and no name. */
+export type TrailWhoDto = { readonly type: "person"; readonly email: string } | { readonly type: "former" } | { readonly type: "system" } | { readonly type: "agent" };
+
+/** One command run: the server says what happened, and the words are here. */
+export interface TrailRunDto {
+  readonly kind: "run";
+  readonly seq: number;
+  readonly at: string;
+  readonly by: TrailWhoDto;
+  readonly what:
+    | "order_created"
+    | "order_status"
+    | "delivered"
+    | "received"
+    | "order_invoiced"
+    | "bill_matched"
+    | "document_created"
+    | "document_posted"
+    | "document_voided"
+    | "payment"
+    | "payment_reversed"
+    | "changed";
+  readonly record: ChainKind;
+  readonly document?: "invoice" | "bill";
+  readonly number?: string;
+  readonly status?: string;
+  readonly line?: number;
+  /** A journal entry this run posted is in the ledger now. */
+  readonly posted: boolean;
+  readonly amount?: MoneyDto;
+  readonly entryId?: string;
+  /** The approved proposal this run carried out, when this person may see it. */
+  readonly proposal?: { readonly id: string; readonly agent: string };
+}
+
+export interface TrailProposalDto {
+  readonly kind: "proposal";
+  readonly seq: number;
+  readonly at: string;
+  readonly id: string;
+  readonly title: string;
+  readonly subject: string | null;
+  readonly agent: string;
+  /** The agent's own words: not checked by Ozeno. */
+  readonly reason: string | null;
+  readonly status: "pending" | "rejected" | "withdrawn" | "expired";
+}
+
+export interface TrailNoteDto {
+  readonly kind: "note";
+  readonly seq: number;
+  readonly at: string;
+  readonly by: TrailWhoDto;
+  readonly id: string;
+  /** Left out once the note is removed. */
+  readonly body?: string;
+  readonly removed: boolean;
+  readonly mayRemove: boolean;
+}
+
+export type TrailLineDto = TrailRunDto | TrailProposalDto | TrailNoteDto;
+export type TrailFilter = "all" | "people" | "agents" | "ledger";
+
+export interface TrailDto {
+  readonly lines: readonly TrailLineDto[];
+  readonly older: boolean;
+  readonly mayWrite: boolean;
+}
+
+const recordPath = (kind: ChainKind, id: string): string => `/api/v1/records/${kind}/${encodeURIComponent(id)}`;
+
+/** What happened to a record and its chain, newest first, 20 lines at a time. */
+export function fetchTrail(kind: ChainKind, id: string, show: TrailFilter, before?: number): Promise<TrailDto> {
+  return apiRequest(`${recordPath(kind, id)}/trail?show=${show}${before === undefined ? "" : `&before=${before}`}`);
+}
+
+export function addNote(kind: ChainKind, id: string, body: string): Promise<{ readonly id: string }> {
+  return apiRequest(`${recordPath(kind, id)}/notes`, { method: "POST", body: JSON.stringify({ body }) });
+}
+
+export function removeNote(kind: ChainKind, id: string, noteId: string): Promise<unknown> {
+  return apiRequest(`${recordPath(kind, id)}/notes/${encodeURIComponent(noteId)}/remove`, { method: "POST", body: "{}" });
 }
 
 export function fetchProposals(): Promise<ProposalsResponse> {

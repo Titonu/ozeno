@@ -1,6 +1,7 @@
 # Identity — Login, Memberships & Enforced Permissions — Technical Specification
 
 > **Status:** Frozen (Human Gate #1 — 2027-01-01, amended 2027-01-02) • **Packages:** `packages/kernel`, `apps/server`, `apps/web` (`AGPLv3`)
+> **Amended by [record-page](./record-page.spec.md) section 4 (signed off by the founder with its freeze):** `ozeno_auth.member_emails(token_hash, tenant, company, user_ids)` returns the email of each given user who is a member of the company now, to a session that is itself a member of it. It gives nobody the list of members, which stays with the owner. The roles and their permissions do not change.
 > **Depends On:** [foundation](./foundation.spec.md)
 
 ## 1. Problem

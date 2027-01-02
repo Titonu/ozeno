@@ -2,6 +2,7 @@
 
 > **Status:** Frozen (Human Gate #1 — 2027-01-02) • **Packages:** `packages/kernel`, `apps/server`, `apps/web` (`AGPLv3`)
 > **Amended by [setup](./setup.spec.md):** people run every action through `POST /api/v1/actions/:name`, more actions can be proposed than the four named here, and each proposal records what it is about (`subject`).
+> **Amended by [record-page](./record-page.spec.md) section 4:** an action states the existing orders, invoices and bills it is about, each with the step it would change. Submitting writes them to `proposal_subjects`, so `I-PROP-01` allows those rows too.
 > **Depends On:** [foundation](./foundation.spec.md), [identity](./identity.spec.md), [hardening](./hardening.spec.md)
 
 ## 1. Problem
@@ -100,7 +101,7 @@ A database conflict re-runs the whole transaction, as for any command. A full qu
 
 ## 9. Invariants (real PostgreSQL)
 
-- `I-PROP-01` Submitting leaves every business table and number counter exactly as it was, also when the command fails. Only the proposal and its own audit event are added. Internal row sequences may skip values; journal and invoice numbers may not.
+- `I-PROP-01` Submitting leaves every business table and number counter exactly as it was, also when the command fails. Only the proposal, the rows that say which records it is about (`proposal_subjects`) and its own audit event are added. Internal row sequences may skip values; journal and invoice numbers may not.
 - `I-PROP-02` What is committed on approval equals the preview the person approved, apart from the ignored list. If it would differ, nothing is committed.
 - `I-PROP-03` A rule checked only at commit, such as an unbalanced entry or negative stock, is caught at submit.
 - `I-PROP-04` Two approvals at the same time commit the action once.

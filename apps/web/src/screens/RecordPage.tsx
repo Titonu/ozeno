@@ -22,12 +22,14 @@ interface RecordPageProps {
   readonly asking?: ReactNode;
   /** Where the record stands: the steps under the title. */
   readonly strip?: ReactNode;
+  /** What happened to the record: beside it on a wide screen, under it otherwise. */
+  readonly trail?: ReactNode;
   readonly onClose: () => void;
   readonly children: ReactNode;
 }
 
 /** One document as a whole page. */
-export function RecordPage({ title, from, facts, actions, asking, strip, onClose, children }: RecordPageProps) {
+export function RecordPage({ title, from, facts, actions, asking, strip, trail, onClose, children }: RecordPageProps) {
   return (
     <>
       <div>
@@ -39,8 +41,20 @@ export function RecordPage({ title, from, facts, actions, asking, strip, onClose
       </div>
       {asking}
       {strip}
-      <Facts facts={facts} />
-      {children}
+      {trail === undefined ? (
+        <>
+          <Facts facts={facts} />
+          {children}
+        </>
+      ) : (
+        <div className="oz-record">
+          <div className="oz-record-main">
+            <Facts facts={facts} />
+            {children}
+          </div>
+          {trail}
+        </div>
+      )}
     </>
   );
 }

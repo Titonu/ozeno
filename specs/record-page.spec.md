@@ -243,4 +243,5 @@ Documents that change with the code:
 
 ## 11. Amended after freeze
 
+- **2027-01-02, with PR C:** the Trail's migration is `0016_trail.sql`, because `0014` and `0015` were taken before it was written. A proposal's step is stored as `order`, `goods`, `document` or `payment`, so one word covers a delivery and a receipt, and an invoice and a bill. `invoice/reverse_payment` events gain `entryId`, which the seal is read by.
 - **2027-01-02, by the founder:** a bill's steps use the buying words. The Bill step says "Not billed yet" when there is none. The Payment step says "Nothing paid yet", "Part paid" and "Paid", and names its figure "Paid" in place of "Received".

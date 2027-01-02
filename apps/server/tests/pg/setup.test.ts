@@ -58,7 +58,7 @@ async function rows(table: string, scope: Scope = HQ): Promise<readonly Record<s
 }
 
 /** What a proposal is allowed to add to. */
-const PROPOSAL_TABLES = ["proposals", "proposal_previews", "audit_events"];
+const PROPOSAL_TABLES = ["proposals", "proposal_previews", "proposal_subjects", "audit_events"];
 
 /** Every row of the company, bookkeeping included, except in the tables left out. */
 async function state(scope: Scope = HQ, leftOut: readonly string[] = []): Promise<string> {

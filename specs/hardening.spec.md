@@ -74,7 +74,7 @@
 ## 10. Invariants (real PostgreSQL)
 
 - `I-HRD-01` No request can post a bill beyond the company's limits, and only an owner can change them.
-- `I-HRD-02` Every command that commits adds an event with its name and input. A failed command adds none.
+- `I-HRD-02` Every command that commits adds an event with its name and input. A failed command adds none. *Amended by [record-page](./record-page.spec.md) section 4:* the event also holds `firstSeq`, the number of the first event the run wrote, and `proposalId` when the run carried out an approved proposal.
 - `I-HRD-03` Changing any stored audit field, old format or new, makes the chain check fail.
 - `I-HRD-04` No action reads the full ledger, the full audit chain or another product's stock history, checked by counting the rows loaded as history grows.
 - `I-HRD-05` With one company's queue full, another company's read and write still succeed.

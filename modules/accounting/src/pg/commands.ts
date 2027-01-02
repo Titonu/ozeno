@@ -481,7 +481,7 @@ export async function reversePaymentCommand(
   await db.update(settlements).set({ reversalEntryId, reversedOn: input.reversalDate }).where(
     and(eq(settlements.tenantId, ctx.tenantId), eq(settlements.companyId, ctx.companyId), eq(settlements.entryId, input.paymentId)),
   );
-  await audit(db, ctx, "invoice", invoice.id, "reverse_payment", { paymentId: input.paymentId, reversalEntryId });
+  await audit(db, ctx, "invoice", invoice.id, "reverse_payment", { paymentId: input.paymentId, entryId: input.paymentId, reversalEntryId });
   return loadRequiredInvoice(db, ctx, invoice.id);
 }
 

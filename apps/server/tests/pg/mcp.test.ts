@@ -82,7 +82,7 @@ const bearer = (token = agent.token) => ({ authorization: `Bearer ${token}` });
 async function businessState(): Promise<string> {
   const tables = await test.owner.query<{ name: string }>(
     `SELECT tablename AS name FROM pg_tables WHERE schemaname = 'ozeno'
-      AND tablename NOT IN ('schema_migrations', 'proposals', 'proposal_previews', 'audit_events') ORDER BY 1`,
+      AND tablename NOT IN ('schema_migrations', 'proposals', 'proposal_previews', 'proposal_subjects', 'audit_events') ORDER BY 1`,
   );
   const out: string[] = [];
   for (const { name } of tables.rows) {

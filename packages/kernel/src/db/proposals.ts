@@ -11,11 +11,12 @@ import { z } from "zod";
 import { PermissionDeniedError } from "../index.js";
 import { appendAuditRow } from "./audit.js";
 import { fingerprint, netChanges, presentChanges, recordChanges, type PreviewContent, type RecordedChange, type TableRules } from "./changes.js";
-import { assertPermitted, runCommand, type CommandDefinition } from "./command.js";
+import { assertPermitted, runCommand, type CommandDefinition, type RunOrigin } from "./command.js";
 import { RecordNotFoundError } from "./errors.js";
 import { type AuthorizedContext, type Permission } from "./permissions.js";
 import { withCompanyRead } from "./read.js";
-import { proposalPreviews, proposals } from "./schema.js";
+import { proposalPreviews, proposals, proposalSubjects } from "./schema.js";
+import type { RecordRef } from "./trail.js";
 import { withCompanyTransaction, type OzenoDb } from "./tx.js";
 
 export const MAX_PENDING_PER_AGENT = 50;
@@ -47,12 +48,23 @@ export class TooManyProposalsError extends Error {
 
 const MAX_SUBJECT = 200;
 
+/** The steps of "Where it stands" (specs/record-page.spec.md §3), whatever they are called on a page. */
+export const PROPOSAL_STEPS = ["order", "goods", "document", "payment"] as const;
+export type ProposalStep = (typeof PROPOSAL_STEPS)[number];
+
+/** A record with a page that a proposal is about, and the step it would change there. */
+export interface ProposalRecord extends RecordRef {
+  readonly step: ProposalStep;
+}
+
 interface PreparedAction {
   /** The validated input as JSON text. */
   readonly input: string;
   /** What the action is about, read before it has changed anything. */
   subject(db: OzenoDb, ctx: AuthorizedContext): Promise<string>;
-  run(db: OzenoDb, ctx: AuthorizedContext): Promise<unknown>;
+  /** The existing records it is about, read before it has changed anything. */
+  records(db: OzenoDb, ctx: AuthorizedContext): Promise<readonly ProposalRecord[]>;
+  run(db: OzenoDb, ctx: AuthorizedContext, origin?: RunOrigin): Promise<unknown>;
 }
 
 /** A command an agent may propose. */
@@ -70,6 +82,11 @@ export interface ActionAbout<I> {
   readonly module: string;
   /** Names the records in words, such as "Apex Industrial Supply, 10 Titanium Bolt". No prices or costs. */
   subject(db: OzenoDb, ctx: AuthorizedContext, input: I): Promise<string>;
+  /**
+   * The existing orders, invoices and bills it is about, each with the step it would change. The
+   * proposal then shows on their pages. Left out when it is about none, such as a new order.
+   */
+  records?(db: OzenoDb, ctx: AuthorizedContext, input: I): Promise<readonly ProposalRecord[]>;
   /** When an agent may send less than a person. Proposals are never deleted, so this keeps personal details out. */
   readonly agentInput?: z.ZodType<unknown, unknown>;
 }
@@ -87,7 +104,8 @@ export function defineAction<I, R>(command: CommandDefinition<I, R>, about: Acti
       return {
         input: JSON.stringify(input),
         subject: (db, ctx) => about.subject(db, ctx, input),
-        run: (db, ctx) => runCommand(db, ctx, command, input),
+        records: (db, ctx) => about.records?.(db, ctx, input) ?? Promise.resolve([]),
+        run: (db, ctx, origin) => runCommand(db, ctx, command, input, origin),
       };
     },
   });
@@ -125,6 +143,13 @@ export interface SubmitRequest {
   readonly idempotencyKey?: string | undefined;
 }
 
+/** A proposal as it shows on the page of a record it is about. */
+export interface ProposalOnRecord extends ProposalSummary {
+  /** The number of its submission in the company's events: its place in a record's Trail. */
+  readonly seq: number;
+  readonly records: readonly ProposalRecord[];
+}
+
 export type ApprovalResult =
   | { readonly status: "approved"; readonly result: unknown }
   /** Nothing was committed. The proposal shows what would happen now. */
@@ -138,6 +163,11 @@ export interface ProposalEngine {
   approve(pool: Pool, ctx: AuthorizedContext, id: string, version: number): Promise<ApprovalResult>;
   reject(pool: Pool, ctx: AuthorizedContext, id: string, reason?: string): Promise<void>;
   withdraw(pool: Pool, ctx: AuthorizedContext, id: string): Promise<void>;
+  /**
+   * The proposals this reader may see that are about one of `records`, or have one of `ids`. The same
+   * rule as `list` and `get`: a proposal they may not see is not returned, whatever its state.
+   */
+  onRecords(db: OzenoDb, ctx: AuthorizedContext, about: { readonly records: readonly RecordRef[]; readonly ids?: readonly string[] }): Promise<readonly ProposalOnRecord[]>;
 }
 
 /** Agents with a submission running in this process. */
@@ -263,9 +293,9 @@ export function createProposalEngine(config: { readonly actions: readonly Action
   }
 
   /** Runs the action after a savepoint. The caller keeps the writes or rolls back to it. */
-  async function trial(db: OzenoDb, ctx: AuthorizedContext, prepared: PreparedAction) {
+  async function trial(db: OzenoDb, ctx: AuthorizedContext, prepared: PreparedAction, origin?: RunOrigin) {
     await db.execute(sql`SAVEPOINT trial`);
-    const { result, changes: recorded } = await recordChanges(db, () => prepared.run(db, ctx));
+    const { result, changes: recorded } = await recordChanges(db, () => prepared.run(db, ctx, origin));
     const changes = netChanges(recorded, tables);
     if (changes.length === 0) {
       throw new EmptyProposalError();
@@ -319,12 +349,20 @@ export function createProposalEngine(config: { readonly actions: readonly Action
           const { changes, hash } = await trial(db, ctx, prepared);
           await db.execute(sql`ROLLBACK TO SAVEPOINT trial`);
           const subject = (await prepared.subject(db, ctx)).slice(0, MAX_SUBJECT);
+          const about = await prepared.records(db, ctx);
           const id = randomUUID();
           await db.execute(
             sql`INSERT INTO ozeno.proposals (tenant_id, company_id, id, agent_id, agent_name, action, input, subject, reason, idempotency_key)
                 VALUES (${ctx.tenantId}, ${ctx.companyId}, ${id}, ${agentId}, ${agentName}, ${action.name}, ${prepared.input}, ${subject}, ${request.reason ?? null}, ${key})`,
           );
           await addPreview(db, ctx, id, 1, changes, hash);
+          // One row for each record, whichever step was named first.
+          const records = [...new Map(about.map((record) => [JSON.stringify([record.entity, record.recordId]), record])).values()];
+          if (records.length > 0) {
+            await db.insert(proposalSubjects).values(
+              records.map((record) => ({ tenantId: ctx.tenantId, companyId: ctx.companyId, proposalId: id, entity: record.entity, recordId: record.recordId, step: record.step })),
+            );
+          }
           await appendAuditRow(db, ctx, { entity: "proposal", recordId: id, action: "submit", payload: { command: action.name, version: 1, hash } });
           return { created: true, proposal: await detail(db, ctx, id) };
         }),
@@ -366,7 +404,7 @@ export function createProposalEngine(config: { readonly actions: readonly Action
         if (preview.version !== version) {
           return { status: "changed", proposal: await detail(db, ctx, id) };
         }
-        const { result, changes, hash } = await trial(db, { ...ctx, agentId: row.agentId }, action.prepare(JSON.parse(row.input)));
+        const { result, changes, hash } = await trial(db, { ...ctx, agentId: row.agentId }, action.prepare(JSON.parse(row.input)), { proposalId: row.id });
         if (hash !== preview.hash) {
           await db.execute(sql`ROLLBACK TO SAVEPOINT trial`);
           await addPreview(db, ctx, id, version + 1, changes, hash);
@@ -393,6 +431,50 @@ export function createProposalEngine(config: { readonly actions: readonly Action
         requirePending(loaded);
         await decide(db, ctx, loaded.row, "withdrawn", { action: "withdraw", payload: {} });
       });
+    },
+
+    async onRecords(db, ctx, about) {
+      const pairs = about.records.map((record) => sql`(${record.entity}, ${record.recordId})`);
+      const named = (about.ids ?? []).map((id) => sql`${id}`);
+      if (pairs.length === 0 && named.length === 0) {
+        return [];
+      }
+      const aboutRecord =
+        pairs.length === 0
+          ? sql`false`
+          : sql`${proposals.id} IN (SELECT s.proposal_id FROM ozeno.proposal_subjects s
+                                     WHERE s.tenant_id = ${ctx.tenantId} AND s.company_id = ${ctx.companyId}
+                                       AND (s.entity, s.record_id) IN (${sql.join(pairs, sql`, `)}))`;
+      const rows = await db
+        .select({
+          ...columns,
+          // Read by the index on (entity, record_id, seq), not from the company's whole history.
+          seq: sql<string | null>`(SELECT min(e.seq) FROM ozeno.audit_events e
+                                    WHERE e.tenant_id = ${ctx.tenantId} AND e.company_id = ${ctx.companyId}
+                                      AND e.entity = 'proposal' AND e.record_id = ${proposals.id} AND e.action = 'submit')`,
+        })
+        .from(proposals)
+        .where(and(visible(ctx), named.length === 0 ? aboutRecord : sql`(${aboutRecord} OR ${proposals.id} IN (${sql.join(named, sql`, `)}))`));
+      if (rows.length === 0) {
+        return [];
+      }
+      const subjects = await db
+        .select()
+        .from(proposalSubjects)
+        .where(and(eq(proposalSubjects.tenantId, ctx.tenantId), eq(proposalSubjects.companyId, ctx.companyId), inArray(proposalSubjects.proposalId, rows.map(({ row }) => row.id))));
+      return rows.flatMap((found) =>
+        found.seq === null
+          ? []
+          : [
+              {
+                ...summary(ctx, found),
+                seq: Number(found.seq),
+                records: subjects
+                  .filter((subject) => subject.proposalId === found.row.id)
+                  .map((subject) => ({ entity: subject.entity, recordId: subject.recordId, step: subject.step as ProposalStep })),
+              },
+            ],
+      );
     },
   };
 }

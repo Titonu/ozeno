@@ -124,10 +124,13 @@ describe("I-HRD-02: each committed command leaves one event with its name and in
       const before = await chain();
       const res = await as("owner", item.path, item.body);
       expect([item.name, res.status]).toEqual([item.name, 200]);
-      const added = (await chain()).slice(before.length).filter((event) => event.entity === "command");
+      const written = (await chain()).slice(before.length);
+      const added = written.filter((event) => event.entity === "command");
       expect(added).toHaveLength(1);
       expect(added[0]).toMatchObject({ recordId: item.name, actorId: userIds["owner"], actorType: "person" });
-      expect(JSON.parse(added[0]?.payload ?? "null")).toEqual({ command: item.name, input: item.body });
+      // The run's event is its last, and names the first: the events between them are what the command did.
+      expect(written.at(-1)).toBe(added[0]);
+      expect(JSON.parse(added[0]?.payload ?? "null")).toEqual({ command: item.name, firstSeq: written[0]?.seq, input: item.body });
     }
     const before = (await chain()).length;
     expect((await bill("owner", "po-audit", "9", "12000")).status).toBe(422);

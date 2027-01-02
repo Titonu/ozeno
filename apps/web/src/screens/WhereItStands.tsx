@@ -143,6 +143,11 @@ export function Strip({ chain, ...links }: { readonly chain: ChainDto } & Links)
               <span className="oz-strip-name">
                 {NAMES[step.step]}
                 {here(step) && <span className="oz-muted">, this page</span>}
+                {step.proposed === true && (
+                  <span className="oz-proposed">
+                    <StateMark state="proposed" />
+                  </span>
+                )}
               </span>
               <span className="oz-strip-words">{words}</span>
               {figures !== undefined && (

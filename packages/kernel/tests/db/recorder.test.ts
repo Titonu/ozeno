@@ -7,7 +7,7 @@ import { createTestDatabase, disposeTestDatabase, ownerQuery, rawTx, tx, type Te
 
 const ctx: SecurityContext = { tenantId: "t", companyId: "c", actorType: "human", actorId: "u" };
 /** Tables that hold no business data. Anything else in the schema must have a recorder. */
-const NOT_BUSINESS = ["proposal_previews", "proposals", "schema_migrations"];
+const NOT_BUSINESS = ["proposal_previews", "proposal_subjects", "proposals", "schema_migrations"];
 let test: TestDatabase;
 
 beforeAll(async () => {

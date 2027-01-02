@@ -307,7 +307,7 @@ export async function deliverLineCommand(
     .update(salesOrderLines)
     .set({ deliveredQty: next.lines[input.lineNo - 1]!.deliveredQty! })
     .where(and(scoped(salesOrderLines, ctx), eq(salesOrderLines.orderId, order.id), eq(salesOrderLines.lineNo, input.lineNo)));
-  await appendAuditRow(db, ctx, { entity: "sales_order", recordId: order.id, action: "deliver", payload: { lineNo: input.lineNo } });
+  await appendAuditRow(db, ctx, { entity: "sales_order", recordId: order.id, action: "deliver", payload: { lineNo: input.lineNo, moveId: input.moveId } });
   return { order: next, move: stock.move, entryId: stock.entry?.id };
 }
 

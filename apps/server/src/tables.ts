@@ -52,4 +52,7 @@ export const TABLE_RULES: TableRules = {
   purchase_order_lines: purchase(["order_id", "line_id"], { costs: ["unit_price"] }),
   purchase_bill_lines: purchase(["invoice_id", "line_id"]),
   purchase_settings: purchase([]),
+
+  /** A note is on one order, invoice or bill, and its readers are those of that record. */
+  record_notes: { module: "notes", key: ["id"], readable: ["crm:read", "purchase:read", "accounting:read"], ignored: ["created_at", "removed_at"] },
 };

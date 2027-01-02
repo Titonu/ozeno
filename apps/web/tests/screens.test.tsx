@@ -654,8 +654,15 @@ describe("Where it stands, and opening a record from another page (specs/record-
       expect(shown.indexOf("</h1>")).toBeLessThan(shown.indexOf(STRIP));
       expect(shown.indexOf(STRIP)).toBeLessThan(shown.indexOf('<dl class="oz-facts'));
     }
-    // A journal entry has no chain.
-    expect(html(<EntryPage entry={data.journalEntries[0]!} data={data} onClose={close} />)).not.toContain("Where it stands");
+    // The Trail is part of the same three pages, after the record's own facts and lines.
+    for (const shown of pages) {
+      expect(shown.match(/<h2 id="oz-trail-title" class="oz-section">Trail<\/h2>/g)).toHaveLength(1);
+      expect(shown).toMatch(/<div class="oz-record"><div class="oz-record-main"><dl class="oz-facts.*<\/div><section class="oz-trail"/s);
+    }
+    // A journal entry has no chain and no trail.
+    const entry = html(<EntryPage entry={data.journalEntries[0]!} data={data} onClose={close} />);
+    expect(entry).not.toContain("Where it stands");
+    expect(entry).not.toContain("oz-trail");
   });
 
   it("starts a screen on the record it was opened for, and on its list for any other", () => {

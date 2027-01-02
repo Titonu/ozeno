@@ -121,7 +121,7 @@ const receiptOf = (id: string, quantity = "1") => ({ orderId: id, lineId: `${id}
 async function businessState(): Promise<string> {
   const tables = await test.owner.query<{ name: string }>(
     `SELECT tablename AS name FROM pg_tables WHERE schemaname = 'ozeno'
-      AND tablename NOT IN ('schema_migrations', 'proposals', 'proposal_previews', 'audit_events') ORDER BY 1`,
+      AND tablename NOT IN ('schema_migrations', 'proposals', 'proposal_previews', 'proposal_subjects', 'audit_events') ORDER BY 1`,
   );
   const out: string[] = [];
   for (const { name } of tables.rows) {
@@ -594,7 +594,7 @@ describe("I-PROP-07: a preview never shows what the reader may not see", () => {
       `SELECT c.relname AS name, array_agg(a.attname::text ORDER BY k.n) AS columns
          FROM pg_index i JOIN pg_class c ON c.oid = i.indrelid, unnest(i.indkey) WITH ORDINALITY AS k(attnum, n), pg_attribute a
         WHERE i.indisprimary AND c.relnamespace = 'ozeno'::regnamespace AND a.attrelid = c.oid AND a.attnum = k.attnum
-          AND c.relname NOT IN ('schema_migrations', 'proposals', 'proposal_previews') GROUP BY c.relname`,
+          AND c.relname NOT IN ('schema_migrations', 'proposals', 'proposal_previews', 'proposal_subjects') GROUP BY c.relname`,
     );
     expect(Object.keys(TABLE_RULES).sort()).toEqual(keys.rows.map((row) => row.name).sort());
     for (const row of keys.rows) {

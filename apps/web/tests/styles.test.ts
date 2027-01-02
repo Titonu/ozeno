@@ -127,3 +127,22 @@ describe("I-UI-19: the top bar", () => {
     expect(TOP_BAR_FROM).toBe(1280);
   });
 });
+
+describe("where the Trail sits (specs/record-page.spec.md §4)", () => {
+  const BESIDE = "display: grid; grid-template-columns: minmax(0, 1fr) 340px; align-items: start;";
+  const sets = (found: readonly { selector: string; body: string }[], selector: string) => found.filter((rule) => rule.selector === selector).map((rule) => rule.body);
+
+  it("is under the record unless a wider screen says otherwise", () => {
+    const outside = rules.filter((rule) => rule.selector.split(/,\s*/).includes(".oz-record"));
+    expect(outside.map((rule) => rule.body.replace(/\s+/g, " ").trim())).toContain("display: flex; flex-direction: column; gap: var(--oz-space-8); min-width: 0;");
+    expect(sets(between, ".oz-record")).toEqual([]);
+    expect(sets(small, ".oz-record")).toEqual([]);
+  });
+
+  it("is beside the record from 1440px with the menu at the side, and from 1280px with the menu at the top", () => {
+    expect(sets(inside("(min-width: 1440px)"), ".oz-record")).toEqual([BESIDE]);
+    expect(sets(wide, `${TOP} .oz-record`)).toEqual([BESIDE]);
+    // The side layout gets no such rule at 1280px.
+    expect(sets(wide, ".oz-record")).toEqual([]);
+  });
+});

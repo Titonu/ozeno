@@ -1,6 +1,6 @@
 import { sql } from "drizzle-orm";
 import { addMoney, createMoney, subtractMoney, type Money } from "@ozeno/kernel";
-import { RecordNotFoundError, type AuthorizedContext, type OzenoDb, type Permission } from "@ozeno/kernel/db";
+import { RecordNotFoundError, type AuthorizedContext, type OzenoDb, type Permission, type ProposalOnRecord, type ProposalStep, type RecordRef } from "@ozeno/kernel/db";
 import { computeInvoiceTotals, type Invoice } from "@ozeno/accounting";
 import { loadInvoices } from "@ozeno/accounting/pg";
 import { loadSalesOrders } from "@ozeno/crm/pg";
@@ -33,7 +33,12 @@ interface Hidden {
   readonly told?: Told;
 }
 
-interface OrderStep {
+/** Set on a step that a pending proposal, which the reader may see, would change. Its words and numbers stay as they are. */
+interface Proposable {
+  readonly proposed?: true;
+}
+
+interface OrderStep extends Proposable {
   readonly step: "order";
   readonly kind: "sales_order" | "purchase_order";
   readonly here: boolean;
@@ -43,7 +48,7 @@ interface OrderStep {
   readonly date: string;
 }
 
-type MovedStep = { readonly step: "delivery" | "receipt" } & (
+type MovedStep = Proposable & { readonly step: "delivery" | "receipt" } & (
   | Hidden
   | {
       readonly state: "not_needed" | "none" | "part" | "all";
@@ -61,7 +66,7 @@ interface ChainDocument {
   readonly total: Money;
 }
 
-type DocumentStep = { readonly step: "invoice" | "bill"; readonly here: boolean } & (
+type DocumentStep = Proposable & { readonly step: "invoice" | "bill"; readonly here: boolean } & (
   | Hidden
   | {
       readonly documents: readonly ChainDocument[];
@@ -70,7 +75,7 @@ type DocumentStep = { readonly step: "invoice" | "bill"; readonly here: boolean 
     }
 );
 
-type PaymentStep = { readonly step: "payment" } & (
+type PaymentStep = Proposable & { readonly step: "payment" } & (
   | Hidden
   | { readonly state: "not_due" }
   | {
@@ -278,4 +283,51 @@ export async function readChain(db: OzenoDb, ctx: AuthorizedContext, kind: Chain
       ? [documentStep(invoice.direction === "vendor_bill" ? "bill" : "invoice", true, documents), paymentStep(invoices)]
       : (await (order.kind === "sales_order" ? salesChain(db, ctx, order.id, kind) : purchaseChain(db, ctx, order.id, kind, id))).steps;
   return { kind, id, currency: invoice.currency, steps };
+}
+
+/**
+ * The records of one chain: the order and its invoice or bills. A bill's own page is about the order
+ * and that bill, as its strip is. The caller has been checked for the read permission of `kind`.
+ */
+export async function chainRecords(db: OzenoDb, ctx: AuthorizedContext, kind: ChainKind, id: string): Promise<readonly RecordRef[]> {
+  const invoice = (invoiceId: string): RecordRef => ({ entity: "invoice", recordId: invoiceId });
+  if (kind === "sales_order") {
+    const [order] = await loadSalesOrders(db, ctx, [id]);
+    if (order === undefined) {
+      throw new RecordNotFoundError("This sales order was not found");
+    }
+    return [{ entity: kind, recordId: id }, ...(order.invoiceId === undefined ? [] : [invoice(order.invoiceId)])];
+  }
+  if (kind === "purchase_order") {
+    const [order] = await loadPurchaseOrders(db, ctx, [id]);
+    if (order === undefined) {
+      throw new RecordNotFoundError("This purchase order was not found");
+    }
+    return [{ entity: kind, recordId: id }, ...(await billIds(db, ctx, id)).map(invoice)];
+  }
+  const { rows } = await db.execute(sql`SELECT 1 FROM ozeno.invoices i WHERE ${scope(ctx, "i")} AND i.id = ${id}`);
+  if (rows.length === 0) {
+    throw new RecordNotFoundError("This invoice was not found");
+  }
+  const order = await orderOf(db, ctx, id);
+  return [...(order === undefined ? [] : [{ entity: order.kind, recordId: order.id }]), invoice(id)];
+}
+
+const STEP_OF: Readonly<Record<ChainStep["step"], ProposalStep>> = { order: "order", delivery: "goods", receipt: "goods", invoice: "document", bill: "document", payment: "payment" };
+
+/**
+ * Marks the steps that a pending proposal about one of the chain's records would change. On the page of
+ * an invoice or bill the document and payment steps show that document alone, so only a proposal about
+ * that document marks them: one that would add another bill to the order changes neither.
+ */
+export function withProposed(chain: Chain, records: readonly RecordRef[], proposals: readonly ProposalOnRecord[]): Chain {
+  const inChain = new Set(records.map((record) => JSON.stringify([record.entity, record.recordId])));
+  const ofThisDocument = (record: ProposalOnRecord["records"][number]): boolean =>
+    chain.kind !== "invoice" || (record.step !== "document" && record.step !== "payment") || (record.entity === "invoice" && record.recordId === chain.id);
+  const proposed = new Set(
+    proposals
+      .filter((proposal) => proposal.status === "pending")
+      .flatMap((proposal) => proposal.records.filter((record) => inChain.has(JSON.stringify([record.entity, record.recordId])) && ofThisDocument(record)).map((record) => record.step)),
+  );
+  return { ...chain, steps: chain.steps.map((step) => (proposed.has(STEP_OF[step.step]) ? { ...step, proposed: true as const } : step)) };
 }
