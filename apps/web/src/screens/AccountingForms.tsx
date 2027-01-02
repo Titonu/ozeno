@@ -13,6 +13,7 @@ import { LedgerTable } from "../ui/LedgerTable";
 import { LinesInput } from "../ui/LinesInput";
 import { pricedFigures, readPricedLine, useLines } from "./documentLines";
 import { DocumentStatus, RecordPage } from "./RecordPage";
+import { Trail } from "./Trail";
 import { WhereItStands } from "./WhereItStands";
 import { contactHelp } from "./SalesForms";
 import type { ScreenProps } from "./shared";
@@ -230,6 +231,7 @@ export function InvoicePage({ invoice, data, can, onSaved, onClose, openRecord, 
       from="accounting"
       onClose={onClose}
       strip={<WhereItStands kind="invoice" id={invoice.id} version={data} openRecord={openRecord} mayOpenRecord={mayOpenRecord} />}
+      trail={<Trail kind="invoice" id={invoice.id} noun={invoice.direction === "vendor_bill" ? "bill" : "invoice"} version={data} openRecord={openRecord} mayOpenRecord={mayOpenRecord} />}
       facts={[
         ["Status", <DocumentStatus key="status" kind="invoice" status={invoice.status} />],
         ["Date", invoice.issueDate],

@@ -1,7 +1,7 @@
 import type { Pool } from "pg";
 import type { z } from "zod";
 import { PermissionDeniedError } from "../index.js";
-import { appendAuditRow } from "./audit.js";
+import { appendAuditRow, lastAuditSeq } from "./audit.js";
 import { getCompany } from "./masters.js";
 import type { AuthorizedContext, Permission } from "./permissions.js";
 import { withCompanyRead } from "./read.js";
@@ -39,20 +39,55 @@ export function assertPermitted(
   }
 }
 
+/** Where a run came from, when it was not a person's own request. */
+export interface RunOrigin {
+  /** The approved proposal this run carries out. */
+  readonly proposalId: string;
+}
+
 /**
  * Runs a command with validated input inside a company transaction, and adds its audit event. The
  * caller has checked the permissions.
+ *
+ * The event closes the run: `firstSeq` is the number of the first event the run wrote, so the events
+ * from there to this one are what the command did (specs/record-page.spec.md §4). A command does not
+ * run another command, and the company's writes are serial, so no other event is in between.
  */
-export async function runCommand<I, R>(db: OzenoDb, ctx: AuthorizedContext, command: CommandDefinition<I, R>, input: I): Promise<R> {
+export async function runCommand<I, R>(db: OzenoDb, ctx: AuthorizedContext, command: CommandDefinition<I, R>, input: I, origin?: RunOrigin): Promise<R> {
   await getCompany(db, ctx);
+  const firstSeq = (await lastAuditSeq(db, ctx)) + 1;
   const result = await command.run(db, ctx, input);
   await appendAuditRow(db, ctx, {
     entity: "command",
     recordId: command.name,
     action: "run",
-    payload: { command: command.name, ...loggedInput(input, command.privateFields) },
+    payload: {
+      command: command.name,
+      firstSeq,
+      ...(origin === undefined ? {} : { proposalId: origin.proposalId }),
+      ...(wellFormed(loggedInput(input, command.privateFields)) as ReturnType<typeof loggedInput>),
+    },
   });
   return result;
+}
+
+const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g;
+
+/**
+ * The same value with every half of a cut-off character replaced, as the database does when it stores
+ * the text. JSON would keep the half as an escape, which PostgreSQL refuses to read back as JSON.
+ */
+export function wellFormed(value: unknown): unknown {
+  if (typeof value === "string") {
+    return value.replace(LONE_SURROGATE, "\uFFFD");
+  }
+  if (Array.isArray(value)) {
+    return value.map(wellFormed);
+  }
+  if (typeof value === "object" && value !== null && Object.getPrototypeOf(value) === Object.prototype) {
+    return Object.fromEntries(Object.entries(value).map(([key, item]) => [wellFormed(key), wellFormed(item)]));
+  }
+  return value;
 }
 
 function loggedInput(input: unknown, privateFields: readonly string[] = []): { readonly input: unknown; readonly privateFields?: readonly string[] } {

@@ -364,9 +364,13 @@ describe("I-CHAIN-3: a pending proposal changes nothing on the strip", () => {
     });
     const proposal = (await res.json()) as { id: string; status: string; preview: { version: number } };
     expect([res.status, proposal.status]).toEqual([201, "pending"]);
-    expect(await chain("sales_order", id)).toEqual(before);
+    // The words and numbers are those without the proposal. The step it would change carries a mark, and no other does.
+    const during = await chain("sales_order", id);
+    expect(during.steps.filter((found) => "proposed" in found).map((found) => found.step)).toEqual(["delivery"]);
+    expect({ ...during, steps: during.steps.map(({ proposed: _proposed, ...rest }: ChainStep & { proposed?: true }) => rest) }).toEqual(before);
     const approved = await call(app, `/api/v1/proposals/${proposal.id}/approve`, { method: "POST", body: { version: proposal.preview.version }, ...scope("owner") });
     expect(approved.status).toBe(200);
     expect(step(await chain("sales_order", id), "delivery")).toEqual({ step: "delivery", state: "all", done: 1, of: 1 });
+    expect((await chain("sales_order", id)).steps.some((found) => "proposed" in found)).toBe(false);
   });
 });

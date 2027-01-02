@@ -863,6 +863,92 @@ select {
   margin: 0;
 }
 
+.oz-strip-name .oz-proposed {
+  margin-left: var(--oz-space-2);
+  font-size: var(--oz-text-dense);
+}
+
+/* A record and its trail: side by side where there is room (see the media rules below), stacked otherwise */
+.oz-record,
+.oz-record-main {
+  display: flex;
+  flex-direction: column;
+  gap: var(--oz-space-8);
+  min-width: 0;
+}
+
+.oz-trail-write {
+  display: flex;
+  flex-direction: column;
+  gap: var(--oz-space-2);
+}
+
+textarea {
+  width: 100%;
+  max-width: 100%;
+  min-height: 72px;
+  padding: var(--oz-space-2) var(--oz-space-3);
+  border: 1px solid var(--oz-edge);
+  border-radius: var(--oz-radius-control);
+  background: var(--oz-surface);
+  color: var(--oz-ink);
+  font: inherit;
+  resize: vertical;
+}
+
+.oz-field--error textarea {
+  border: 2px solid var(--oz-stop);
+}
+
+.oz-trail > .oz-choice {
+  align-self: flex-start;
+}
+
+.oz-trail-lines {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border-bottom: 1px solid var(--oz-line);
+}
+
+.oz-trail-lines > li {
+  display: flex;
+  flex-direction: column;
+  gap: var(--oz-space-1);
+  padding: var(--oz-space-3) 0;
+  border-top: 1px solid var(--oz-line);
+  overflow-wrap: anywhere;
+}
+
+/* A pending proposal is also .oz-proposed, which gives it the dashed edge and tint of what an agent suggests. */
+.oz-trail-lines > .oz-trail-proposal {
+  display: flex;
+  margin: var(--oz-space-2) 0;
+  padding: var(--oz-space-3);
+  border-radius: var(--oz-radius-sheet);
+  font-weight: inherit;
+}
+
+.oz-trail-lines > .oz-trail-proposal + li {
+  border-top: 0;
+}
+
+.oz-trail-what,
+.oz-trail-links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--oz-space-1) var(--oz-space-3);
+}
+
+.oz-trail-what strong {
+  font-weight: 600;
+}
+
+.oz-trail-note {
+  white-space: pre-wrap;
+}
+
 /* A value an agent suggests, until someone approves it */
 .oz-proposed {
   display: inline-block;
@@ -1134,10 +1220,25 @@ select {
   }
 }
 
+/* The trail beside the record: from 1440px with the menu at the side, from 1280px with it at the top. */
+@media (min-width: 1440px) {
+  .oz-record {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 340px;
+    align-items: start;
+  }
+}
+
 /* Menu at the top: one bar that stays in view, with the pages in a row. */
 @media (min-width: 1280px) {
   [data-layout="top"] {
     scroll-padding-top: 72px;
+  }
+
+  [data-layout="top"] .oz-record {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 340px;
+    align-items: start;
   }
 
   [data-layout="top"] .oz-app {

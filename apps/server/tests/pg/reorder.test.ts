@@ -37,7 +37,7 @@ async function product(sku: string, scope: Scope = HQ): Promise<string> {
 
 /** Everything but the proposal and audit bookkeeping. */
 async function state(): Promise<string> {
-  const tables = await test.owner.query<{ name: string }>("SELECT tablename AS name FROM pg_tables WHERE schemaname = 'ozeno' AND tablename NOT IN ('schema_migrations', 'proposals', 'proposal_previews', 'audit_events') ORDER BY 1");
+  const tables = await test.owner.query<{ name: string }>("SELECT tablename AS name FROM pg_tables WHERE schemaname = 'ozeno' AND tablename NOT IN ('schema_migrations', 'proposals', 'proposal_previews', 'proposal_subjects', 'audit_events') ORDER BY 1");
   const out: string[] = [];
   for (const { name } of tables.rows) {
     out.push(name, ...(await test.owner.query(`SELECT * FROM ozeno."${name}"`)).rows.map((row) => JSON.stringify(row)).sort());

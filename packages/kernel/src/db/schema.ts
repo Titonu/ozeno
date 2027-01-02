@@ -193,3 +193,34 @@ export const proposalPreviews = ozeno.table(
   },
   (t) => [primaryKey({ columns: [t.tenantId, t.companyId, t.proposalId, t.version] })],
 );
+
+export const proposalSubjects = ozeno.table(
+  "proposal_subjects",
+  {
+    tenantId: text("tenant_id").notNull(),
+    companyId: text("company_id").notNull(),
+    proposalId: text("proposal_id").notNull(),
+    entity: text("entity").notNull(),
+    recordId: text("record_id").notNull(),
+    step: text("step").notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.tenantId, t.companyId, t.proposalId, t.entity, t.recordId] })],
+);
+
+export const recordNotes = ozeno.table(
+  "record_notes",
+  {
+    tenantId: text("tenant_id").notNull(),
+    companyId: text("company_id").notNull(),
+    id: text("id").notNull(),
+    entity: text("entity").notNull(),
+    recordId: text("record_id").notNull(),
+    authorId: text("author_id").notNull(),
+    /** Null once the note is removed. */
+    body: text("body"),
+    createdAt: timestamptz("created_at").notNull().defaultNow(),
+    removedAt: timestamptz("removed_at"),
+    removedBy: text("removed_by"),
+  },
+  (t) => [primaryKey({ columns: [t.tenantId, t.companyId, t.id] })],
+);

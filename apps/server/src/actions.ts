@@ -11,6 +11,8 @@ import {
   type AuthorizedContext,
   type CommandDefinition,
   type OzenoDb,
+  type ProposalRecord,
+  type ProposalStep,
 } from "@ozeno/kernel/db";
 import { loadOpportunity, loadSalesOrder, loadStages } from "@ozeno/crm/pg";
 import { loadInvoiceNumbers, loadRequiredInvoice, paidInvoiceId } from "@ozeno/accounting/pg";
@@ -84,6 +86,13 @@ async function invoiceSubject(db: OzenoDb, ctx: AuthorizedContext, invoiceId: st
   return `${invoice.direction === "customer_invoice" ? "Invoice" : "Bill"} ${number ?? "draft"}, ${await contactName(db, ctx, invoice.partyId)}`;
 }
 
+/**
+ * The order, invoice or bill an action is about, and the step of "Where it stands" it would change
+ * (specs/record-page.spec.md §4). An action that makes a new record is about none yet.
+ */
+const about = (entity: "sales_order" | "purchase_order" | "invoice", recordId: string, step: ProposalStep): Promise<readonly ProposalRecord[]> =>
+  Promise.resolve([{ entity, recordId, step }]);
+
 /* ---- The actions ---- */
 
 peopleOnly(setupCompany);
@@ -102,11 +111,12 @@ proposable(invoiceAndPostOrder, {
   title: "Invoice a sales order and post it",
   module: "crm",
   subject: (db, ctx, input) => saleSubject(db, ctx, input.orderId),
+  records: (_db, _ctx, input) => about("sales_order", input.orderId, "document"),
 });
 proposable(addOpportunity, { title: "Add a deal", module: "crm", subject: async (db, ctx, input) => `${input.title}, ${await contactName(db, ctx, input.partyId)}` });
 proposable(addSalesOrder, { title: "Create a sales order", module: "crm", subject: async (db, ctx, input) => `${await contactName(db, ctx, input.partyId)}, ${linesInWords(input.lines)}` });
-proposable(confirmSale, { title: "Confirm a sales order", module: "crm", subject: (db, ctx, input) => saleSubject(db, ctx, input.orderId) });
-proposable(cancelSale, { title: "Cancel a sales order", module: "crm", subject: (db, ctx, input) => saleSubject(db, ctx, input.orderId) });
+proposable(confirmSale, { title: "Confirm a sales order", module: "crm", subject: (db, ctx, input) => saleSubject(db, ctx, input.orderId), records: (_db, _ctx, input) => about("sales_order", input.orderId, "order") });
+proposable(cancelSale, { title: "Cancel a sales order", module: "crm", subject: (db, ctx, input) => saleSubject(db, ctx, input.orderId), records: (_db, _ctx, input) => about("sales_order", input.orderId, "order") });
 
 proposable(purchaseContact.create, { title: "Add a supplier contact", module: "purchase", agentInput: agentContactInput, subject: (_db, _ctx, input) => Promise.resolve(input.name) });
 peopleOnly(purchaseContact.update);
@@ -119,17 +129,19 @@ proposable(addPurchaseOrder, {
     return `${await contactName(db, ctx, input.vendorPartyId)}, ${linesInWords(named)}`;
   },
 });
-proposable(confirmPurchase, { title: "Confirm a purchase order", module: "purchase", subject: (db, ctx, input) => purchaseSubject(db, ctx, input.orderId) });
-proposable(cancelPurchase, { title: "Cancel a purchase order", module: "purchase", subject: (db, ctx, input) => purchaseSubject(db, ctx, input.orderId) });
+proposable(confirmPurchase, { title: "Confirm a purchase order", module: "purchase", subject: (db, ctx, input) => purchaseSubject(db, ctx, input.orderId), records: (_db, _ctx, input) => about("purchase_order", input.orderId, "order") });
+proposable(cancelPurchase, { title: "Cancel a purchase order", module: "purchase", subject: (db, ctx, input) => purchaseSubject(db, ctx, input.orderId), records: (_db, _ctx, input) => about("purchase_order", input.orderId, "order") });
 proposable(receivePurchaseLine, {
   title: "Receive a purchase order line",
   module: "purchase",
   subject: (db, ctx, input) => purchaseSubject(db, ctx, input.orderId, [input]),
+  records: (_db, _ctx, input) => about("purchase_order", input.orderId, "goods"),
 });
 proposable(billAndPostOrder, {
   title: "Bill a purchase order and post it",
   module: "purchase",
   subject: (db, ctx, input) => purchaseSubject(db, ctx, input.orderId, input.lines.map((line) => ({ lineId: line.lineId, quantity: line.billedQty }))),
+  records: (_db, _ctx, input) => about("purchase_order", input.orderId, "document"),
 });
 
 proposable(addProduct, { title: "Add a product", module: "inventory", subject: (_db, _ctx, input) => Promise.resolve(`${input.sku} ${input.name}`) });
@@ -179,6 +191,7 @@ proposable(deliverSalesLine, {
     const description = productId === undefined ? "item" : (await loadProduct(db, ctx, productId)).name;
     return `SO ${order.number}, ${await contactName(db, ctx, order.partyId)}, ${linesInWords([{ quantity: input.quantity, description }])}`;
   },
+  records: (_db, _ctx, input) => about("sales_order", input.orderId, "goods"),
 });
 
 proposable(addAccount, { title: "Add an account", module: "accounting", subject: (_db, _ctx, input) => Promise.resolve(`${input.code} ${input.name}`) });
@@ -191,13 +204,14 @@ proposable(changeAccount, {
   },
 });
 proposable(postBill, { title: "Post a supplier bill", module: "accounting", subject: async (db, ctx, input) => `${await contactName(db, ctx, input.partyId)}, ${linesInWords(input.lines)}` });
-proposable(recordPayment, { title: "Record a payment", module: "accounting", subject: (db, ctx, input) => invoiceSubject(db, ctx, input.invoiceId) });
+proposable(recordPayment, { title: "Record a payment", module: "accounting", subject: (db, ctx, input) => invoiceSubject(db, ctx, input.invoiceId), records: (_db, _ctx, input) => about("invoice", input.invoiceId, "payment") });
 proposable(reversePayment, {
   title: "Reverse a payment",
   module: "accounting",
   subject: async (db, ctx, input) => invoiceSubject(db, ctx, await paidInvoiceId(db, ctx, input.paymentId)),
+  records: async (db, ctx, input) => about("invoice", await paidInvoiceId(db, ctx, input.paymentId), "payment"),
 });
-proposable(voidDocument, { title: "Void an invoice or bill", module: "accounting", subject: (db, ctx, input) => invoiceSubject(db, ctx, input.invoiceId) });
+proposable(voidDocument, { title: "Void an invoice or bill", module: "accounting", subject: (db, ctx, input) => invoiceSubject(db, ctx, input.invoiceId), records: (_db, _ctx, input) => about("invoice", input.invoiceId, "document") });
 proposable(postJournal, { title: "Post a journal entry", module: "accounting", subject: (_db, _ctx, input) => Promise.resolve(input.memo) });
 proposable(postOpeningInvoice, {
   title: "Bring in an unpaid invoice or bill",

@@ -76,6 +76,17 @@ export async function appendAuditRow(db: OzenoDb, ctx: Actor, input: AuditRowInp
   return event;
 }
 
+/** The number of the company's latest event, or 0 when it has none. */
+export async function lastAuditSeq(db: OzenoDb, ctx: Scope): Promise<number> {
+  const [last] = await db
+    .select({ seq: auditEvents.seq })
+    .from(auditEvents)
+    .where(and(eq(auditEvents.tenantId, ctx.tenantId), eq(auditEvents.companyId, ctx.companyId)))
+    .orderBy(desc(auditEvents.seq))
+    .limit(1);
+  return last === undefined ? 0 : Number(last.seq);
+}
+
 export async function loadAuditChain(db: OzenoDb, ctx: Scope): Promise<readonly AuditEvent[]> {
   const rows = await db
     .select()

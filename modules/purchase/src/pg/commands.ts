@@ -218,7 +218,7 @@ export async function receiveLineCommand(
     purchaseLineId: input.lineId,
   });
   await persistOrder(db, ctx, loaded.order, result.order);
-  await appendAuditRow(db, ctx, { entity: "purchase_order", recordId: input.orderId, action: "receive", payload: { lineId: input.lineId } });
+  await appendAuditRow(db, ctx, { entity: "purchase_order", recordId: input.orderId, action: "receive", payload: { lineId: input.lineId, moveId } });
   return result;
 }
 

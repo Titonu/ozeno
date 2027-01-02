@@ -11,4 +11,5 @@ export * from "./permissions.js";
 export * from "./proposals.js";
 export { ServerBusyError } from "./queue.js";
 export * from "./schema.js";
+export * from "./trail.js";
 export * from "./tx.js";

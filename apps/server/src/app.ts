@@ -32,9 +32,11 @@ import {
   getCompany,
   type AuthorizedContext,
 } from "@ozeno/kernel/db";
-import { acceptAsNewUser, acceptAsSignedIn, changeOwnPassword, createInvitation, createPasswordReset, inspectInvitation, listInvitations, listMembers, loginUser, logoutSession, permissionsOf, redeemPasswordReset, revokeInvitation, sessionUser, setMemberRole, type SessionMembership, type SessionUser } from "./auth.js";
+import { sessionHash, acceptAsNewUser, acceptAsSignedIn, changeOwnPassword, createInvitation, createPasswordReset, inspectInvitation, listInvitations, listMembers, loginUser, logoutSession, permissionsOf, redeemPasswordReset, revokeInvitation, sessionUser, setMemberRole, type SessionMembership, type SessionUser } from "./auth.js";
 import { proposalEngine, runAction } from "./actions.js";
-import { CHAIN_KINDS, CHAIN_PERMISSION, readChain } from "./chain.js";
+import { CHAIN_KINDS, CHAIN_PERMISSION, chainRecords, readChain, withProposed } from "./chain.js";
+import { NOTE_COMMANDS } from "./notes.js";
+import { readTrail, TRAIL_FILTERS } from "./trail.js";
 import { AGENT_PERMISSIONS, agentByToken, createAgent, listAgents, revokeAgent, type AgentIdentity } from "./agents.js";
 import { BRIEF_PERMISSIONS, briefQuery, readBrief, serverToday } from "./brief.js";
 import { ANY_REPORT, reportQuestion, runReport } from "./reports.js";
@@ -554,6 +556,9 @@ export function createOzenoApp(options: OzenoAppOptions): { readonly app: Hono<{
 
   /* ---- Reads ---- */
   const chainParams = z.object({ kind: z.enum(CHAIN_KINDS), id: z.string().min(1).max(200) }).strict();
+const trailQuery = z
+  .object({ before: z.coerce.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(), show: z.enum(TRAIL_FILTERS).default("all") })
+  .strict();
   app.get("/api/v1/dashboard", async (c) => {
     try {
       const ctx = companyContext(c);
@@ -611,7 +616,40 @@ export function createOzenoApp(options: OzenoAppOptions): { readonly app: Hono<{
   app.get("/api/v1/records/:kind/:id/chain", (c) =>
     inCompany(c, async (ctx) => {
       const { kind, id } = chainParams.parse(c.req.param());
-      return c.json(toJsonSafe(await authorizedRead(pool, ctx, [CHAIN_PERMISSION[kind]], "all", (db) => readChain(db, ctx, kind, id))));
+      return c.json(
+        toJsonSafe(
+          await authorizedRead(pool, ctx, [CHAIN_PERMISSION[kind]], "all", async (db) => {
+            const chain = await readChain(db, ctx, kind, id);
+            const records = await chainRecords(db, ctx, kind, id);
+            // Only the proposals this person may see: for anyone else the strip is as it would be without them.
+            return withProposed(chain, records, await proposalEngine.onRecords(db, ctx, { records }));
+          }),
+        ),
+      );
+    }),
+  );
+
+  /** The Trail: what happened to the record's chain, newest first (specs/record-page.spec.md §4). */
+  app.get("/api/v1/records/:kind/:id/trail", (c) =>
+    inCompany(c, async (ctx) => {
+      const { kind, id } = chainParams.parse(c.req.param());
+      const { before, show } = trailQuery.parse(c.req.query());
+      const hash = sessionHash(c.get("token"));
+      return c.json(toJsonSafe(await authorizedRead(pool, ctx, [CHAIN_PERMISSION[kind]], "all", (db) => readTrail(db, ctx, { kind, id, before, show, sessionHash: hash }))));
+    }),
+  );
+
+  app.post("/api/v1/records/:kind/:id/notes", (c) =>
+    inCompany(c, async (ctx) => {
+      const { kind, id } = chainParams.parse(c.req.param());
+      return c.json(await executeCommand(pool, ctx, NOTE_COMMANDS[kind].add, { ...(await readBody(c)), recordId: id }), 201);
+    }),
+  );
+
+  app.post("/api/v1/records/:kind/:id/notes/:noteId/remove", (c) =>
+    inCompany(c, async (ctx) => {
+      const { kind, id } = chainParams.parse({ kind: c.req.param("kind"), id: c.req.param("id") });
+      return c.json(await executeCommand(pool, ctx, NOTE_COMMANDS[kind].remove, { recordId: id, noteId: c.req.param("noteId") }));
     }),
   );
 

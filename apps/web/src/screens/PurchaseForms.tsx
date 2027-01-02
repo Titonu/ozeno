@@ -15,6 +15,7 @@ import { LedgerTable } from "../ui/LedgerTable";
 import { LinesInput } from "../ui/LinesInput";
 import { pricedFigures, readPricedLine, useLines } from "./documentLines";
 import { DocumentStatus, RecordPage } from "./RecordPage";
+import { Trail } from "./Trail";
 import { WhereItStands } from "./WhereItStands";
 import { contactHelp } from "./SalesForms";
 import type { ScreenProps } from "./shared";
@@ -140,6 +141,7 @@ export function PurchaseOrderPage({ order, data, can, busy, run, onSaved, onClos
       onClose={onClose}
       asking={dated.form}
       strip={<WhereItStands kind="purchase_order" id={order.id} version={data} openRecord={openRecord} mayOpenRecord={mayOpenRecord} />}
+      trail={<Trail kind="purchase_order" id={order.id} noun="order" version={data} openRecord={openRecord} mayOpenRecord={mayOpenRecord} />}
       facts={[
         ["Status", <DocumentStatus key="status" kind="purchaseOrder" status={order.status} />],
         ["Order date", order.orderDate],
