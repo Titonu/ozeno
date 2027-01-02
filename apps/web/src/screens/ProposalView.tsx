@@ -1,5 +1,5 @@
 import type { PreviewChangeDto, ProposalDetailDto, ProposalDto } from "../api";
-import { blocksOf, byModule, fieldName, fieldValue, inReadingOrder, isFigure, namesOf, recordName } from "../preview";
+import { blocksOf, byModule, changeCount, fieldName, fieldValue, inReadingOrder, isFigure, namesOf, recordName } from "../preview";
 import { inWords } from "../status";
 import { ChangeList, type ChangedRecord } from "../ui/ChangeList";
 import { LedgerTable } from "../ui/LedgerTable";
@@ -64,6 +64,7 @@ export function ProposalView({ proposal, scale }: { readonly proposal: ProposalD
           name: fieldName(field),
           // "New" in the heading already says there was nothing before.
           before: created ? <span className="oz-sr">None</span> : show(field, value.before),
+          created,
           after: pending ? <ProposedValue>{show(field, value.after)}</ProposedValue> : show(field, value.after),
         })),
       ...(change.hiddenFields === 0 ? {} : { note: hiddenCosts(change.hiddenFields) }),
@@ -89,6 +90,7 @@ export function ProposalView({ proposal, scale }: { readonly proposal: ProposalD
           rowKey={(line) => JSON.stringify(line.record)}
           empty="No lines."
           mark={() => (pending ? "proposed" : null)}
+          stack="rows"
           columns={inReadingOrder(fields, (field) => field).map((field) => ({
             head: fieldName(field),
             num: isFigure(field),
@@ -102,6 +104,9 @@ export function ProposalView({ proposal, scale }: { readonly proposal: ProposalD
       </div>
     );
   };
+
+  const groups = byModule(proposal.preview.changes);
+  const howMuch = changeCount(groups);
 
   return (
     <>
@@ -124,7 +129,9 @@ export function ProposalView({ proposal, scale }: { readonly proposal: ProposalD
       {proposal.preview.hiddenChanges > 0 && (
         <Notice state="attention" title={`${count(proposal.preview.hiddenChanges, "change", "changes")} from your role`} detail={pending ? "They are part of this proposal and are saved with it if you approve." : "They are part of this proposal."} />
       )}
-      {byModule(proposal.preview.changes).map((group) => (
+      {/* On a phone the buttons come after the last change, so this says first how far that is. */}
+      {howMuch !== "" && <p className="oz-change-count tabular-nums">{howMuch}</p>}
+      {groups.map((group) => (
         <section key={group.name}>
           <h3 className="oz-section">{group.name}</h3>
           {blocksOf(group.changes).map((block, index) =>

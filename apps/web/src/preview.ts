@@ -290,3 +290,14 @@ export function byModule(changes: readonly PreviewChangeDto[]): readonly { reado
     .map((module) => ({ name: known.get(module) ?? inWords(module), changes: changes.filter((change) => change.module === module) }))
     .filter((group) => group.changes.length > 0);
 }
+
+/** How much a proposal changes, said before the changes: "14 changes: 9 in Accounting, 5 in Inventory". Empty for none. */
+export function changeCount(groups: readonly { readonly name: string; readonly changes: readonly unknown[] }[]): string {
+  const total = groups.reduce((sum, group) => sum + group.changes.length, 0);
+  if (total === 0) {
+    return "";
+  }
+  const all = total === 1 ? "1 change" : `${total} changes`;
+  const [only] = groups;
+  return groups.length === 1 && only !== undefined ? `${all} in ${only.name}` : `${all}: ${groups.map((group) => `${group.changes.length} in ${group.name}`).join(", ")}`;
+}

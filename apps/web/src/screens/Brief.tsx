@@ -138,7 +138,7 @@ export function Figures({ brief: { figures, period, previous }, currency }: Pick
           <h2 className="oz-section">{label}</h2>
           {note !== undefined && <span className="oz-muted tabular-nums">{note}</span>}
         </div>
-        <LedgerTable label={label} rows={rows} rowKey={(row) => row.name} empty="" columns={columns(heads)} />
+        <LedgerTable label={label} rows={rows} rowKey={(row) => row.name} empty="" columns={columns(heads)} stack={heads.length === 1 ? "fit" : "figures"} />
       </section>
     );
   const { cash, customersOwe, suppliersAreOwed, cashAfterSettling, revenue, costOfGoodsSold, grossMargin, goodsNotBilled, stockValue, openDeals, openPurchaseOrders } = figures;
