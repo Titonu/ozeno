@@ -2,7 +2,7 @@ import { useState } from "react";
 import { formatMinorUnits } from "@ozeno/zenui";
 import { newId, runAction, type DashboardData, type PurchaseOrderDto, type PurchaseOrderLineDto } from "../api";
 import { contactOptions, productOptions } from "../choices";
-import { DatedAction } from "../DatedAction";
+import { useDated } from "../DatedAction";
 import { localToday } from "../dates";
 import { purchaseName } from "../documents";
 import { moneyColumn } from "../money";
@@ -71,6 +71,7 @@ export function PurchaseOrderForm({ data, onSaved, onClose }: { readonly data: D
 /** One purchase order with the progress of each line, and what can be done with it now. */
 export function PurchaseOrderPage({ order, data, can, busy, run, onSaved, onClose }: { readonly order: PurchaseOrderDto; readonly onClose: () => void } & ScreenProps) {
   const [cancelling, setCancelling] = useState(false);
+  const dated = useDated(busy);
   const name = purchaseName(order);
   const supplier = data.parties.find((party) => party.id === order.vendorPartyId)?.name ?? "Unknown contact";
   const price = moneyColumn("Price", order.lines.map((line) => line.unitPrice));
@@ -95,34 +96,37 @@ export function PurchaseOrderPage({ order, data, can, busy, run, onSaved, onClos
     const toReceive = remainingQty(line.orderedQty, line.receivedQty);
     const toBill = remainingQty(line.receivedQty, line.billedQty);
     const unitPrice = line.unitPrice?.minorUnits;
-    const about = `${line.description}, ${name}`;
+    // Two lines may hold the same product, so the line number tells them apart.
+    const about = `Line ${order.lines.indexOf(line) + 1}, ${line.description}, ${name}`;
     return (
       <div className="oz-actions">
         {toReceive !== null && ["confirmed", "partially_received"].includes(order.status) && can("purchase:receive") && (
-          <DatedAction
-            label={`Receive ${toReceive}`}
-            about={about}
-            dateLabel="Received on"
-            busy={busy}
-            onConfirm={(date) =>
-              run(`Received ${toReceive} ${line.description}`, () => runAction("purchase.order.receive_line", { orderId: order.id, lineId: line.lineId, quantity: toReceive, receiveDate: date }), true)
-            }
-          />
+          dated.button(
+            {
+              label: `Receive ${toReceive}`,
+              about,
+              dateLabel: "Received on",
+              onConfirm: (date) =>
+              run(`Received ${toReceive} ${line.description}`, () => runAction("purchase.order.receive_line", { orderId: order.id, lineId: line.lineId, quantity: toReceive, receiveDate: date }), true),
+            },
+            "link",
+          )
         )}
         {toBill !== null && unitPrice !== undefined && ["partially_received", "received"].includes(order.status) && can("purchase:write") && can("accounting:write") && (
-          <DatedAction
-            label={`Post bill for ${toBill}`}
-            about={about}
-            dateLabel="Bill date"
-            busy={busy}
-            onConfirm={(date) =>
+          dated.button(
+            {
+              label: `Post bill for ${toBill}`,
+              about,
+              dateLabel: "Bill date",
+              onConfirm: (date) =>
               run(
                 `Bill for ${toBill} ${line.description} posted`,
                 () => runAction("purchase.order.bill_and_post", { orderId: order.id, issueDate: date, lines: [{ lineId: line.lineId, billedQty: toBill, billedUnitPriceMinor: unitPrice }] }),
                 true,
-              )
-            }
-          />
+              ),
+            },
+            "link",
+          )
         )}
       </div>
     );
@@ -133,6 +137,7 @@ export function PurchaseOrderPage({ order, data, can, busy, run, onSaved, onClos
       title={`${name}, ${supplier}`}
       from="purchasing"
       onClose={onClose}
+      asking={dated.form}
       facts={[
         ["Status", <DocumentStatus key="status" kind="purchaseOrder" status={order.status} />],
         ["Order date", order.orderDate],
@@ -143,10 +148,13 @@ export function PurchaseOrderPage({ order, data, can, busy, run, onSaved, onClos
         can("purchase:write") && (
           <>
             {["rfq", "sent"].includes(order.status) && (
-              <DatedAction label="Confirm order" about={name} dateLabel="Confirmed on" busy={busy} onConfirm={(date) => run(`${name} confirmed`, () => runAction("purchase.order.confirm", { orderId: order.id, confirmedDate: date }))} />
+              dated.button({ label: "Confirm order", about: name, dateLabel: "Confirmed on", onConfirm: (date) => run(`${name} confirmed`, () => runAction("purchase.order.confirm", { orderId: order.id, confirmedDate: date })) })
             )}
             {["rfq", "sent", "confirmed"].includes(order.status) && (
-              <Button kind="danger" disabled={busy} onClick={() => setCancelling(true)}>
+              <Button kind="danger" disabled={busy} onClick={() => {
+                dated.drop();
+                setCancelling(true);
+              }}>
                 Cancel order
               </Button>
             )}

@@ -91,7 +91,7 @@ export function LinesInput({ label, columns, lines, onChange, newLine, min = 1, 
                 })}
                 {result !== undefined && <td className="oz-num">{result.of(line)}</td>}
                 <td>
-                  <Button aria-label={`Remove line ${index + 1}`} disabled={lines.length <= min} onClick={() => onChange(lines.filter((_, at) => at !== index))}>
+                  <Button kind="link" aria-label={`Remove line ${index + 1}`} disabled={lines.length <= min} onClick={() => onChange(lines.filter((_, at) => at !== index))}>
                     Remove
                   </Button>
                 </td>

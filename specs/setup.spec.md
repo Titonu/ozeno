@@ -3,6 +3,8 @@
 > **Status:** Frozen (Human Gate #1 — 2027-01-02) • **Packages:** `packages/kernel`, `modules/*`, `apps/server`, `apps/web` (`AGPLv3`), `packages/zenui` (`MIT`) if a control is missing
 > **Depends On:** [foundation](./foundation.spec.md), [hardening](./hardening.spec.md), [proposals](./proposals.spec.md), [zenui-v2](./zenui-v2.spec.md)
 
+> **Amended by:** [zenui-v2-1](./zenui-v2-1.spec.md) (2027-01-02): "Each list gets one main button" in section 7 now reads "one button in its heading", in the `plain` kind.
+
 ## 1. Problem
 
 A new company is empty and stays empty. It has no accounts, fiscal periods, customers or products, and no route or screen can add them. Only the demo seed can. People can advance a deal, invoice an order, and receive and bill a purchase, but they cannot create any of those records or record a payment. Selling goods never reduces stock.

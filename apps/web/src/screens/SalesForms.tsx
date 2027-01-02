@@ -2,7 +2,7 @@ import { useState } from "react";
 import { formatBps, formatMinorUnits } from "@ozeno/zenui";
 import { newId, runAction, type DashboardData, type DeliveryDto, type SalesOrderDto } from "../api";
 import { contactOptions, productOptions } from "../choices";
-import { DatedAction } from "../DatedAction";
+import { useDated } from "../DatedAction";
 import { localToday } from "../dates";
 import { invoiceName, saleName } from "../documents";
 import { moneyColumn } from "../money";
@@ -156,6 +156,7 @@ type SalesLine = SalesOrderDto["lines"][number] & { readonly index: number };
 export function SalesOrderPage({ order, data, can, busy, run, onSaved, onClose }: { readonly order: SalesOrderDto; readonly onClose: () => void } & ScreenProps) {
   const [cancelling, setCancelling] = useState(false);
   const [delivering, setDelivering] = useState<DeliveryDto | null>(null);
+  const dated = useDated(busy);
   const name = saleName(order);
   const customer = data.parties.find((party) => party.id === order.partyId)?.name ?? "Unknown contact";
   const invoice = data.invoices.find((candidate) => candidate.id === order.invoiceId);
@@ -189,6 +190,7 @@ export function SalesOrderPage({ order, data, can, busy, run, onSaved, onClose }
       title={`${name}, ${customer}`}
       from="sales"
       onClose={onClose}
+      asking={dated.form}
       facts={[
         ["Status", <DocumentStatus key="status" kind="salesOrder" status={order.status} />],
         ["Order date", order.orderDate],
@@ -200,13 +202,16 @@ export function SalesOrderPage({ order, data, can, busy, run, onSaved, onClose }
       actions={
         <>
           {can("crm:write") && ["draft", "sent"].includes(order.status) && (
-            <DatedAction label="Confirm order" about={name} dateLabel="Confirmed on" busy={busy} onConfirm={(date) => run(`${name} confirmed`, () => runAction("crm.order.confirm", { orderId: order.id, confirmedDate: date }))} />
+            dated.button({ label: "Confirm order", about: name, dateLabel: "Confirmed on", onConfirm: (date) => run(`${name} confirmed`, () => runAction("crm.order.confirm", { orderId: order.id, confirmedDate: date })) })
           )}
           {can("crm:invoice") && order.status === "confirmed" && (
-            <DatedAction label="Post invoice" about={name} dateLabel="Invoice date" busy={busy} onConfirm={(date) => run(`Invoice for ${customer} posted`, () => runAction("crm.order.invoice_and_post", { orderId: order.id, issueDate: date }), true)} />
+            dated.button({ label: "Post invoice", about: name, dateLabel: "Invoice date", onConfirm: (date) => run(`Invoice for ${customer} posted`, () => runAction("crm.order.invoice_and_post", { orderId: order.id, issueDate: date }), true) })
           )}
           {can("crm:write") && canCancel && (
-            <Button kind="danger" disabled={busy} onClick={() => setCancelling(true)}>
+            <Button kind="danger" disabled={busy} onClick={() => {
+                dated.drop();
+                setCancelling(true);
+              }}>
               Cancel order
             </Button>
           )}
@@ -234,7 +239,10 @@ export function SalesOrderPage({ order, data, can, busy, run, onSaved, onClose }
                     return (
                       left !== undefined &&
                       placesOf(data, left.productId).length > 0 && (
-                        <Button aria-label={`Deliver ${line.description}, ${name}`} onClick={() => setDelivering(left)}>
+                        <Button kind="link" aria-label={`Deliver ${line.description}, ${name}`} onClick={() => {
+                            dated.drop();
+                            setDelivering(left);
+                          }}>
                           Deliver
                         </Button>
                       )

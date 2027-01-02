@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
-import { createAgent, fetchAgents, revokeAgent, type AgentDto } from "../api";
+import { createAgent, fetchAgents, revokeAgent, type AgentDto, type McpToolDto } from "../api";
 import { ACTION_UNCERTAIN, errorText, UNREACHABLE } from "../errors";
 import { inWords } from "../status";
 import { Button } from "../ui/Button";
@@ -23,7 +23,7 @@ export const AGENT_PERMISSIONS: readonly (readonly [permission: string, label: s
 const LABELS = new Map(AGENT_PERMISSIONS);
 
 /** Owner-only: the agents that may propose changes in this company, and their one-time tokens. */
-export function Agents({ onError, onDone }: { readonly onError: (text: string) => void; readonly onDone: (text: string) => void }) {
+export function Agents({ tools, onError, onDone }: { readonly tools: readonly McpToolDto[]; readonly onError: (text: string) => void; readonly onDone: (text: string) => void }) {
   const [agents, setAgents] = useState<readonly AgentDto[]>([]);
   const [name, setName] = useState("");
   const [permissions, setPermissions] = useState<ReadonlySet<string>>(new Set());
@@ -151,6 +151,20 @@ export function Agents({ onError, onDone }: { readonly onError: (text: string) =
             </Button>
           </div>
         </form>
+      </section>
+      <section>
+        <h2 className="oz-section">What agents can do</h2>
+        <LedgerTable
+          label="What agents can do"
+          rows={tools}
+          rowKey={(tool) => tool.name}
+          empty="No tools yet."
+          columns={[
+            { head: "Tool", cell: (tool) => <code>{tool.name}</code> },
+            { head: "Works on", cell: (tool) => inWords(tool.resource) },
+            { head: "Permission needed", cell: (tool) => inWords(tool.requiredAction) },
+          ]}
+        />
       </section>
     </>
   );

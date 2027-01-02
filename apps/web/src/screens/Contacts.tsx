@@ -21,7 +21,7 @@ export function Contacts({ data, can, onSaved }: ScreenProps) {
       <div className="oz-section-head">
         <h1 className="oz-title">Contacts</h1>
         {area !== null && (
-          <Button kind="main" onClick={() => setOpen("new")}>
+          <Button onClick={() => setOpen("new")}>
             New contact
           </Button>
         )}
@@ -43,7 +43,7 @@ export function Contacts({ data, can, onSaved }: ScreenProps) {
                 {
                   head: "Action",
                   cell: (contact: PartyDto) => (
-                    <Button aria-label={`Edit ${contact.name}`} onClick={() => setOpen(contact)}>
+                    <Button kind="link" aria-label={`Edit ${contact.name}`} onClick={() => setOpen(contact)}>
                       Edit
                     </Button>
                   ),

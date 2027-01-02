@@ -49,7 +49,7 @@ export function Inventory({ data, can, onSaved }: ScreenProps) {
                     head: "Action",
                     cell: (line: DeliveryDto) =>
                       placesOf(data, line.productId).length > 0 && (
-                        <Button aria-label={`Deliver ${line.product}, ${saleName({ number: line.orderNumber })}`} onClick={() => setOpen({ deliver: line })}>
+                        <Button kind="link" aria-label={`Deliver ${line.product}, ${saleName({ number: line.orderNumber })}`} onClick={() => setOpen({ deliver: line })}>
                           Deliver
                         </Button>
                       ),
@@ -63,7 +63,7 @@ export function Inventory({ data, can, onSaved }: ScreenProps) {
         <div className="oz-section-head">
           <h2 className="oz-section">Products</h2>
           {can("inventory:write") && (
-            <Button kind="main" onClick={() => setOpen("new")}>
+            <Button onClick={() => setOpen("new")}>
               New product
             </Button>
           )}
@@ -85,7 +85,7 @@ export function Inventory({ data, can, onSaved }: ScreenProps) {
                   {
                     head: "Action",
                     cell: (product: ProductDto) => (
-                      <Button aria-label={`Edit ${product.name}`} onClick={() => setOpen(product)}>
+                      <Button kind="link" aria-label={`Edit ${product.name}`} onClick={() => setOpen(product)}>
                         Edit
                       </Button>
                     ),

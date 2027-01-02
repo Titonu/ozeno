@@ -1,14 +1,19 @@
+import { readdirSync, readFileSync } from "node:fs";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { withDefaults } from "../src/api";
 import type { ReactElement } from "react";
 import { Accounting } from "../src/screens/Accounting";
-import { InvoicePage, JournalForm } from "../src/screens/AccountingForms";
+import { BillForm, EntryPage, InvoicePage, JournalForm } from "../src/screens/AccountingForms";
+import { Agents } from "../src/screens/Agents";
 import { Contacts } from "../src/screens/Contacts";
 import { Inventory } from "../src/screens/Inventory";
+import { Login } from "../src/screens/Login";
+import { Members } from "../src/screens/Members";
 import { PurchaseOrderForm, PurchaseOrderPage } from "../src/screens/PurchaseForms";
 import { Purchasing } from "../src/screens/Purchasing";
-import { SalesOrderForm, SalesOrderPage } from "../src/screens/SalesForms";
+import { DefaultAccountsForm, OpeningInvoiceForm, OpeningStockForm } from "../src/screens/OpeningForms";
+import { DealForm, SalesOrderForm, SalesOrderPage } from "../src/screens/SalesForms";
 import { Sales } from "../src/screens/Sales";
 import { Settings } from "../src/screens/Settings";
 import { Setup } from "../src/screens/Setup";
@@ -284,5 +289,110 @@ describe("stock going out", () => {
 
   it("lets a sales line name a product or none", () => {
     expect(html(<SalesOrderForm data={data} onSaved={props.onSaved} onClose={() => undefined} />)).toMatch(/aria-label="Product, line 1"><option value="" selected="">None<\/option><option value="p">S-1 Sensor/);
+  });
+});
+
+/** The fixed roles, as `packages/kernel/src/db/permissions.ts` lists them. */
+const ROLES: Readonly<Record<string, readonly string[]>> = {
+  owner: ["crm:read", "crm:write", "crm:invoice", "accounting:read", "accounting:write", "accounting:close_period", "purchase:read", "purchase:write", "purchase:receive", "inventory:read", "inventory:write", "members:manage", "company:configure"],
+  accountant: ["accounting:read", "accounting:write", "accounting:close_period", "purchase:read", "purchase:write", "purchase:receive", "crm:read", "crm:invoice", "inventory:read"],
+  sales: ["crm:read", "crm:write", "crm:invoice", "inventory:read"],
+  warehouse: ["inventory:read", "inventory:write", "purchase:read", "purchase:receive"],
+  viewer: ["crm:read", "accounting:read", "purchase:read", "inventory:read"],
+};
+
+describe("buttons (specs/zenui-v2-1.spec.md, section 3)", () => {
+  const periods = [
+    { id: "a", startDate: "2027-01-01", endDate: "2027-01-31", status: "open" },
+    { id: "b", startDate: "2027-02-01", endDate: "2027-02-28", status: "open" },
+  ];
+  const toSend = { orderId: "s-1", orderNumber: "12", lineNo: 1, orderDate: "2026-07-10", customer: "Acme", productId: "p", sku: "S-1", product: "Sensor", uom: "unit", ordered: "8", delivered: "2", remaining: "6" };
+  const full = { ...books, fiscalPeriods: periods, deliveries: [toSend], invoices: [{ ...bill, status: "partially_paid", settlements: [settlement] }] };
+  const goods = { ...sale, status: "confirmed", lines: [{ ...sale.lines[0]!, productId: "p", deliveredQty: "2" }] };
+  const order = limited.purchaseOrders[0]!;
+  const priced = { ...order, status: "partially_received", lines: order.lines.map((line) => ({ ...line, receivedQty: "2", unitPrice: money })) };
+  /** Every screen and form page, as a role sees it. */
+  const pages = (can: (permission: string) => boolean): Readonly<Record<string, string>> => ({
+    Today: html(<Today {...props} data={full} can={can} />),
+    Accounting: html(<Accounting {...props} data={full} can={can} />),
+    Sales: html(<Sales {...props} data={full} can={can} />),
+    Inventory: html(<Inventory {...props} data={full} can={can} />),
+    Purchasing: html(<Purchasing {...props} data={full} can={can} />),
+    Contacts: html(<Contacts {...props} data={full} can={can} />),
+    Settings: html(<Settings {...props} data={full} can={can} />),
+    Setup: html(<Setup can={can} onSaved={props.onSaved} />),
+    Agents: html(<Agents tools={[]} onError={close} onDone={close} />),
+    Members: html(<Members onError={close} onDone={close} />),
+    "a draft sales order": html(<SalesOrderPage {...props} data={full} can={can} order={sale} onClose={close} />),
+    "a confirmed sales order": html(<SalesOrderPage {...props} data={full} can={can} order={{ ...sale, status: "confirmed" }} onClose={close} />),
+    "a sales order with goods": html(<SalesOrderPage {...props} data={full} can={can} order={goods} onClose={close} />),
+    "a delivery": html(<DeliveryForm line={toSend} data={full} onSaved={props.onSaved} onClose={close} />),
+    "a write-off": html(<WriteOffForm data={full} onSaved={props.onSaved} onClose={close} />),
+    "a purchase order": html(<PurchaseOrderPage {...props} data={full} can={can} order={priced} onClose={close} />),
+    "a bill": html(<InvoicePage data={full} can={can} invoice={full.invoices[0]!} onSaved={props.onSaved} onClose={close} />),
+    "a new sales order": html(<SalesOrderForm data={full} onSaved={props.onSaved} onClose={close} />),
+    "a new purchase order": html(<PurchaseOrderForm data={full} onSaved={props.onSaved} onClose={close} />),
+    "a new journal entry": html(<JournalForm data={full} onSaved={props.onSaved} onClose={close} />),
+    "a new bill": html(<BillForm data={full} onSaved={props.onSaved} onClose={close} />),
+    "a new deal": html(<DealForm data={full} onSaved={props.onSaved} onClose={close} />),
+    "an opening invoice": html(<OpeningInvoiceForm data={full} onSaved={props.onSaved} onClose={close} />),
+    "opening stock": html(<OpeningStockForm data={full} onSaved={props.onSaved} onClose={close} />),
+    "default accounts": html(<DefaultAccountsForm data={full} onSaved={props.onSaved} onClose={close} />),
+    "a journal entry": html(<EntryPage data={full} entry={full.journalEntries[0]!} onClose={close} />),
+    "sign in": html(<Login onSignedIn={close} />),
+  });
+  const cases = Object.entries(ROLES).flatMap(([role, permissions]) => Object.entries(pages(only(...permissions))).map(([page, shown]) => ({ role, page, shown })));
+  const buttons = (part: string) => part.match(/<button[^>]*>/g) ?? [];
+  const parts = (shown: string, pattern: RegExp) => shown.match(pattern) ?? [];
+  const TABLE = /<table[\s\S]*?<\/table>/g;
+  const HEAD = /<div class="oz-section-head">[\s\S]*?<\/div>/g;
+
+  it.each(cases)("I-UI-11: $page has at most one main button for the $role, outside tables and headings", ({ shown }) => {
+    expect(buttons(shown).filter((button) => button.includes("oz-btn--main")).length).toBeLessThanOrEqual(1);
+    for (const part of [...parts(shown, TABLE), ...parts(shown, HEAD)]) {
+      expect(part).not.toContain("oz-btn--main");
+    }
+  });
+
+  it.each(cases)("I-UI-12: on $page for the $role, a row action is a link and a heading has one button", ({ shown }) => {
+    for (const cell of parts(shown, /<td[\s\S]*?<\/td>/g)) {
+      for (const button of buttons(cell)) {
+        expect(button).toMatch(/class="oz-act\b|oz-btn--danger/);
+      }
+    }
+    for (const head of parts(shown, HEAD).filter((part) => part.includes("<h2"))) {
+      expect(buttons(head).length).toBeLessThanOrEqual(1);
+    }
+  });
+
+  it("the pages checked do hold row actions and heading buttons", () => {
+    const owner = pages(only(...ROLES.owner!));
+    expect(owner.Settings).toMatch(/<button[^>]*class="oz-act"[^>]*>Edit/);
+    expect(owner["a purchase order"]).toMatch(/<td[^>]*><div class="oz-actions"><button[^>]*class="oz-act"[^>]*>Receive 3/);
+    expect(owner.Inventory).toMatch(/class="oz-act"[^>]*>Deliver/);
+    expect(owner["a sales order with goods"]).toMatch(/class="oz-act"[^>]*>Deliver/);
+    expect(owner["a bill"]).toMatch(/class="oz-act oz-act--stop"[^>]*>Reverse/);
+    expect(owner.Sales).toMatch(/<div class="oz-section-head"><h2[^>]*>Deals<\/h2><button[^>]*class="oz-btn oz-btn--plain"/);
+  });
+
+  // Static pages leave out what loads later and what a click opens, so the source is checked as well.
+  it("I-UI-11: in the source, an ink button always sends a form, except Approve", () => {
+    const folders = ["../src/", "../src/screens/", "../src/ui/"];
+    const sources = folders.flatMap((folder) => readdirSync(new URL(folder, import.meta.url)).filter((name) => name.endsWith(".tsx")).map((name) => [name, readFileSync(new URL(folder + name, import.meta.url), "utf8")] as const));
+    const ink = sources.flatMap(([name, source]) => [...source.matchAll(/<Button\b[^>]*?kind=(?:"main"|\{[^}]*"main"[^}]*\})[^>]*?>/g)].map((match) => ({ name, tag: match[0] })));
+    expect(ink.length).toBeGreaterThan(5);
+    const opens = ink.filter(({ tag }) => !tag.includes('type="submit"'));
+    expect(opens.map(({ name }) => name)).toEqual(["Approvals.tsx"]);
+  });
+
+  it("asks the date of one order line at a time, and says which line", () => {
+    const two = { ...priced, lines: [priced.lines[0]!, { ...priced.lines[0]!, lineId: "line-2" }] };
+    const shown = html(<PurchaseOrderPage {...props} data={full} can={all} order={two} onClose={close} />);
+    expect(shown.match(/aria-label="Receive 3: Line \d, Sensor, PO 7"/g)).toEqual(['aria-label="Receive 3: Line 1, Sensor, PO 7"', 'aria-label="Receive 3: Line 2, Sensor, PO 7"']);
+  });
+
+  it("only a destructive row action that first asks is a red link", () => {
+    expect(html(<Settings {...props} data={full} can={all} />)).toMatch(/<button[^>]*class="oz-act oz-act--stop"[^>]*>Close<\/button>/);
+    expect(html(<Members onError={close} onDone={close} />)).not.toContain("oz-act--stop");
   });
 });

@@ -44,7 +44,7 @@ export function Accounting({ data, can, onSaved }: ScreenProps) {
         <div className="oz-section-head">
           <h2 className="oz-section">Invoices and bills</h2>
           {mayAdd && (
-            <Button kind="main" onClick={() => setPage("new-bill")}>
+            <Button onClick={() => setPage("new-bill")}>
               New bill
             </Button>
           )}
@@ -59,7 +59,7 @@ export function Accounting({ data, can, onSaved }: ScreenProps) {
             {
               head: "Document",
               cell: (row) => (
-                <Button aria-label={`Open ${invoiceName(row)}`} onClick={() => setPage({ invoice: row.id })}>
+                <Button kind="link" aria-label={`Open ${invoiceName(row)}`} onClick={() => setPage({ invoice: row.id })}>
                   {invoiceName(row)}
                 </Button>
               ),
@@ -77,7 +77,7 @@ export function Accounting({ data, can, onSaved }: ScreenProps) {
         <div className="oz-section-head">
           <h2 className="oz-section">Journal</h2>
           {mayAdd && (
-            <Button kind="main" onClick={() => setPage("new-entry")}>
+            <Button onClick={() => setPage("new-entry")}>
               New entry
             </Button>
           )}
@@ -91,7 +91,7 @@ export function Accounting({ data, can, onSaved }: ScreenProps) {
             {
               head: "Entry",
               cell: (row) => (
-                <Button aria-label={`Open ${entryName(row)}`} onClick={() => setPage({ entry: row.id })}>
+                <Button kind="link" aria-label={`Open ${entryName(row)}`} onClick={() => setPage({ entry: row.id })}>
                   {row.number}
                 </Button>
               ),

@@ -91,7 +91,7 @@ export function Settings({ data, can, onSaved }: ScreenProps) {
         <div className="oz-section-head">
           <h2 className="oz-section">Accounts</h2>
           {can("accounting:write") && (
-            <Button kind="main" onClick={() => setPage({ kind: "account", account: null })}>
+            <Button onClick={() => setPage({ kind: "account", account: null })}>
               New account
             </Button>
           )}
@@ -110,7 +110,7 @@ export function Settings({ data, can, onSaved }: ScreenProps) {
               head: "Action",
               cell: (account) =>
                 can("accounting:write") && (
-                  <Button aria-label={`Edit ${account.code} ${account.name}`} onClick={() => setPage({ kind: "account", account })}>
+                  <Button kind="link" aria-label={`Edit ${account.code} ${account.name}`} onClick={() => setPage({ kind: "account", account })}>
                     Edit
                   </Button>
                 ),
@@ -146,7 +146,7 @@ export function Settings({ data, can, onSaved }: ScreenProps) {
         <div className="oz-section-head">
           <h2 className="oz-section">Periods</h2>
           {can("accounting:close_period") && last !== undefined && (
-            <Button kind="main" onClick={() => setPage({ kind: "open-year", startDate: dayAfter(last.endDate) })}>
+            <Button onClick={() => setPage({ kind: "open-year", startDate: dayAfter(last.endDate) })}>
               Open next year
             </Button>
           )}
@@ -165,7 +165,7 @@ export function Settings({ data, can, onSaved }: ScreenProps) {
               cell: (period) =>
                 period === oldestOpen &&
                 can("accounting:close_period") && (
-                  <Button kind="danger" aria-label={`Close ${periodName(period)}`} onClick={() => setPage({ kind: "close", period })}>
+                  <Button kind="link" stop aria-label={`Close ${periodName(period)}`} onClick={() => setPage({ kind: "close", period })}>
                     Close
                   </Button>
                 ),
@@ -256,7 +256,7 @@ function Limits({ onChange }: { readonly onChange: (limits: PurchasingLimitsDto)
       <div className="oz-section-head">
         <h2 className="oz-section">Purchasing limits</h2>
         {limits !== null && (
-          <Button kind="main" onClick={() => onChange(limits)}>
+          <Button onClick={() => onChange(limits)}>
             Change limits
           </Button>
         )}

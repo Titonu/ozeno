@@ -16,10 +16,11 @@ import {
   type Scope,
 } from "./api";
 import { ACTION_UNCERTAIN, errorText, UNREACHABLE } from "./errors";
+import { Account } from "./Account";
+import { mayOpen, Menu, WORKSPACES, type Workspace, type WorkspaceId } from "./Menu";
 import { usePreference } from "./preferences";
 import { Accounting } from "./screens/Accounting";
 import { Agents } from "./screens/Agents";
-import { AgentTools } from "./screens/AgentTools";
 import { Approvals } from "./screens/Approvals";
 import { Contacts } from "./screens/Contacts";
 import { Inventory } from "./screens/Inventory";
@@ -34,38 +35,10 @@ import type { Message, ScreenProps } from "./screens/shared";
 import { Today } from "./screens/Today";
 import { inWords } from "./status";
 import { Button } from "./ui/Button";
-import { Choice } from "./ui/Choice";
 import { Notice } from "./ui/Notice";
 
-type WorkspaceId = "today" | "approvals" | "accounting" | "sales" | "inventory" | "purchasing" | "contacts" | "settings" | "agents" | "agent-tools" | "members";
-
-interface WorkspaceDefinition {
-  readonly id: WorkspaceId;
-  readonly label: string;
-  /** Any one of these permissions lets a person see it; null means any signed-in user. */
-  readonly permissions: readonly string[] | null;
-  /** The screen, when it needs only the company's data. */
-  readonly Screen?: ComponentType<ScreenProps>;
-}
-
-/** The menu, in order. */
-const WORKSPACES: readonly WorkspaceDefinition[] = [
-  { id: "today", label: "Today", permissions: null, Screen: Today },
-  // What it takes to run an action, so to approve one. Someone who can only read has nothing to decide.
-  { id: "approvals", label: "Approvals", permissions: ["crm:write", "crm:invoice", "purchase:receive", "purchase:write", "inventory:write", "accounting:write"] },
-  { id: "accounting", label: "Accounting", permissions: ["accounting:read"], Screen: Accounting },
-  { id: "sales", label: "Sales", permissions: ["crm:read"], Screen: Sales },
-  { id: "inventory", label: "Inventory", permissions: ["inventory:read"], Screen: Inventory },
-  { id: "purchasing", label: "Purchasing", permissions: ["purchase:read"], Screen: Purchasing },
-  { id: "contacts", label: "Contacts", permissions: ["crm:read", "purchase:read", "accounting:read"], Screen: Contacts },
-  { id: "settings", label: "Settings", permissions: ["accounting:write"], Screen: Settings },
-  { id: "agents", label: "Agents", permissions: ["members:manage"] },
-  { id: "agent-tools", label: "Agent tools", permissions: null },
-  { id: "members", label: "Members", permissions: ["members:manage"] },
-];
-
-const DENSITIES: Readonly<Record<GridDensity, string>> = { compact: "Compact", default: "Default", comfortable: "Comfortable" };
-const THEMES: Readonly<Record<ThemeMode, string>> = { light: "Light", dark: "Dark" };
+/** The screens that need only the company's data. The others load their own. */
+const SCREENS: Partial<Record<WorkspaceId, ComponentType<ScreenProps>>> = { today: Today, accounting: Accounting, sales: Sales, inventory: Inventory, purchasing: Purchasing, contacts: Contacts, settings: Settings };
 
 const NO_PROPOSALS: ProposalsResponse = { proposals: [], more: false };
 
@@ -89,6 +62,37 @@ export function App() {
   const [message, setMessage] = useState<Message | null>(null);
   const [loadFailed, setLoadFailed] = useState(false);
   const latestLoad = useRef(0);
+  /** The small-screen menu. On a wide screen the menu is always there and this stays false. */
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menuButton = useRef<HTMLButtonElement>(null);
+  const headingNext = useRef(false);
+
+  // Escape closes the small-screen menu wherever the focus is.
+  useEffect(() => {
+    if (!menuOpen) {
+      return;
+    }
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setMenuOpen(false);
+        menuButton.current?.focus();
+      }
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [menuOpen]);
+
+  // A page chosen from the small-screen menu starts at its heading, not at the closed menu.
+  useEffect(() => {
+    if (headingNext.current) {
+      headingNext.current = false;
+      const heading = document.querySelector<HTMLElement>(".oz-content h1");
+      if (heading !== null) {
+        heading.tabIndex = -1;
+        heading.focus();
+      }
+    }
+  }, [visit]);
 
   useEffect(() => {
     const onHashChange = () => setLink(readLink(window.location.hash));
@@ -110,6 +114,7 @@ export function App() {
   const signOutLocally = useCallback(() => {
     setMe(null);
     setMessage(null);
+    setMenuOpen(false);
     chooseScope(undefined);
   }, [chooseScope]);
 
@@ -227,7 +232,7 @@ export function App() {
     (m) => scope !== undefined && m.tenantId === scope.tenantId && m.companyId === scope.companyId,
   );
   const can = (permission: string) => currentMembership?.permissions.includes(permission) ?? false;
-  const visible = (workspace: WorkspaceDefinition) => workspace.permissions === null || workspace.permissions.some(can);
+  const visible = (workspace: Workspace) => mayOpen(workspace, can);
   const scopeIndex =
     me === null || scope === undefined
       ? -1
@@ -237,6 +242,8 @@ export function App() {
     setActive(id);
     setVisit((count) => count + 1);
     setMessage(null);
+    headingNext.current = menuOpen;
+    setMenuOpen(false);
     void refreshProposals();
   };
 
@@ -273,7 +280,7 @@ export function App() {
     return <Login onSignedIn={() => void loadSession()} />;
   }
 
-  const Screen = activeWorkspace.Screen;
+  const Screen = SCREENS[active];
   const waiting = proposals.proposals.filter((proposal) => proposal.status === "pending").length;
   const waitingCount = `${waiting}${proposals.more && waiting === proposals.proposals.length ? "+" : ""}`;
   const company = `${scope?.tenantId}|${scope?.companyId}`;
@@ -281,48 +288,47 @@ export function App() {
 
   return (
     <div className="oz-app">
-      <nav className="oz-side" aria-label="Main">
-        <div className="oz-logo" role="img" aria-label="Ozeno" />
-        <div className="oz-menu">
-          {WORKSPACES.filter(visible).map((item) => (
-            <button key={item.id} type="button" className="oz-nav" aria-current={active === item.id ? "page" : undefined} onClick={() => openPage(item.id)}>
-              {item.label}
-              {item.id === "approvals" && waiting > 0 && (
-                <span className="tabular-nums">
-                  {waitingCount}
-                  <span className="oz-sr"> waiting</span>
-                </span>
-              )}
-            </button>
-          ))}
+      <nav
+        className={menuOpen ? "oz-side is-open" : "oz-side"}
+        aria-label="Main"
+      >
+        <div className="oz-side-bar">
+          <div className="oz-logo" role="img" aria-label="Ozeno" />
+          <button ref={menuButton} type="button" className="oz-btn oz-btn--plain oz-menu-toggle" aria-expanded={menuOpen} aria-controls="oz-side-body" onClick={() => setMenuOpen(!menuOpen)}>
+            Menu
+            {waiting > 0 && (
+              <>
+                <span className="oz-sr">, </span>
+                <span className="tabular-nums">{waitingCount}</span>
+                <span className="oz-sr"> waiting</span>
+              </>
+            )}
+          </button>
         </div>
-        <div className="oz-side-foot">
-          <span className="oz-muted">{me.user.email}</span>
-          <select
-            aria-label="Company"
-            value={String(scopeIndex)}
-            onChange={(e) => {
-              const next = me.memberships[Number(e.target.value)];
-              setMessage(null);
-              chooseScope(next === undefined ? undefined : { tenantId: next.tenantId, companyId: next.companyId });
-            }}
-          >
-            {me.memberships.map((m, index) => (
-              <option key={`${m.tenantId}|${m.companyId}`} value={String(index)}>
-                {m.companyName}, {inWords(m.role).toLowerCase()}
-              </option>
-            ))}
-          </select>
-          <Button onClick={() => void handleSignOut()}>Sign out</Button>
-          <small className="oz-muted">Open source, AGPLv3</small>
+        <div id="oz-side-body" className="oz-side-body">
+          <Menu can={can} active={active} waiting={waiting > 0 ? waitingCount : ""} onOpen={openPage} />
+          <div className="oz-side-foot">
+            <select
+              aria-label="Company"
+              value={String(scopeIndex)}
+              onChange={(e) => {
+                const next = me.memberships[Number(e.target.value)];
+                setMessage(null);
+                chooseScope(next === undefined ? undefined : { tenantId: next.tenantId, companyId: next.companyId });
+              }}
+            >
+              {me.memberships.map((m, index) => (
+                <option key={`${m.tenantId}|${m.companyId}`} value={String(index)}>
+                  {m.companyName}, {inWords(m.role).toLowerCase()}
+                </option>
+              ))}
+            </select>
+            <Account email={me.user.email} density={density} theme={theme} onDensity={setDensity} onTheme={setTheme} onSignOut={() => void handleSignOut()} />
+          </div>
         </div>
       </nav>
 
       <div className="oz-main">
-        <header className="oz-topbar">
-          <Choice label="Row height" options={DENSITIES} value={density} onChange={setDensity} />
-          <Choice label="Theme" options={THEMES} value={theme} onChange={setTheme} />
-        </header>
         <main className="oz-content">
           {message !== null && <Notice {...message} onDismiss={() => setMessage(null)} />}
           {data !== null ? (
@@ -336,9 +342,8 @@ export function App() {
                 Screen !== undefined && <Screen key={`${company}|${visit}`} data={data} {...screenProps} />
               )}
               {active === "approvals" && <Approvals key={company} data={data} list={proposals} onMessage={setMessage} onSaved={showSaved} onStale={refreshProposals} />}
-              {active === "agents" && <Agents key={company} onError={showError} onDone={showDone} />}
+              {active === "agents" && <Agents key={company} tools={mcpTools} onError={showError} onDone={showDone} />}
               {active === "members" && <Members key={company} onError={showError} onDone={showDone} />}
-              {active === "agent-tools" && <AgentTools tools={mcpTools} />}
             </>
           ) : scope === undefined ? (
             <Notice state="attention" title="You do not belong to a company yet" detail="Ask an owner to invite you." />
@@ -347,7 +352,6 @@ export function App() {
           ) : loadFailed ? (
             <div>
               <Button
-                kind="main"
                 onClick={() => {
                   setMessage(null);
                   void loadAll();

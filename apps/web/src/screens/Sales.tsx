@@ -54,7 +54,7 @@ export function Sales(props: ScreenProps) {
         <div className="oz-section-head">
           <h2 className="oz-section">Deals</h2>
           {mayAdd && (
-            <Button kind="main" onClick={() => setPage("new-deal")}>
+            <Button onClick={() => setPage("new-deal")}>
               New deal
             </Button>
           )}
@@ -78,7 +78,7 @@ export function Sales(props: ScreenProps) {
               cell: (deal) =>
                 can("crm:write") &&
                 !isWon(deal) && (
-                  <Button aria-label={`Move ${deal.title}`} onClick={() => setPage({ move: deal })}>
+                  <Button kind="link" aria-label={`Move ${deal.title}`} onClick={() => setPage({ move: deal })}>
                     Move
                   </Button>
                 ),
@@ -93,7 +93,7 @@ export function Sales(props: ScreenProps) {
         <div className="oz-section-head">
           <h2 className="oz-section">Sales orders</h2>
           {mayAdd && (
-            <Button kind="main" onClick={() => setPage("new-order")}>
+            <Button onClick={() => setPage("new-order")}>
               New order
             </Button>
           )}
@@ -108,7 +108,7 @@ export function Sales(props: ScreenProps) {
             {
               head: "Order",
               cell: (order) => (
-                <Button aria-label={`Open ${saleName(order)}`} onClick={() => setPage({ order: order.id })}>
+                <Button kind="link" aria-label={`Open ${saleName(order)}`} onClick={() => setPage({ order: order.id })}>
                   {saleName(order)}
                 </Button>
               ),
