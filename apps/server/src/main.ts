@@ -3,6 +3,7 @@ import { serve } from "@hono/node-server";
 import { pendingMigrations } from "@ozeno/kernel/db";
 import { createOzenoApp } from "./app.js";
 import { bypassesRowSecurity, openPool } from "./pool.js";
+import { DemoSecretError, parseDemoSecret } from "./site/sandbox.js";
 
 function parsePort(raw: string | undefined): number {
   if (raw === undefined || raw.trim().length === 0) {
@@ -25,6 +26,7 @@ const databaseUrl = env["DATABASE_URL"]?.trim();
 const publicOrigin = env["OZENO_PUBLIC_ORIGIN"]?.trim();
 const secureCookies = env["OZENO_INSECURE_COOKIES"] !== "true";
 const staticDir = env["STATIC_DIR"]?.trim();
+const trustedProxies = env["OZENO_TRUSTED_PROXIES"]?.trim() || "0";
 const rawCorsOrigin = env["CORS_ORIGIN"]?.trim();
 const allowCorsOrigin =
   rawCorsOrigin && rawCorsOrigin.length > 0
@@ -47,9 +49,26 @@ async function bootstrap(): Promise<void> {
     fail("the schema is missing or behind; run the one-shot migration first (see README)");
   }
 
+  // Demo mode, for the public demo site only. Unset or empty, none of it exists.
+  let demoSecret: Buffer | undefined;
+  try {
+    demoSecret = parseDemoSecret(env["OZENO_DEMO_SECRET"]);
+  } catch (error) {
+    await pool.end();
+    fail(error instanceof DemoSecretError ? error.message : "OZENO_DEMO_SECRET could not be read");
+  }
+  if (demoSecret !== undefined && !/^[0-9]$/.test(trustedProxies)) {
+    await pool.end();
+    fail("OZENO_TRUSTED_PROXIES must be a number from 0 to 9: how many proxies in front may be believed about the caller's address");
+  }
+  if (demoSecret !== undefined) {
+    console.log("Demo mode is on: password sign-in, invitations and reset links are refused, and each visitor gets a demo company of their own");
+  }
+
   const { app } = createOzenoApp({
     pool,
     secureCookies,
+    ...(demoSecret === undefined ? {} : { demo: { secret: demoSecret, trustedProxies: Number.parseInt(trustedProxies, 10) } }),
     ...(staticDir && staticDir.length > 0 ? { staticDir } : {}),
     ...(allowCorsOrigin !== undefined ? { allowCorsOrigin } : {}),
     ...(publicOrigin !== undefined && publicOrigin.length > 0 ? { publicOrigin } : {}),
