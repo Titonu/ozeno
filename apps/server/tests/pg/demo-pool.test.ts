@@ -1,0 +1,112 @@
+import { spawnSync } from "node:child_process";
+import { createServer, type AddressInfo } from "node:net";
+import { env } from "node:process";
+import { fileURLToPath } from "node:url";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { createTestDatabase, disposeTestDatabase, type TestDatabase } from "@ozeno/kernel/db/testing";
+
+/** `admin demo-pool` and the start of the server, as the demo site runs them (specs/demo-site.spec.md §5, §11, SITE-07). */
+
+const file = (path: string): string => fileURLToPath(new URL(path, import.meta.url));
+const TSX = file("../../node_modules/.bin/tsx");
+const SECRET = "5e".repeat(32);
+type Settings = Readonly<Record<string, string | undefined>>;
+const NONE: Settings = { DATABASE_OWNER_URL: undefined, DATABASE_URL: undefined, OZENO_DEMO_SECRET: undefined, OZENO_TRUSTED_PROXIES: undefined };
+
+let test: TestDatabase;
+let ownerUrl: string;
+let appUrl: string;
+
+beforeAll(async () => {
+  test = await createTestDatabase();
+  const owner = new URL(env["DATABASE_URL"]!);
+  owner.pathname = `/${test.dbName}`;
+  ownerUrl = owner.toString();
+  appUrl = (test.app as unknown as { options: { connectionString: string } }).options.connectionString;
+}, 180_000);
+
+afterAll(async () => {
+  await disposeTestDatabase(test);
+}, 180_000);
+
+/** Runs a program of the server with these settings and no other of the demo's. Undefined leaves one out. */
+function run(program: string, args: readonly string[], settings: Settings, timeout = 60_000) {
+  const all = Object.assign({}, env, NONE, settings) as Settings;
+  const given = Object.fromEntries(Object.entries(all).filter(([, value]) => value !== undefined));
+  const { status, stdout, stderr } = spawnSync(TSX, [file(program), ...args], { encoding: "utf8", env: given, timeout });
+  return { status, stdout, stderr, text: stdout + stderr };
+}
+const pool = (args: readonly string[], settings: Settings = {}) =>
+  run("../../src/admin.ts", ["demo-pool", ...args], { DATABASE_OWNER_URL: ownerUrl, DATABASE_URL: appUrl, OZENO_DEMO_SECRET: SECRET, ...settings });
+const begun = async (): Promise<number> => (await test.owner.query<{ n: number }>("SELECT count(*)::int AS n FROM ozeno_auth.demo_sandboxes")).rows[0]!.n;
+
+describe("admin demo-pool", () => {
+  it("SITE-07: builds nothing without a whole secret, on a login that skips row-level security, or with numbers that make no sense", async () => {
+    const refused = [
+      [pool([], { OZENO_DEMO_SECRET: undefined }), "OZENO_DEMO_SECRET is required"],
+      [pool([], { OZENO_DEMO_SECRET: "" }), "OZENO_DEMO_SECRET is required"],
+      [pool([], { OZENO_DEMO_SECRET: SECRET.slice(2) }), "OZENO_DEMO_SECRET must be 64 or more"],
+      [pool([], { DATABASE_URL: undefined }), "DATABASE_URL is required"],
+      [pool([], { DATABASE_URL: ownerUrl }), "BYPASSRLS"],
+      [pool(["--keep", "0"]), "--keep"],
+      [pool(["--keep", "2.5"]), "--keep"],
+      [pool(["--per-hour", "1001"]), "--per-hour"],
+    ] as const;
+    for (const [result, words] of refused) {
+      expect([words, result.status, result.stderr.includes(words), result.text.includes(SECRET.slice(2))]).toEqual([words, 1, true, false]);
+    }
+    expect(await begun()).toBe(0);
+  }, 120_000);
+
+  it("builds the spares asked for, then finds nothing to do, and stops at the hour's limit", () => {
+    const built = pool(["--keep", "1"]);
+    expect([built.status, built.stderr]).toEqual([0, ""]);
+    expect(built.stdout).toMatch(/^Built kr-[a-z0-9]{16}\nDemo pool: 1 ready, 1 built in this run\n$/);
+    expect(pool(["--keep", "1"]).stdout).toBe("Demo pool: 1 ready, 0 built in this run\n");
+    const ceiling = pool(["--per-hour", "1"]);
+    expect([ceiling.status, ceiling.stdout]).toEqual([0, "Demo pool: 1 ready, 0 built in this run, stopped by the limit of 1 an hour\n"]);
+    expect([built, ceiling].some((each) => each.text.includes(SECRET))).toBe(false);
+  }, 120_000);
+
+  it("SITE-12: ends with an error when its builds fail", async () => {
+    await test.owner.query("DELETE FROM ozeno_auth.demo_sandboxes");
+    await test.owner.query("REVOKE INSERT ON ozeno.accounts FROM ozeno_app");
+    try {
+      const failed = pool([]);
+      expect([failed.status, failed.stderr.includes("Three demo companies could not be built"), await begun()]).toEqual([1, true, 3]);
+    } finally {
+      await test.owner.query("GRANT INSERT ON ozeno.accounts TO ozeno_app");
+    }
+  }, 120_000);
+});
+
+describe("the server's start", () => {
+  let port: string;
+  beforeAll(async () => {
+    // Never the default port, where a person's own Ozeno may run.
+    const probe = createServer();
+    await new Promise<void>((resolve) => probe.listen(0, "127.0.0.1", resolve));
+    port = String((probe.address() as AddressInfo).port);
+    await new Promise((resolve) => probe.close(resolve));
+  });
+  /** A start that passes its settings goes on to serve, and is ended after a few seconds. */
+  const start = (settings: Settings) => run("../../src/main.ts", [], { DATABASE_URL: appUrl, PORT: port, STATIC_DIR: undefined, ...settings }, 6_000);
+  const SERVES = "server listening on";
+  const ON = "Demo mode is on";
+
+  it("SITE-07: refuses a short secret, and in demo mode a proxy count that is no number", () => {
+    const short = start({ OZENO_DEMO_SECRET: SECRET.slice(2) });
+    expect([short.status, short.text.includes("OZENO_DEMO_SECRET must be 64 or more"), short.text.includes(SECRET.slice(2)), short.text.includes(ON)]).toEqual([1, true, false, false]);
+    const proxies = start({ OZENO_DEMO_SECRET: SECRET, OZENO_TRUSTED_PROXIES: "many" });
+    expect([proxies.status, proxies.text.includes("OZENO_TRUSTED_PROXIES must be a number"), proxies.text.includes(SERVES)]).toEqual([1, true, false]);
+  }, 60_000);
+
+  it("SITE-07: an empty secret leaves demo mode off, and the proxy count is then not looked at", () => {
+    for (const settings of [{ OZENO_DEMO_SECRET: "", OZENO_TRUSTED_PROXIES: "" }, { OZENO_TRUSTED_PROXIES: "many" }]) {
+      const { text } = start(settings);
+      expect([text.includes(SERVES), text.includes(ON)]).toEqual([true, false]);
+    }
+    const on = start({ OZENO_DEMO_SECRET: SECRET, OZENO_TRUSTED_PROXIES: "" });
+    expect([on.text.includes(SERVES), on.text.includes(ON), on.text.includes(SECRET)]).toEqual([true, true, false]);
+  }, 60_000);
+});

@@ -26,8 +26,8 @@ const ASSISTANT_PERMISSIONS = ["crm:read", "crm:write", "accounting:read", "acco
 
 /** The password given does not sign the owner in, so the assistant cannot be created. Nothing was changed. */
 export class DemoSignInError extends Error {
-  constructor() {
-    super(`The password does not sign ${CAST.sari.email} in, so the assistant's chapter was not built. These accounts keep the password they were first given`);
+  constructor(email: string = CAST.sari.email) {
+    super(`The password does not sign ${email} in, so the assistant's chapter was not built. These accounts keep the password they were first given`);
     this.name = "DemoSignInError";
   }
 }
@@ -168,9 +168,10 @@ const periods = z.object({ rows: z.array(z.object({ startDate: z.string(), endDa
  * made, so a company that lacks a chapter, or was built for another day, is refused untouched.
  *
  * It signs in as the owner, because only a signed-in owner can create an agent, and signs out again.
- * The agent's token is not kept: the build never needs it.
+ * The agent's token is not kept: the build never needs it. `ownerEmail` is the owner's address where
+ * the cast has other addresses than the usual ones, as in a sandbox of the public demo site.
  */
-export async function runAssistant(pool: Pool, scope: Scope, ids: CastIds, password: string, today: string): Promise<boolean> {
+export async function runAssistant(pool: Pool, scope: Scope, ids: CastIds, password: string, today: string, ownerEmail: string = CAST.sari.email): Promise<boolean> {
   const owner = contextOf(scope, ids, "sari");
   const asOwner = readFor(pool, { name: CAST.sari.name, context: owner });
   const seen = await byAssistant(pool, owner);
@@ -190,9 +191,9 @@ export async function runAssistant(pool: Pool, scope: Scope, ids: CastIds, passw
     }
   }
 
-  const session = await loginUser(pool, CAST.sari.email, password);
+  const session = await loginUser(pool, ownerEmail, password);
   if (session === undefined) {
-    throw new DemoSignInError();
+    throw new DemoSignInError(ownerEmail);
   }
   let agent: AgentIdentity;
   let changed = false;
