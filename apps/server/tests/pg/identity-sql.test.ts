@@ -39,7 +39,7 @@ async function asApp(sql: string, params: readonly unknown[] = []) {
 
 describe("I-AUTH-04: ozeno_app reaches password hashes and sessions only through narrow functions", () => {
   it("cannot select from any ozeno_auth table, password digests included", async () => {
-    for (const table of ["users", "memberships", "sessions", "login_failures", "login_addresses", "refusal_counts", "auth_events", "settings", "invitations", "password_resets"]) {
+    for (const table of ["users", "memberships", "sessions", "login_failures", "login_addresses", "refusal_counts", "auth_events", "settings", "invitations", "password_resets", "push_subscriptions", "push_keys"]) {
       await expect(asApp(`SELECT * FROM ozeno_auth.${table}`)).rejects.toThrow(/permission denied/);
     }
     await expect(asApp("SELECT password_digest FROM ozeno_auth.users")).rejects.toThrow(/permission denied/);

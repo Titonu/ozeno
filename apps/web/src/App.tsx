@@ -8,6 +8,7 @@ import {
   fetchProposals,
   fetchWorkspace,
   logout,
+  pushServer,
   setScope,
   setSignedOutHandler,
   type MeResponse,
@@ -19,6 +20,7 @@ import { ACTION_UNCERTAIN, errorText, UNREACHABLE } from "./errors";
 import { Account } from "./Account";
 import { mayOpen, Menu, WORKSPACES, type Workspace, type WorkspaceId } from "./Menu";
 import { demoPerson } from "./demo";
+import { endOnSignOut, tappedAddress, thisBrowser } from "./push";
 import { inTopBar, isPhone, syncThemeColour, usePhone, usePreference, useWide, type LayoutMode } from "./preferences";
 import { RECORD_WORKSPACE, type RecordKind, type RecordTarget } from "./records";
 import { Accounting } from "./screens/Accounting";
@@ -29,6 +31,7 @@ import { Inventory } from "./screens/Inventory";
 import { LinkPage, readLink } from "./screens/LinkPage";
 import { DemoBand, SignIn, WaitingNotice } from "./screens/Demo";
 import { Members } from "./screens/Members";
+import { NotificationOffer, NotificationSettings } from "./screens/Notifications";
 import { ResetList, ResetNotice } from "./screens/PasswordResets";
 import { Purchasing } from "./screens/Purchasing";
 import { Reports } from "./screens/Reports";
@@ -39,6 +42,7 @@ import type { ActionProps, Message, MovedProps, RecordLinks } from "./screens/sh
 import { Today } from "./screens/Today";
 import { NO_PROPOSALS, openingRecord, waitingCount } from "./shell";
 import { inWords } from "./status";
+import { usePush } from "./usePush";
 import { Button } from "./ui/Button";
 import { Notice } from "./ui/Notice";
 
@@ -134,6 +138,24 @@ export function App() {
       window.removeEventListener("popstate", onAddress);
     };
   }, []);
+
+  // A tapped notification brings this window to the front and says where to go.
+  useEffect(() => {
+    if (!("serviceWorker" in navigator)) {
+      return;
+    }
+    const onTap = (event: MessageEvent<unknown>) => {
+      const tapped = tappedAddress(event.data);
+      if (tapped !== null) {
+        window.location.hash = tapped;
+      }
+    };
+    navigator.serviceWorker.addEventListener("message", onTap);
+    return () => navigator.serviceWorker.removeEventListener("message", onTap);
+  }, []);
+
+  // The demo site sends none, and its visitors share nothing that could ring.
+  const push = usePush(me === null || demoPerson(me) !== null ? undefined : me.user.id, me !== null && me.memberships.length > 0, scope);
 
   /** Takes the proposal out of the address, for a person who goes somewhere else. */
   const forgetProposal = useCallback(() => {
@@ -369,6 +391,10 @@ export function App() {
   const handleSignOut = async () => {
     // The next person to sign in on this device is not sent to this one's proposal.
     forgetProposal();
+    // While there is still a session to end them with.
+    if (me !== null && demoPerson(me) === null) {
+      await endOnSignOut(thisBrowser, pushServer);
+    }
     await logout().catch(() => undefined);
     signOutLocally();
   };
@@ -502,6 +528,9 @@ export function App() {
               label={topBar ? (currentMembership?.companyName ?? me.user.email) : me.user.email}
               company={topBar ? companyChoice : undefined}
               {...(person === null ? { resets: <ResetList key={me.user.id} read={fetchOwnResets} /> } : {})}
+              {...(push !== null && currentMembership !== undefined && (visible(approvalsPage) || push.on || push.others.length > 0)
+                ? { notifications: <NotificationSettings push={push} companyName={currentMembership.companyName} /> }
+                : {})}
               density={density}
               theme={theme}
               layout={layout}
@@ -550,6 +579,7 @@ export function App() {
                   arrived={arrived}
                   phone={phone}
                   {...(currentMembership === undefined ? {} : { companyName: currentMembership.companyName })}
+                  {...(push === null ? {} : { offer: <NotificationOffer push={push} phone={phone} /> })}
                   onChoose={chooseProposal}
                   onClose={closeProposal}
                   onCannotOpen={setUnopenable}

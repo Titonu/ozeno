@@ -30,6 +30,8 @@ interface Choice {
   readonly phone?: boolean;
   /** Stands above a proposal on a phone, where the company choice is inside the closed menu. */
   readonly companyName?: string;
+  /** Offers notifications above the list. */
+  readonly offer?: ReactNode;
   readonly onChoose: (id: string) => void;
   /** Back to the list. */
   readonly onClose: () => void;
@@ -50,7 +52,7 @@ export function CannotOpenProposal({ onApprovals }: { readonly onApprovals: () =
 }
 
 /** What agents propose, for the people who could do it themselves. */
-export function Approvals({ workspace, list, failure, chosen, arrived = false, phone = false, companyName, onChoose, onClose, onCannotOpen, ...callbacks }: { readonly workspace: WorkspaceDto } & Choice & ProposalsState & Callbacks) {
+export function Approvals({ workspace, list, failure, chosen, arrived = false, phone = false, companyName, offer, onChoose, onClose, onCannotOpen, ...callbacks }: { readonly workspace: WorkspaceDto } & Choice & ProposalsState & Callbacks) {
   const proposals = list?.proposals ?? [];
   const waiting = proposals.filter((proposal) => proposal.status === "pending");
   const decided = proposals.filter((proposal) => proposal.status !== "pending");
@@ -179,6 +181,7 @@ export function Approvals({ workspace, list, failure, chosen, arrived = false, p
   return (
     <>
       <h1 className="oz-title">Approvals</h1>
+      {offer}
       {proposals.length === 0 && (list === null ? shown === null : true) ? (
         <>
           {listState}

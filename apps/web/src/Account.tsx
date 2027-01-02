@@ -16,6 +16,8 @@ interface AccountProps {
   readonly company?: ReactNode;
   /** The resets of this person's password that others made. Not on the demo site, which has no passwords. */
   readonly resets?: ReactNode;
+  /** Notifications on this device. Not where the install sends none. */
+  readonly notifications?: ReactNode;
   readonly density: GridDensity;
   readonly theme: ThemeMode;
   readonly layout: LayoutMode;
@@ -30,7 +32,7 @@ interface AccountProps {
  * above its button beside the menu, and under it in the top bar. Inside the closed-menu bar the stylesheet shows
  * it in line, always open.
  */
-export function Account({ email, label, company, resets, density, theme, layout, onDensity, onTheme, onLayout, onSignOut }: AccountProps) {
+export function Account({ email, label, company, resets, notifications, density, theme, layout, onDensity, onTheme, onLayout, onSignOut }: AccountProps) {
   const [open, setOpen] = useState(false);
   /** Where the panel is: just over its button, or just under it when the button is in the top half. */
   const [place, setPlace] = useState<{ readonly top?: number; readonly bottom?: number }>({});
@@ -106,6 +108,7 @@ export function Account({ email, label, company, resets, density, theme, layout,
           <span aria-hidden="true">Layout</span>
           <Choice label="Layout" options={LAYOUTS} value={layout} onChange={onLayout} />
         </div>
+        {notifications}
         {resets}
         <div>
           <Button onClick={onSignOut}>Sign out</Button>

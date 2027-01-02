@@ -203,7 +203,12 @@ code="$(curl --silent --output /dev/null --write-out '%{http_code}' --header "Or
   --data "$(jq -n --arg email "$OWNER_EMAIL" --arg password "$OLD_PASSWORD" '{email: $email, password: $password}')" "${BASE}/api/v1/auth/login")"
 [ "$code" = "401" ] || fail "The old password still signs in after a reset (status ${code})."
 
-step "13. Create the demo company"
+step "13. Remove the key and the devices for notifications"
+answer="$(docker compose run --rm migrate ./apps/server/node_modules/.bin/tsx apps/server/src/admin.ts \
+  reset-push)"
+[[ "$answer" == *"Removed the key for notifications and 0 subscriptions"* ]] || fail "reset-push did not say what it removed."
+
+step "14. Create the demo company"
 DEMO_PASSWORD="$(secret)"
 # The answer is kept whole before it is searched: the command prints two lines, and a search that stops
 # at the first would close the pipe on the second and fail the step.

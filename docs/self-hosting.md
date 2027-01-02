@@ -199,6 +199,42 @@ docker compose up -d
 
 Never use this setting on a network. It lets the session cookie travel unencrypted.
 
+## Notifications
+
+When an agent proposes a change, Ozeno can tell the people who may approve it, on their phone or computer. Each person turns this on for each device, in their account panel or on **Approvals**.
+
+It needs two things:
+
+- **HTTPS**, because browsers allow notifications only there. See [Put it behind HTTPS](#put-it-behind-https).
+- **A contact** for the push services. With an `https` address in `OZENO_PUBLIC_ORIGIN`, Ozeno gives them that address. To give an email address instead, for example because the address is an internal name, add this line to `.env` and run `docker compose up -d`:
+
+```
+OZENO_PUSH_CONTACT=mailto:admin@example.com
+```
+
+On an iPhone or iPad, a person first adds Ozeno to the home screen and opens it from there.
+
+**This is the only time the Ozeno server calls another server.** It sends each notification to the push service of the person's browser, which Google, Apple, Mozilla or Microsoft runs. The notification names the company, the agent and the kind of change, never an amount, a contact or a product. It is encrypted for the device, so the push service cannot read it. The service does learn your server's network address, the contact, the time and the size. If your firewall limits outgoing traffic, allow HTTPS to `fcm.googleapis.com` and to names under `push.apple.com`, `push.services.mozilla.com` and `notify.windows.com`.
+
+Ozeno sends a notification once and does not try again. A device stops getting them 30 days after the person last opened Ozeno on it.
+
+To switch notifications off for everybody, add this line to `.env` and run `docker compose up -d`:
+
+```
+OZENO_PUSH=off
+```
+
+If you remove the line later, people turn notifications on again on their devices.
+
+Ozeno signs notifications with a key that it makes itself and keeps in the database, so your backups hold it too. Whoever has a backup can send text to the devices in it. They cannot read anything with it. If a backup may have got into the wrong hands, remove the key and every device from Ozeno:
+
+```sh
+docker compose run --rm migrate ./apps/server/node_modules/.bin/tsx apps/server/src/admin.ts \
+  reset-push
+```
+
+This does not reach the push services, which take messages signed with the old key until the person's browser ends its subscription. That happens when the person next opens Ozeno on the device while signed in, so ask everybody to do that. Ozeno makes a new key when it next needs one, and people turn notifications on again.
+
 ## Update
 
 [Back up](#back-up-and-restore) first. Then:
@@ -261,7 +297,7 @@ docker compose run --rm migrate ./apps/server/node_modules/.bin/tsx apps/server/
   reset-password --email owner@example.com
 ```
 
-It asks for the new password, again at least 12 characters. That person is signed out everywhere, and sees on their account page that the password was reset from the command line.
+It asks for the new password, again at least 12 characters. That person is signed out everywhere, their devices get no more notifications, and they see on their account page that the password was reset from the command line.
 
 After a wrong password Ozeno makes the next attempt wait: 1 second, then 2, 4 and so on, up to 15 minutes. Waiting, or a reset, ends it.
 
@@ -313,6 +349,8 @@ docker compose run --rm migrate ./apps/server/node_modules/.bin/tsx apps/server/
 `--email` shows one person. `refusal-counts` in place of `security-events --limit 50` shows refused attempts by callers Ozeno does not know: how many, in which hour and from which address.
 
 These events hold people's email and network addresses. They are kept for at least 400 days, and nothing in Ozeno can change them or remove them earlier. To remove the older ones, run the same command with `prune-events`, for example once a month.
+
+**Nobody is offered notifications.** The app's log says at the start whether they are on. They need an `https` address in `OZENO_PUBLIC_ORIGIN`, or `OZENO_PUSH_CONTACT`. See [Notifications](#notifications). If they are on and nothing arrives, look in the log for lines with `"event":"notification"`: `"outcome":"failed"` with no `status` means the server could not reach the push service.
 
 **Every page says "Ozeno does not answer under this address".** `OZENO_PUBLIC_ORIGIN` names another address than the one you open. Set it in `.env` to the exact address, then run `docker compose up -d`. The app's log shows the name that was refused. `OZENO_ALLOWED_HOSTS` does not help here: it is for agents and other callers without a browser, and people can sign in only at the public address.
 

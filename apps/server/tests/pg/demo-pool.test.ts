@@ -11,7 +11,7 @@ const file = (path: string): string => fileURLToPath(new URL(path, import.meta.u
 const TSX = file("../../node_modules/.bin/tsx");
 const SECRET = "5e".repeat(32);
 type Settings = Readonly<Record<string, string | undefined>>;
-const NONE: Settings = { DATABASE_OWNER_URL: undefined, DATABASE_URL: undefined, OZENO_DEMO_SECRET: undefined, OZENO_TRUSTED_PROXIES: undefined, OZENO_PUBLIC_ORIGIN: undefined, OZENO_ALLOWED_HOSTS: undefined };
+const NONE: Settings = { DATABASE_OWNER_URL: undefined, DATABASE_URL: undefined, OZENO_DEMO_SECRET: undefined, OZENO_TRUSTED_PROXIES: undefined, OZENO_PUBLIC_ORIGIN: undefined, OZENO_ALLOWED_HOSTS: undefined, OZENO_PUSH: undefined, OZENO_PUSH_CONTACT: undefined };
 
 let test: TestDatabase;
 let ownerUrl: string;
@@ -129,6 +129,20 @@ describe("the server's start", () => {
     const on = start({ OZENO_DEMO_SECRET: SECRET, OZENO_TRUSTED_PROXIES: "", OZENO_PUBLIC_ORIGIN: "https://demo.example.test" });
     expect(on.text.includes(NO_ORIGIN)).toBe(false);
     expect([on.text.includes(SERVES), on.text.includes(ON), on.text.includes(SECRET)]).toEqual([true, true, false]);
+  }, 60_000);
+
+  it("sends notifications only with a contact, and never when they are switched off or on the demo site", () => {
+    const CONTACT = { OZENO_PUSH_CONTACT: "mailto:admin@example.com" };
+    for (const [settings, said] of [
+      [CONTACT, "Notifications are on"],
+      [{ ...CONTACT, OZENO_PUSH: "off" }, "Notifications are off"],
+      [{ ...CONTACT, OZENO_DEMO_SECRET: SECRET }, "Notifications are off"],
+    ] as const) {
+      const { text } = start(settings);
+      expect([text.includes(said), text.split("Notifications are o").length, text.includes(SERVES)]).toEqual([true, 2, true]);
+    }
+    const unreadable = start({ OZENO_PUSH_CONTACT: "admin@example.com" });
+    expect([unreadable.status, unreadable.text.includes("OZENO_PUSH_CONTACT must be"), unreadable.text.includes(SERVES)]).toEqual([1, true, false]);
   }, 60_000);
 
   it("I-ASR-03, I-ASR-06: answers an unreadable request with the headers, and counts a sign-in under the address the trusted proxy names", async () => {

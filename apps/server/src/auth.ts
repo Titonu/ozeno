@@ -117,7 +117,8 @@ export type PasswordChange = "changed" | "wrong" | "signed_out";
 
 /**
  * Other sessions of the user are revoked by a change. The fifth wrong current password in a row ends this
- * session too, which answers "signed_out".
+ * session too, which answers "signed_out". A change also ends notifications on the person's devices, except
+ * the browser with `keepEndpoint`.
  */
 export async function changeOwnPassword(
   pool: Pool,
@@ -126,6 +127,7 @@ export async function changeOwnPassword(
   currentPassword: string,
   newPassword: string,
   caller?: Caller,
+  keepEndpoint?: string,
 ): Promise<PasswordChange> {
   const hash = tokenHash(token);
   if (hash === undefined) {
@@ -142,7 +144,7 @@ export async function changeOwnPassword(
   const currentKey = await deriveWithParams(currentPassword, row.salt, row.params, hashAddress(caller));
   const next = await hashNewPassword(newPassword, hashAddress(caller));
   const result = await asCaller(pool, caller, (client) =>
-    client.query<{ outcome: PasswordChange }>("SELECT ozeno_auth.change_password($1, $2, $3, $4, $5) AS outcome", [hash, currentKey, next.salt, next.params, next.key]),
+    client.query<{ outcome: PasswordChange }>("SELECT ozeno_auth.change_password($1, $2, $3, $4, $5, $6) AS outcome", [hash, currentKey, next.salt, next.params, next.key, keepEndpoint ?? null]),
   );
   return result.rows[0]?.outcome ?? "signed_out";
 }

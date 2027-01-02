@@ -246,6 +246,40 @@ code,
   list-style: none;
 }
 
+.oz-devices {
+  display: flex;
+  flex-direction: column;
+  gap: var(--oz-space-3);
+}
+
+.oz-devices small {
+  font-weight: 400;
+}
+
+.oz-devices li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--oz-space-3);
+}
+
+/* One line above the list of proposals. On a phone its buttons go under it. */
+.oz-offer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--oz-space-3);
+  margin-bottom: var(--oz-space-4);
+  padding: var(--oz-space-3) var(--oz-space-4);
+  border: 1px solid var(--oz-line);
+  border-radius: var(--oz-radius-sheet);
+}
+
+.oz-offer > span {
+  flex: 1 1 220px;
+}
+
 .oz-pref {
   display: flex;
   flex-direction: column;

@@ -1,6 +1,7 @@
 
 import type { PersonKey } from "./demo";
 import type { Page, PageRequest } from "./loading";
+import type { PushScope, PushServer } from "./push";
 import type { PasswordResetDto, SecurityEventDto } from "./security";
 import { changeUnderWay, changingSession, currentSession, following, MOST_TRIES, onItsWay, pause, secondsToWait, setFull } from "./traffic";
 
@@ -686,6 +687,19 @@ export async function fetchOwnResets(): Promise<readonly PasswordResetDto[]> {
 
 export function confirmOwnResets(upTo: string): Promise<unknown> {
   return apiRequest("/api/v1/auth/resets/confirm", { method: "POST", body: JSON.stringify({ upTo }) });
+}
+
+const ofCompany = ({ tenantId, companyId }: PushScope) => ({ "x-tenant-id": tenantId, "x-company-id": companyId });
+
+/** Notifications. The company is named by the caller, because the person may choose another one while the browser asks its question. */
+export const pushServer: PushServer = {
+  status: (scope, endpoint) => apiRequest("/api/v1/push/status", { method: "POST", headers: ofCompany(scope), body: JSON.stringify(endpoint === undefined ? {} : { endpoint }) }),
+  add: (scope, device) => apiRequest("/api/v1/push/devices", { method: "POST", headers: ofCompany(scope), body: JSON.stringify(device) }),
+  signOut: (endpoint) => apiRequest("/api/v1/push/sign-out", { method: "POST", body: JSON.stringify({ endpoint }) }),
+};
+
+export function removePushDevice(id: string): Promise<unknown> {
+  return apiRequest(`/api/v1/push/devices/${encodeURIComponent(id)}/remove`, { method: "POST", body: JSON.stringify({}) });
 }
 
 export function fetchSecurityEvents(_query: Readonly<Record<string, never>>, page: PageRequest): Promise<Page<SecurityEventDto>> {

@@ -33,6 +33,16 @@ describe("I-UI-09: the built app requests nothing from another host", () => {
     expect([...hosts].filter((host) => !NOT_REQUESTS.includes(host))).toEqual([]);
   });
 
+  it("I-PHONE-11: the service worker answers no page request and uses no cache", () => {
+    const worker = readFileSync(path.join(outDir, "sw.js"), "utf8");
+    const listeners = [...worker.matchAll(/addEventListener\(\s*["'](\w+)["']/g)].map(([, name]) => name);
+    expect(listeners).toEqual(["push", "notificationclick"]);
+    expect(worker).not.toMatch(/\bcaches\b|\bfetch\b|importScripts|indexedDB|onfetch|\bimport\b/);
+    // Nothing else registers a worker, and no other file is one.
+    const scripts = files.filter((f) => f.endsWith(".js") && f !== "sw.js").map((f) => readFileSync(path.join(outDir, f), "utf8")).join("\n");
+    expect(scripts.match(/serviceWorker\.register\([^)]*\)/g)).toEqual([expect.stringMatching(/register\([`"']\/sw\.js[`"']\)/)]);
+  });
+
   it("ships both fonts itself", () => {
     const fonts = files.filter((f) => f.endsWith(".woff2"));
     expect(fonts.some((f) => f.includes("hanken-grotesk"))).toBe(true);

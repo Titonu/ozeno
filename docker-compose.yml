@@ -64,6 +64,10 @@ services:
       OZENO_ALLOWED_HOSTS: ${OZENO_ALLOWED_HOSTS:-}
       # How many proxies in front may be believed about a visitor's address. 0: none.
       OZENO_TRUSTED_PROXIES: ${OZENO_TRUSTED_PROXIES:-0}
+      # Whom the push services may write to about notifications, as mailto:. Empty: the public address, when it is https.
+      OZENO_PUSH_CONTACT: ${OZENO_PUSH_CONTACT:-}
+      # "off" switches notifications off. Then the server calls no other server.
+      OZENO_PUSH: ${OZENO_PUSH:-}
       # Secure cookies are the default. Set to "true" only for plain-HTTP local use.
       OZENO_INSECURE_COOKIES: ${OZENO_INSECURE_COOKIES:-false}
     ports:

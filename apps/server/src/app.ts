@@ -37,19 +37,21 @@ import { proposalEngine, runAction } from "./actions.js";
 import { CHAIN_KINDS, CHAIN_PERMISSION, chainRecords, readChain, withProposed } from "./chain.js";
 import { NOTE_COMMANDS } from "./notes.js";
 import { readTrail, TRAIL_FILTERS } from "./trail.js";
-import { AGENT_PERMISSIONS, agentByToken, createAgent, listAgents, revokeAgent, type AgentIdentity } from "./agents.js";
+import { AGENT_PERMISSIONS, agentByToken, createAgent, listAgents, revokeAgent, type KnownAgent } from "./agents.js";
 import { BRIEF_PERMISSIONS, briefQuery, readBrief } from "./brief.js";
 import { callerOf, type Caller } from "./caller.js";
 import { confirmOwnResets, countRefusedToken, listOwnResets, listSecurityEvents, logRefusedPermission } from "./security-events.js";
 import { ANY_REPORT, reportQuestion, runReport } from "./reports.js";
 import { savePurchasingSettings } from "./commands.js";
 import { LISTS, readAuditLog, readProposalNames, readTrialBalance, readWorkspace, RECORDS, WORKSPACE_READ_PERMISSIONS } from "./pages.js";
-import { answerMcp, SERVER_VERSION, submission } from "./mcp.js";
+import { answerMcp, SERVER_VERSION, submission, type SubmitProposal } from "./mcp.js";
 import { InvalidTextError, mapDomainError } from "./errors.js";
 import { logFailure, type Log } from "./log.js";
 import { answerHeaders } from "./headers.js";
 import { hostRules, refusedHostLog } from "./hosts.js";
 import { assertNewPassword } from "./password.js";
+import type { Notifier } from "./push/notifier.js";
+import { anyEndpoint, registerPushRoutes } from "./push/routes.js";
 import { createDemoSite, type DemoSiteOptions } from "./site/routes.js";
 import { registerStaticRoutes } from "./static.js";
 
@@ -71,6 +73,8 @@ export interface OzenoAppOptions {
   readonly trustedProxies?: number;
   /** Receives one JSON line per unexpected failure. Defaults to stderr. */
   readonly log?: Log;
+  /** Tells people on their devices that a proposal waits (specs/phone.spec.md §6). Left out, notifications are off. */
+  readonly notifier?: Notifier;
   /** Demo mode, for the public demo site only (specs/demo-site.spec.md). Left out, none of it exists. */
   readonly demo?: DemoSiteOptions;
 }
@@ -115,7 +119,7 @@ interface Refusal {
  * `session` and `token` are set for a signed-in person, `agent` for an agent's token, never both. `context`
  * is the company the request works in, once it is known.
  */
-type Variables = { session: SessionUser; token: string; agent?: AgentIdentity; requestId: string; context?: AuthorizedContext; refusal?: Refusal };
+type Variables = { session: SessionUser; token: string; agent?: KnownAgent; requestId: string; context?: AuthorizedContext; refusal?: Refusal };
 export type AppVariables = Variables;
 type AppContext = Context<{ Variables: Variables }>;
 
@@ -286,6 +290,16 @@ export function createOzenoApp(options: OzenoAppOptions): { readonly app: Hono<{
 
   app.onError((err, c) => failed(c, err));
 
+  /** The one way a proposal is submitted. People are told once it is saved, and a repeated submit tells nobody. */
+  const submit: SubmitProposal = async (agent, request) => {
+    const result = await proposalEngine.submit(pool, agent.context, agent.name, request);
+    const action = proposalEngine.actionsFor(agent.context).find(({ name }) => name === request.action);
+    if (result.created && action !== undefined) {
+      options.notifier?.proposed({ agent, proposalId: result.proposal.id, actionTitle: action.title, permissions: action.permissions });
+    }
+    return result;
+  };
+
   const site =
     options.demo === undefined
       ? undefined
@@ -388,7 +402,7 @@ export function createOzenoApp(options: OzenoAppOptions): { readonly app: Hono<{
       if (refusal !== undefined) {
         return refusal;
       }
-      return await answerMcp(c.req.raw, agent, { pool, explain: (error, tool) => explain(c, error, tool), refused: (permissions, tool) => permissionRefused(c, permissions, tool), assertText: assertNoNul, ...(site === undefined ? {} : { around: site.aroundMcp }) });
+      return await answerMcp(c.req.raw, agent, { pool, submit, explain: (error, tool) => explain(c, error, tool), refused: (permissions, tool) => permissionRefused(c, permissions, tool), assertText: assertNoNul, ...(site === undefined ? {} : { around: site.aroundMcp }) });
     } catch (err) {
       return failed(c, err);
     }
@@ -522,13 +536,13 @@ export function createOzenoApp(options: OzenoAppOptions): { readonly app: Hono<{
     }
   });
 
-  const passwordChangeBody = z.object({ currentPassword: z.string().min(1).max(1024), newPassword: z.string().min(1).max(1024) }).strict();
+  const passwordChangeBody = z.object({ currentPassword: z.string().min(1).max(1024), newPassword: z.string().min(1).max(1024), endpoint: anyEndpoint.optional() }).strict();
   app.post("/api/v1/auth/password", async (c) => {
     try {
       const body = passwordChangeBody.parse(await readBody(c));
       assertNewPassword(body.newPassword);
       const session = c.get("session");
-      const outcome = await changeOwnPassword(pool, c.get("token"), session.email, body.currentPassword, body.newPassword, callerFor(c));
+      const outcome = await changeOwnPassword(pool, c.get("token"), session.email, body.currentPassword, body.newPassword, callerFor(c), body.endpoint);
       if (outcome === "signed_out") {
         deleteCookie(c, SESSION_COOKIE, { path: "/" });
         return c.json({ error: "Sign in required" }, 401);
@@ -915,12 +929,12 @@ const trailQuery = z
   );
 
   app.post("/api/v1/proposals", (c) =>
-    inCompany(c, async (ctx) => {
+    inCompany(c, async () => {
       const agent = c.get("agent");
       if (agent === undefined) {
         return c.json({ error: "Only an agent can submit a proposal" }, 403);
       }
-      const { created, proposal } = await proposalEngine.submit(pool, ctx, agent.name, submitBody.parse(await readBody(c)));
+      const { created, proposal } = await submit(agent, submitBody.parse(await readBody(c)));
       return c.json(proposal, created ? 201 : 200);
     }),
   );
@@ -958,6 +972,8 @@ const trailQuery = z
   app.post("/api/v1/settings/purchasing", (c) =>
     inCompany(c, async (ctx) => c.json(toJsonSafe(await executeCommand(pool, ctx, savePurchasingSettings, await readBody(c))))),
   );
+
+  registerPushRoutes(app, { pool, enabled: options.notifier !== undefined, callerFor, readBody, failed, inCompany });
 
   app.all("/api", (c) => c.json({ error: "API route not found" }, 404));
   app.all("/api/*", (c) => c.json({ error: "API route not found" }, 404));

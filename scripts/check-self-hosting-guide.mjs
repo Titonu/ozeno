@@ -21,6 +21,7 @@ const SECTIONS = [
   "Invite people",
   "Put it behind HTTPS",
   "Plain HTTP on your own machine",
+  "Notifications",
   "Update",
   "Back up and restore",
   "Reset a password",
@@ -28,7 +29,7 @@ const SECTIONS = [
   "When something goes wrong",
 ];
 /** Sections whose every command the smoke test must run, word for word. */
-const PROVEN = ["Install", "Create your company", "Try it with demo data", "Back up and restore", "Reset a password"];
+const PROVEN = ["Install", "Create your company", "Try it with demo data", "Notifications", "Back up and restore", "Reset a password"];
 /** Commands the smoke test cannot run: it starts inside a checkout, so it never fetches one. */
 const NOT_RUN = new Set(["git clone https://github.com/Titonu/ozeno.git", "cd ozeno"]);
 
