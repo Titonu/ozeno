@@ -19,7 +19,7 @@ const none = () => undefined;
 describe("I-UI-13: the menu", () => {
   it("has the three groups in order, each page in one of them", () => {
     expect(GROUPS.map((group) => group.id)).toEqual(["work", "setup", "people"]);
-    expect(labels(menu(ROLES.owner!))).toEqual(["Today", "Approvals", "Accounting", "Sales", "Inventory", "Purchasing", "Contacts", "Settings", "Agents", "Members"]);
+    expect(labels(menu(ROLES.owner!))).toEqual(["Today", "Approvals", "Accounting", "Sales", "Inventory", "Purchasing", "Contacts", "Reports", "Settings", "Agents", "Members"]);
     expect(WORKSPACES.filter((page) => page.group === "setup").map((page) => page.label)).toEqual(["Settings"]);
     expect(WORKSPACES.filter((page) => page.group === "people").map((page) => page.label)).toEqual(["Agents", "Members"]);
   });

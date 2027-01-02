@@ -36,6 +36,7 @@ import { acceptAsNewUser, acceptAsSignedIn, changeOwnPassword, createInvitation,
 import { proposalEngine, runAction } from "./actions.js";
 import { AGENT_PERMISSIONS, agentByToken, createAgent, listAgents, revokeAgent, type AgentIdentity } from "./agents.js";
 import { BRIEF_PERMISSIONS, briefQuery, readBrief } from "./brief.js";
+import { ANY_REPORT, reportQuestion, runReport } from "./reports.js";
 import { savePurchasingSettings } from "./commands.js";
 import { DASHBOARD_READ_PERMISSIONS, readDashboard } from "./dashboard.js";
 import { answerMcp, SERVER_VERSION, submission } from "./mcp.js";
@@ -580,6 +581,14 @@ export function createOzenoApp(options: OzenoAppOptions): { readonly app: Hono<{
       return failed(c, err);
     }
   });
+
+  /** One question from fixed lists. It changes nothing; it is a POST because a question does not fit in an address. */
+  app.post("/api/v1/reports", (c) =>
+    inCompany(c, async (ctx) => {
+      const question = reportQuestion.parse(await readBody(c));
+      return c.json(toJsonSafe(await authorizedRead(pool, ctx, ANY_REPORT, "any", (db) => runReport(db, ctx, question))));
+    }),
+  );
 
   /** What the warehouse still has to send, without prices. */
   app.get("/api/v1/deliveries", async (c) => {

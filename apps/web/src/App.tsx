@@ -26,6 +26,7 @@ import { LinkPage, readLink } from "./screens/LinkPage";
 import { Login } from "./screens/Login";
 import { Members } from "./screens/Members";
 import { Purchasing } from "./screens/Purchasing";
+import { Reports } from "./screens/Reports";
 import { Sales } from "./screens/Sales";
 import { Settings } from "./screens/Settings";
 import { Setup } from "./screens/Setup";
@@ -36,7 +37,7 @@ import { Button } from "./ui/Button";
 import { Notice } from "./ui/Notice";
 
 /** The screens that need only the company's data. The others load their own. */
-const SCREENS: Partial<Record<WorkspaceId, ComponentType<ScreenProps>>> = { accounting: Accounting, sales: Sales, inventory: Inventory, purchasing: Purchasing, contacts: Contacts, settings: Settings };
+const SCREENS: Partial<Record<WorkspaceId, ComponentType<ScreenProps>>> = { accounting: Accounting, sales: Sales, inventory: Inventory, purchasing: Purchasing, contacts: Contacts, reports: Reports, settings: Settings };
 
 const NO_PROPOSALS: ProposalsResponse = { proposals: [], more: false };
 

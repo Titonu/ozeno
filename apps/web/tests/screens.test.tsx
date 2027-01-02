@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { ApiError, withDefaults, type BriefDto, type FindingDto } from "../src/api";
+import { ApiError, withDefaults, type BriefDto, type FindingDto, type ReportDto } from "../src/api";
 import type { ReactElement } from "react";
 import { Accounting } from "../src/screens/Accounting";
 import { BillForm, EntryPage, InvoicePage, JournalForm } from "../src/screens/AccountingForms";
@@ -14,8 +14,9 @@ import { PurchaseOrderForm, PurchaseOrderPage } from "../src/screens/PurchaseFor
 import { Purchasing } from "../src/screens/Purchasing";
 import { DefaultAccountsForm, OpeningInvoiceForm, OpeningStockForm } from "../src/screens/OpeningForms";
 import { DealForm, SalesOrderForm, SalesOrderPage } from "../src/screens/SalesForms";
+import { Answer, periodWord, readyFor, ReportForm, Reports, titleOf, toQuestion } from "../src/screens/Reports";
 import { Sales } from "../src/screens/Sales";
-import { Settings } from "../src/screens/Settings";
+import { AccountForm, Settings } from "../src/screens/Settings";
 import { Setup } from "../src/screens/Setup";
 import { changedFields } from "../src/screens/shared";
 import { DeliveryForm, inStock, WriteOffForm } from "../src/screens/StockForms";
@@ -165,6 +166,9 @@ describe("Today", () => {
       expect(page).toContain(words);
     }
     expect(page.match(/Open (Accounting|Purchasing|Settings)<\/button>/g)).toHaveLength(7);
+    // I-PULSE-16: every finding has its own mark and word, and only the ledger's is the serious one.
+    const marks = [...page.matchAll(/<li><span class="oz-state oz-state--(\w+)"[^>]*>.*?<\/span>/g)].map(([mark, state]) => [state, mark.replace(/<[^>]*>/g, "")]);
+    expect(marks).toEqual([["stopped", "Stopped"], ...Array.from({ length: 6 }, () => ["attention", "Needs a look"])]);
     expect(page).not.toMatch(/party-7|acc-till|40001|[a-z]_[a-z]/);
   });
 
@@ -180,6 +184,11 @@ describe("Today", () => {
     expect(sales).toMatch(/<h1[^>]*>Today<\/h1>/);
     expect(sales).toContain("5.01");
     expect(sales).not.toMatch(/needs? a look|balance|Stock value|Cash|Revenue/);
+  });
+
+  it("says that payments were not checked while no account is marked", () => {
+    const page = today({ ...brief, findings: [], notChecked: [{ check: "payment_account_unmarked", reason: "Mark your bank and cash accounts in Settings" }] });
+    expect(page).toContain("Not checked: accounts used for payments. Mark your bank and cash accounts in Settings.");
   });
 
   it("links only to pages the reader may open", () => {
@@ -203,6 +212,86 @@ describe("Today", () => {
     expect(page).toContain("could not be loaded");
     expect(page).toMatch(/balance/);
     expect(page).not.toMatch(/needs? a look/);
+  });
+});
+
+describe("Reports", () => {
+  const contacts: ReportDto = {
+    rows: [
+      { keys: { partyId: "party-7", status: "partially_paid", period: "2026-01" }, names: { partyId: "Acme" }, values: { open_amount: usd("123456"), count: 1200 } },
+      { keys: { partyId: "party-8", status: "posted", period: "2026-02" }, names: { partyId: "Bolt" }, values: { open_amount: { minorUnits: "-500", currency: "EUR", scale: 2 }, count: 1 } },
+    ],
+    totals: [{ open_amount: { minorUnits: "-500", currency: "EUR", scale: 2 }, count: 1 }, { open_amount: usd("999999"), count: 1300 }],
+    matched: 240,
+    truncated: true,
+  };
+  const question = { dataset: "invoices", dimensions: ["partyId", "status"], measures: ["open_amount", "count"], filters: [], timeGrain: "month", limit: 100 } as const;
+  const none = () => undefined;
+
+  it("I-PULSE-16: shows names, words and written amounts, never an id or a smallest-unit amount", () => {
+    const page = html(<Answer question={question} report={contacts} currency="USD" onMore={none} />);
+    for (const words of ["January 2026", "Acme", "Partly paid", "1,234.56", "1,200", "Unpaid, USD", "-EUR 5.00; USD 9,999.99", "EUR 1; USD 1,300"]) {
+      expect(page).toContain(words);
+    }
+    expect(page).not.toMatch(/party-\d|123456|999999|2026-01|[a-z]_[a-z]|oz-state--|--posted|--proposed/);
+  });
+
+  it("says when the list is cut short, and offers the rest", () => {
+    const cut = html(<Answer question={question} report={contacts} currency="USD" onMore={none} />);
+    expect(cut).toContain("Showing 2 of 240 rows. The totals cover all of them.");
+    expect(cut).toContain("Show up to 1,000");
+    expect(html(<Answer question={{ ...question, limit: 1000 }} report={contacts} currency="USD" onMore={none} />)).not.toContain("Show up to");
+    expect(html(<Answer question={question} report={{ rows: [], totals: [], matched: 0, truncated: false }} currency="USD" onMore={none} />)).toContain("Nothing matches");
+  });
+
+  it("offers only what the reader may ask, and opens on the first of it", () => {
+    const asked = (...permissions: string[]) => readyFor(only(...permissions)).map(({ choices }) => choices.about);
+    expect(asked("crm:read")).toEqual(["opportunities"]);
+    expect(new Set(asked("accounting:read"))).toEqual(new Set(["invoices", "ledger_lines"]));
+    expect(new Set(asked("accounting:read", "purchase:read", "inventory:read", "crm:read")).size).toBe(5);
+    const sales = html(<Reports {...props} can={only("crm:read")} />);
+    expect(sales).toContain("Deals by stage");
+    expect(sales).not.toMatch(/Ledger|Invoices|Stock value|Purchase orders/);
+    expect(html(<Reports {...props} can={only("accounting:read")} />)).toContain("Sales by month");
+  });
+
+  it("asks exactly what the form says", () => {
+    const ready = readyFor(() => true).find(({ label }) => label === "Who owes you most")!.choices;
+    expect(toQuestion({ ...ready, from: "2026-01-01" })).toEqual({
+      dataset: "invoices",
+      dimensions: ["partyId"],
+      measures: ["open_amount", "count"],
+      filters: [
+        { field: "direction", op: "in", values: ["customer_invoice"] },
+        { field: "status", op: "in", values: ["posted", "partially_paid"] },
+        { field: "issueDate", op: "between", from: "2026-01-01" },
+      ],
+      orderBy: { field: "open_amount", direction: "desc" },
+      limit: 100,
+    });
+    const form = html(<ReportForm can={() => true} value={{ ...ready, from: "2026-02-01", to: "2026-01-01" }} busy={false} onChange={none} onAsk={none} />);
+    expect(form).toMatch(/<option value="Not fully paid" selected="">/);
+    expect(form).toContain("This is before the first day");
+  });
+
+  it("says above the answer what was asked", () => {
+    const titles = readyFor(() => true).map(({ choices }) => titleOf(toQuestion(choices)));
+    expect(titles).toEqual([
+      "Invoices to customers, by month",
+      "Invoices to customers, not fully paid, by contact",
+      "Bills from suppliers, not fully paid, by contact",
+      "Ledger, expense, by account",
+      "Deals, by stage",
+      "Purchase orders, by supplier",
+      "Stock value, by product",
+    ]);
+    const ready = readyFor(() => true)[2]!.choices;
+    expect(titleOf(toQuestion({ ...ready, grain: "month", from: "2026-01-01", to: "2026-03-31" }))).toBe("Bills from suppliers, not fully paid, issue date from 2026-01-01 to 2026-03-31, by month and contact");
+    expect(html(<Answer question={toQuestion(ready)} report={contacts} currency="USD" onMore={none} />)).toMatch(/<h2[^>]*>Bills from suppliers, not fully paid, by contact<\/h2>/);
+  });
+
+  it("names periods as people do", () => {
+    expect(["2026-03-09", "2026-03", "2026-Q2", "2026", "(none)"].map(periodWord)).toEqual(["2026-03-09", "March 2026", "Q2 2026", "2026", "No date"]);
   });
 });
 
@@ -251,6 +340,17 @@ const sale = {
 };
 const all = () => true;
 const close = () => undefined;
+
+it("an account can be marked as bank or cash, but not receivables or an expense, and the list shows it", () => {
+  const form = (id: string) => html(<AccountForm account={books.accounts.find((account) => account.id === id)!} data={books} onSaved={props.onSaved} onClose={close} />);
+  expect(form("acc-bank")).toMatch(/Bank or cash<\/label><select[^>]*>.*?Yes/);
+  for (const id of ["acc-ar", "acc-1"]) {
+    expect(form(id)).not.toContain("Bank or cash");
+  }
+  const list = (isCash: boolean) => html(<Settings {...props} data={{ ...books, accounts: [{ ...books.accounts[1]!, isCash }] }} can={all} />);
+  expect(list(true)).toMatch(/Bank or cash<\/th>.*<td>Yes<\/td>/);
+  expect(list(false)).not.toContain("<td>Yes</td>");
+});
 
 describe("one sales order", () => {
   const page = (status: string, can: (permission: string) => boolean = all) => html(<SalesOrderPage {...props} data={books} can={can} order={{ ...sale, status }} onClose={close} />);
@@ -401,6 +501,7 @@ describe("buttons (specs/zenui-v2-1.spec.md, section 3)", () => {
     Inventory: html(<Inventory {...props} data={full} can={can} />),
     Purchasing: html(<Purchasing {...props} data={full} can={can} />),
     Contacts: html(<Contacts {...props} data={full} can={can} />),
+    Reports: html(<Reports {...props} data={full} can={can} />),
     Settings: html(<Settings {...props} data={full} can={can} />),
     Setup: html(<Setup can={can} onSaved={props.onSaved} />),
     Agents: html(<Agents onError={close} onDone={close} />),

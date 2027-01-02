@@ -81,6 +81,9 @@ describe("who sees what", () => {
     const today = `?today=${dayFromNow(0)}`;
     expect((await call(app, `/api/v1/brief${today}`, { ...HQ })).status).toBe(401);
     expect((await call(app, `/api/v1/brief${today}`, { cookie: foreignCookie, ...HQ })).status).toBe(403);
+    const agent = await call(app, "/api/v1/agents", { method: "POST", body: { name: "Not here", permissions: AGENT_PERMISSIONS }, cookie: cookies["owner"], ...HQ });
+    const { token } = (await agent.json()) as { token: string };
+    expect((await app.request(`/api/v1/brief${today}`, { headers: { authorization: `Bearer ${token}` } })).status).toBe(403);
     const other = await call(app, `/api/v1/brief${today}`, { cookie: foreignCookie, ...OTHER });
     expect(((await other.json()) as Brief).figures).toMatchObject({ cash: { unknown: expect.any(String) as unknown }, openPurchaseOrders: 0 });
   });
@@ -163,7 +166,8 @@ describe("bank or cash", () => {
 
   it("unknown cash is never zero", async () => {
     await act("accounting.account.update", { accountId: "1010-cash", isCash: false });
-    const { figures, findings } = await briefFor("owner");
+    const { figures, findings, notChecked } = await briefFor("owner");
+    expect(notChecked).toContainEqual({ check: "payment_account_unmarked", reason: "Mark your bank and cash accounts in Settings" });
     expect(figures).toMatchObject({ cash: { unknown: "Mark your bank and cash accounts in Settings" }, cashAfterSettling: { unknown: expect.any(String) as unknown } });
     expect(findings.map(({ check }) => check)).not.toContain("payment_account_unmarked");
   });

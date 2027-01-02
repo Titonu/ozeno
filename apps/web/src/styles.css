@@ -953,6 +953,14 @@ select {
   align-self: center;
 }
 
+/* What a report is about, side by side where there is room */
+.oz-report-choices {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 200px), 1fr));
+  align-items: start;
+  gap: var(--oz-space-4);
+}
+
 /* Options that can be chosen together */
 .oz-checks {
   display: grid;

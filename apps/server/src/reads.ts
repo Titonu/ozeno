@@ -26,6 +26,7 @@ import { isMatchedBill, loadListedPurchaseOrder, pagePurchaseOrders, type Listed
 import type { AgentIdentity } from "./agents.js";
 import { BRIEF_PERMISSIONS, readBrief, serverToday } from "./brief.js";
 import { dateOf, idOf, text } from "./inputs.js";
+import { ANY_REPORT, reportQuestion, runReport } from "./reports.js";
 
 export interface ReadTool<I = never> {
   readonly name: string;
@@ -138,11 +139,30 @@ export const READS: readonly ReadTool[] = [
     description: [
       "Gives how the company is doing today: its main figures, and findings, which are what needs a look. Start here for a question about the business as a whole.",
       "revenue, costOfGoodsSold and grossMargin cover the last 30 days (now) and the 30 before (before). cash, customersOwe, suppliersAreOwed and goodsNotBilled are balances today. cashAfterSettling is cash once everyone has paid. openDeals is weighted by the chance to win.",
+      "state stopped means the books are wrong: tell the user first, and do not rely on the other figures. attention means a person should look.",
+      "ledger_unbalanced: debits and credits differ. customers_late and suppliers_late: unpaid past the due date, with the days of the oldest. one_customer_owes_most: over 40% of what customers owe. margin_fell: by 5 points or more. purchase_prices_drifted: bills differ from standard cost by over 2% of cost of goods sold. payment_account_unmarked: a payment used an account not marked as bank or cash, so cash leaves it out.",
       "Shares and margins are in basis points: 2500 is 25%. A figure with unknown says why there is none; never call it zero. A figure that is not there needs a permission you do not have. notChecked lists the checks that could not run.",
     ].join(" "),
     permissions: BRIEF_PERMISSIONS,
     input: z.object({}).strict(),
     run: async (db, { context }) => withMoney(await readBrief(db, context, serverToday())),
+  }),
+  tool({
+    name: "pulse.report.run",
+    title: "Run a report",
+    description: [
+      "Adds up records and answers one question, such as who owes the most or sales by month. Use it instead of adding up lists yourself.",
+      "Each dataset has its own fields.",
+      "invoices (customer invoices and supplier bills): group by direction, status, partyId; show grand_total (with tax), amount_paid, open_amount (still unpaid), count; date issueDate. direction is customer_invoice or vendor_bill; status is posted, partially_paid, paid, draft or voided.",
+      "ledger_lines: group by accountId, accountType; show debit, credit, net (debit less credit, so revenue is negative), line_count; date entryDate.",
+      "opportunities (deals): group by stageId, stageCategory (open, won, lost), partyId; show expected_revenue, weighted_revenue (by the chance to win, open deals only), count; date expectedCloseDate.",
+      "purchase_orders: group by vendorPartyId, status; show grand_total (with tax), count; date orderDate.",
+      "inventory_valuation (stock value now): group by productId; show value, layer_count; date receivedDate. A first-in-first-out product has one layer for each receipt still in stock. A product at average or standard cost has one layer in all, dated at its last receipt, so do not use its date as the age of its stock.",
+      "Drafts, voided invoices and cancelled orders are left out unless a filter names status. Rows carry names next to ids. totals covers every row that matched, one for each currency, also when truncated is true. Never add up amounts in different currencies.",
+    ].join(" "),
+    permissions: ANY_REPORT,
+    input: reportQuestion,
+    run: async (db, { context }, question) => withMoney(await runReport(db, context, question)),
   }),
   tool({
     name: "contact.list",

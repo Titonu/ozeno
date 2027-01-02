@@ -151,8 +151,9 @@ function check(ledger: LedgerTotals): Pick<DailyBrief, "findings" | "notChecked"
       findings.push({ check: "purchase_prices_drifted", state: "attention", variance, costOfGoodsSold: sold });
     }
   }
-  // Without any marked account there is no cash figure that could be wrong.
-  if (ledger.cash !== undefined) {
+  if (ledger.cash === undefined) {
+    notChecked.push({ check: "payment_account_unmarked", reason: NO_CASH_ACCOUNT.unknown });
+  } else {
     for (const account of ledger.unmarkedPaymentAccounts) {
       findings.push({ check: "payment_account_unmarked", state: "attention", account });
     }
