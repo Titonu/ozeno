@@ -97,3 +97,18 @@ export function hasNumber(column: AnyPgColumn, text: string | undefined): SQL | 
 export function betweenDays(column: AnyPgColumn, from: string | undefined, to: string | undefined): SQL | undefined {
   return and(from === undefined ? undefined : sql`${column} >= ${from}::date`, to === undefined ? undefined : sql`${column} <= ${to}::date`);
 }
+
+/** The rows under each key, in the order they came. */
+export function groupRows<T>(rows: readonly T[], keyOf: (row: T) => string): ReadonlyMap<string, readonly T[]> {
+  const groups = new Map<string, T[]>();
+  for (const row of rows) {
+    const key = keyOf(row);
+    const group = groups.get(key);
+    if (group === undefined) {
+      groups.set(key, [row]);
+    } else {
+      group.push(row);
+    }
+  }
+  return groups;
+}

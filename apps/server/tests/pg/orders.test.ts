@@ -638,7 +638,9 @@ describe("I-SET-10: what the warehouse sees", () => {
     expect((await it.dashboard("warehouse")).deliveries).toEqual([line]);
     const written = await it.ok("inventory.stock.write_off", { productId: it.product, quantity: "1", writeOffDate: "2026-07-12", reason: "Broken" }, "warehouse");
     for (const answer of [delivered, body, written, await it.dashboard("warehouse")]) {
-      expect(JSON.stringify(answer)).not.toMatch(/8888|7777|88\.88|77\.77|51234|76851|minorUnits|entryId/);
+      // A random id can hold the same digits as a price.
+      const text = JSON.stringify(answer).replaceAll(/[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}/g, "an id");
+      expect(text).not.toMatch(/8888|7777|88\.88|77\.77|51234|76851|minorUnits|entryId/);
     }
     expect(delivered).not.toHaveProperty("entry");
     expect((await list("accountant")).status).toBe(200);
