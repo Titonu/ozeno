@@ -173,6 +173,10 @@ ozeno.example.com {
 
 Reload Caddy and open `https://ozeno.example.com`.
 
+Once `OZENO_PUBLIC_ORIGIN` is set, Ozeno answers only under that name and on the machine itself, and refuses any other. That stops a web page elsewhere from reaching your install under a name of its own. Without it Ozeno answers under every name, and its log says so when it starts. If an agent on the same Docker network calls Ozeno by another name, such as `http://ozeno:4000/mcp`, add that name: `OZENO_ALLOWED_HOSTS=ozeno`. Separate several names with commas.
+
+With an `https` address, Ozeno also tells browsers to use only HTTPS for that name for a year. Be sure HTTPS works before you set it.
+
 Ozeno refuses sign-ins from an address after 50 failed ones in 15 minutes. Behind Docker or a proxy, every visitor seems to come from one private address, so **without the `OZENO_TRUSTED_PROXIES` line that limit is off**, and the app's log says so when it starts. Set it to the number of proxies in front, and never higher: with a higher number, a visitor can make up an address.
 
 Without the `OZENO_PORT` line, port `4000` stays open to the network over plain HTTP, and Docker publishes ports in a way that many host firewalls do not block.
@@ -210,13 +214,17 @@ The `migrate` step runs again and updates the tables before the new app starts. 
 
 Everything Ozeno knows, including the ledger and its audit log, lives in one Docker volume, `ozeno_pg17_data`. If that volume is lost and you have no backup, the books are gone.
 
-Back up to a file on the host:
+First write down where the audit log of each company stands, then back up, both to files on the host:
 
 ```sh
+docker compose run --rm -T migrate ./apps/server/node_modules/.bin/tsx apps/server/src/admin.ts \
+  audit-head > ozeno-audit-head.jsonl
 docker compose exec -T postgres pg_dump -U ozeno -d ozeno --format=custom > ozeno-backup.dump
 ```
 
-Keep the file somewhere other than this machine. It contains all company data and the password digests.
+Keep both files somewhere other than this machine. The backup contains all company data and the password digests.
+
+`ozeno-audit-head.jsonl` has one line for each company: the number, the time and the fingerprint of its latest event. Ozeno can tell by itself when one event was changed. Somebody with the database password could write the whole log again so that it fits together, or cut off its end, and only a file they could not reach shows that. So keep it where the people who run the database cannot change it, and keep the old ones.
 
 To restore, start from a working install of the same version the backup came from. This can be a new machine: follow [Install](#install) there, with any passwords in `.env`. You do not need to create a company. The restore replaces everything that install holds.
 
@@ -229,9 +237,18 @@ docker compose exec -T postgres pg_restore -U ozeno -d ozeno --exit-on-error < o
 docker compose up -d
 ```
 
+A restored database has no statistics, and without them PostgreSQL plans large lists badly. The last command takes care of it: every start refreshes them before the app comes up.
+
 Sign in with the email and password from the time of the backup. Your companies, their records and the audit log are as they were.
 
-A restored database has no statistics, and without them PostgreSQL plans large lists badly. The last command takes care of it: every start refreshes them before the app comes up.
+Check the audit log from its first event to its last, and compare it with the file you kept:
+
+```sh
+docker compose run --rm -T migrate ./apps/server/node_modules/.bin/tsx apps/server/src/admin.ts \
+  verify-audit --expect - < ozeno-audit-head.jsonl
+```
+
+It prints one line for each company, and stops with an error at the first event that was changed, removed or rewritten. You can run it at any time, also against older files, and without `--expect - < ozeno-audit-head.jsonl` to check only that the log fits together.
 
 ## Reset a password
 
@@ -296,5 +313,9 @@ docker compose run --rm migrate ./apps/server/node_modules/.bin/tsx apps/server/
 `--email` shows one person. `refusal-counts` in place of `security-events --limit 50` shows refused attempts by callers Ozeno does not know: how many, in which hour and from which address.
 
 These events hold people's email and network addresses. They are kept for at least 400 days, and nothing in Ozeno can change them or remove them earlier. To remove the older ones, run the same command with `prune-events`, for example once a month.
+
+**Every page says "Ozeno does not answer under this address".** `OZENO_PUBLIC_ORIGIN` names another address than the one you open. Set it in `.env` to the exact address, then run `docker compose up -d`. The app's log shows the name that was refused. `OZENO_ALLOWED_HOSTS` does not help here: it is for agents and other callers without a browser, and people can sign in only at the public address.
+
+**The app stops at once, and its log names `OZENO_PUBLIC_ORIGIN` or `OZENO_ALLOWED_HOSTS`.** The first must be an address with nothing after it, such as `https://ozeno.example.com`. The second holds names only, without `https://`.
 
 **Port `4000` is taken.** Add `OZENO_PORT=4100` to `.env`, or any free port, run `docker compose up -d`, and open that port instead.

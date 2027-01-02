@@ -58,7 +58,10 @@ services:
       STATIC_DIR: /app/apps/web/dist
       # Application login: row-level security applies; the API refuses a superuser or BYPASSRLS role.
       DATABASE_URL: postgresql://ozeno_app:${OZENO_APP_PASSWORD:?set OZENO_APP_PASSWORD in .env}@postgres:5432/ozeno
-      OZENO_PUBLIC_ORIGIN: ${OZENO_PUBLIC_ORIGIN:-http://localhost:4000}
+      # The address people open. Set, requests for other host names are refused. Unset, the app warns when it starts.
+      OZENO_PUBLIC_ORIGIN: ${OZENO_PUBLIC_ORIGIN:-}
+      # Further host names, e.g. for an agent on the same Docker network. Only used with OZENO_PUBLIC_ORIGIN.
+      OZENO_ALLOWED_HOSTS: ${OZENO_ALLOWED_HOSTS:-}
       # How many proxies in front may be believed about a visitor's address. 0: none.
       OZENO_TRUSTED_PROXIES: ${OZENO_TRUSTED_PROXIES:-0}
       # Secure cookies are the default. Set to "true" only for plain-HTTP local use.

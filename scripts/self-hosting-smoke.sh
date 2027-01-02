@@ -32,7 +32,7 @@ cleanup() {
     docker compose logs --no-color --tail 40 ozeno migrate 2>/dev/null || true
   fi
   docker compose down --volumes --remove-orphans >/dev/null 2>&1 || true
-  rm -f .env ozeno-backup.dump
+  rm -f .env ozeno-backup.dump ozeno-audit-head.jsonl
   rm -rf "$WORK"
   exit "$status"
 }
@@ -106,6 +106,9 @@ printf '%s\n' "$OWNER_PASSWORD" | docker compose run --rm migrate ./apps/server/
 step "4. Sign in as the owner"
 sign_in
 
+code="$(curl --silent --output /dev/null --write-out '%{http_code}' --header "Host: elsewhere.example" "${BASE}/")"
+[ "$code" = "421" ] || fail "A request for another host name was answered (status ${code})."
+
 step "5. Set up the company"
 MONTH="$(date -u +%Y-%m)"
 api POST /api/v1/actions/company.setup "$(jq -n --arg month "$MONTH" '{firstMonth: $month, warehouseCode: "MAIN", warehouseName: "Main warehouse"}')" >/dev/null
@@ -137,7 +140,10 @@ post_journal() {
 }
 post_journal "Owner's first deposit"
 
-step "7. Back up the database"
+step "7. Keep the heads of the audit log, and back up the database"
+docker compose run --rm -T migrate ./apps/server/node_modules/.bin/tsx apps/server/src/admin.ts \
+  audit-head > ozeno-audit-head.jsonl
+[ -s ozeno-audit-head.jsonl ] || fail "The file with the heads of the audit log is empty."
 docker compose exec -T postgres pg_dump -U ozeno -d ozeno --format=custom > ozeno-backup.dump
 [ -s ozeno-backup.dump ] || fail "The backup file is empty."
 
@@ -169,6 +175,16 @@ read_company
 jq -e '.role == "owner" and (.accounts | length) >= 14' "${WORK}/workspace" >/dev/null \
   || fail "After the restore, the workspace does not show the same company."
 [ "$(log_length "After the restore, the audit log does not verify.")" -eq "$EVENTS_KEPT" ] || fail "After the restore, the audit log has a different length."
+again="$(docker compose run --rm -T migrate ./apps/server/node_modules/.bin/tsx apps/server/src/admin.ts \
+  audit-head)"
+[ "$again" = "$(cat ozeno-audit-head.jsonl)" ] || fail "After the restore, the heads of the audit log are not the ones that were kept."
+kept="$(docker compose run --rm -T migrate ./apps/server/node_modules/.bin/tsx apps/server/src/admin.ts \
+  verify-audit --expect - < ozeno-audit-head.jsonl)"
+[[ "$kept" == *"main/hq: "*" is the one in the kept file"* ]] || fail "After the restore, the audit log was not compared with the heads that were kept."
+# The last character of each fingerprint is changed, so the file is still one that can be read.
+refused="$(sed -e 's/0","at"/X","at"/' -e 's/[1-9a-f]","at"/0","at"/' -e 's/X","at"/1","at"/' ozeno-audit-head.jsonl | docker compose run --rm -T migrate ./apps/server/node_modules/.bin/tsx apps/server/src/admin.ts \
+  verify-audit --expect - 2>&1)" && fail "verify-audit accepted heads that are not those of this log."
+[[ "$refused" == *"is not the one in the kept file"* ]] || fail "verify-audit failed for another reason: ${refused}"
 post_journal "Entry posted after the restore"
 read_company
 [ "$(log_length "The audit chain is broken by a posting after the restore.")" -gt "$EVENTS_KEPT" ] || fail "The posting after the restore is not in the audit log."

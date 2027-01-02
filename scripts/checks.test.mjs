@@ -1,5 +1,6 @@
 // Run: node --test scripts/checks.test.mjs
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { provenInvariants, registerProblems } from "./check-assurance.mjs";
 import { EXEMPT, specProblems } from "./check-specs.mjs";
@@ -88,4 +89,11 @@ test("an ignore entry needs a reason and a date that has not passed", () => {
   assert.equal(on({ ...ignore, reason: "" }), 1);
   assert.equal(on({ ...ignore, id: "tar" }), 1);
   assert.equal(ignoreProblems({}, "2027-01-31").length, 1);
+});
+
+test("the Compose file gives the public address no default, so the server can warn that nobody set it", () => {
+  const compose = readFileSync(new URL("../docker-compose.yml", import.meta.url), "utf8");
+  for (const name of ["OZENO_PUBLIC_ORIGIN", "OZENO_ALLOWED_HOSTS"]) {
+    assert.match(compose, new RegExp(`^ +${name}: \\$\\{${name}:-\\}$`, "m"));
+  }
 });

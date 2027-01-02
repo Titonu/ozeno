@@ -61,13 +61,13 @@ The page has these sections, in this order.
 | Sign in and set up | Open the app, sign in, and complete company setup: first month of the fiscal year, and the warehouse. What setup creates. |
 | Try it with demo data | The optional `admin create-demo` command, which creates the demo company beside the reader's own, in rupiah, with one account for each role. Its records cannot be deleted afterwards. The main path does not load it. |
 | Invite people | Owners invite members with one-time links that they send themselves. There is no email delivery. The five roles, one line each. |
-| Put it behind HTTPS | Why: session cookies are `Secure`, and browsers keep them only over HTTPS. Set `OZENO_PUBLIC_ORIGIN` to the public address, and `OZENO_TRUSTED_PROXIES` to `1` so that sign-in limits count each visitor and not the proxy. Run a reverse proxy on the host that forwards to port `4000`. The guide names what the proxy must do, and gives one worked example: Caddy installed on the host, with its full config. Caddy is not added to the compose file. |
+| Put it behind HTTPS | Why: session cookies are `Secure`, and browsers keep them only over HTTPS. Set `OZENO_PUBLIC_ORIGIN` to the public address, which has no default and after which other host names are refused, `OZENO_ALLOWED_HOSTS` for further names, and `OZENO_TRUSTED_PROXIES` to `1` so that sign-in limits count each visitor and not the proxy. Run a reverse proxy on the host that forwards to port `4000`. The guide names what the proxy must do, and gives one worked example: Caddy installed on the host, with its full config. Caddy is not added to the compose file. |
 | Plain HTTP on your own machine | `OZENO_INSECURE_COOKIES=true`, that Safari needs it even on `localhost`, and never to use it on a network. |
 | Update | Pull, then `docker compose up -d --build`. Migrations run before the API starts. Back up first. |
-| Back up and restore | `pg_dump` from the `postgres` container to a file on the host, and how to restore it into an install whose database is empty. That the ledger and audit log live only in the `ozeno_pg17_data` volume. Only a restore that the smoke test proves is written down. |
+| Back up and restore | `pg_dump` from the `postgres` container to a file on the host, and how to restore it into an install whose database is empty. That the ledger and audit log live only in the `ozeno_pg17_data` volume. Only a restore that the smoke test proves is written down. `audit-head` is kept with each backup, and `verify-audit` compares the log with it after a restore. |
 | Reset a password | `admin reset-password`, and the reset link an owner can create from the Members panel. |
 | Stop or remove | Stop the containers. Remove them and keep the data. Remove the data too, with a warning that this deletes the books. |
-| When something goes wrong | The API refuses to start: schema missing or behind, or `DATABASE_URL` logs in as a superuser. Sign-in does not stick: cookies over plain HTTP. Port `4000` is taken: `OZENO_PORT`. Where the logs are. |
+| When something goes wrong | The API refuses to start: schema missing or behind, or `DATABASE_URL` logs in as a superuser. Sign-in does not stick: cookies over plain HTTP. Port `4000` is taken: `OZENO_PORT`. The address is refused: `OZENO_PUBLIC_ORIGIN`. Where the logs are. |
 
 Each section that names a limit links to the part of [ARCHITECTURE](../docs/ARCHITECTURE.md) that records it.
 
@@ -81,10 +81,10 @@ A script in the repository follows the guide's Docker path on a clean checkout. 
 4. Sign in over HTTP as that owner and expect a session.
 5. Run `company.setup` through `POST /api/v1/actions/company.setup` and expect success.
 6. Read the dashboard and expect the new company's data.
-7. Dump the database with the guide's backup command and expect a file that is not empty.
+7. Write down the heads of the audit log with the guide's command, dump the database with its backup command, and expect files that are not empty.
 8. `docker compose down`, keeping the volume, then `up` again, and expect the same sign-in to work.
 9. Remove the volume, start again, and restore the dump with the guide's restore command.
-10. Expect the same sign-in to work, the dashboard to show the same company, the audit hash chain to verify, and a new action to post.
+10. Expect the same sign-in to work, the dashboard to show the same company, the audit hash chain to verify, also against the heads kept with the backup, `audit-head` to print those same heads, and a new action to post.
 11. Record the idle memory of both containers and the size of the volume, for the figure in "What you need".
 
 **Restore is a blocker.** If steps 9 and 10 cannot be made to pass without changing the app, the slice stops and reports to the founder. The guide does not ship with a backup that nobody can restore.

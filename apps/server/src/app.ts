@@ -47,6 +47,8 @@ import { LISTS, readAuditLog, readProposalNames, readTrialBalance, readWorkspace
 import { answerMcp, SERVER_VERSION, submission } from "./mcp.js";
 import { InvalidTextError, mapDomainError } from "./errors.js";
 import { logFailure, type Log } from "./log.js";
+import { answerHeaders } from "./headers.js";
+import { hostRules, refusedHostLog } from "./hosts.js";
 import { assertNewPassword } from "./password.js";
 import { createDemoSite, type DemoSiteOptions } from "./site/routes.js";
 import { registerStaticRoutes } from "./static.js";
@@ -56,8 +58,13 @@ export interface OzenoAppOptions {
   readonly staticDir?: string;
   /** The one cross-origin caller allowed, with credentials (local web dev server). */
   readonly allowCorsOrigin?: string;
-  /** The public origin the app is served from, in addition to the request's own origin. */
+  /**
+   * The address people open (OZENO_PUBLIC_ORIGIN), as an origin. Set, other host names are refused. Left out, every
+   * name is answered and the request's own origin is believed.
+   */
   readonly publicOrigin?: string;
+  /** Host names answered besides the public one and the loopback names (OZENO_ALLOWED_HOSTS). */
+  readonly allowedHosts?: readonly string[];
   /** Defaults to true. False only for plain-HTTP local use (OZENO_INSECURE_COOKIES). */
   readonly secureCookies?: boolean;
   /** How many proxies in front may be believed about the caller's address (OZENO_TRUSTED_PROXIES). Defaults to 0. */
@@ -221,6 +228,9 @@ export function createOzenoApp(options: OzenoAppOptions): { readonly app: Hono<{
   const { pool } = options;
   const log: Log = options.log ?? console.error;
 
+  const hosts = hostRules(options.publicOrigin, options.allowedHosts);
+  const logRefusedHost = refusedHostLog(log);
+
   const callerFor = (c: AppContext): Caller => callerOf(c, options.trustedProxies ?? 0);
 
   /** Writes one security event. The answer stays what it was when that fails; the failure is logged. */
@@ -298,6 +308,18 @@ export function createOzenoApp(options: OzenoAppOptions): { readonly app: Hono<{
       await permissionRefused(c, refusal.permissions, refusal.route);
     }
     c.header("X-Request-Id", requestId);
+    for (const [name, value] of Object.entries(answerHeaders(c.req.path, options.publicOrigin))) {
+      c.header(name, value);
+    }
+  });
+  // Before anything reads the request. A page that points its own name at this server gets no answer.
+  app.use("*", async (c: AppContext, next) => {
+    const url = new URL(c.req.url);
+    if (hosts.answers(url)) {
+      return next();
+    }
+    logRefusedHost(url.hostname, c.get("requestId"));
+    return c.json({ error: "Ozeno does not answer under this address. Open the address it was set up with" }, 421);
   });
   if (site !== undefined) {
     app.use("*", site.guard);
@@ -330,9 +352,8 @@ export function createOzenoApp(options: OzenoAppOptions): { readonly app: Hono<{
     if (isAgent) {
       return isJsonContentType(c.req.header("content-type")) ? next() : c.json({ error: "Request content type refused" }, 403);
     }
-    const trustedOrigins = [new URL(c.req.url).origin, options.publicOrigin, options.allowCorsOrigin].filter(
-      (origin): origin is string => origin !== undefined,
-    );
+    const url = new URL(c.req.url);
+    const trustedOrigins = [...hosts.own(url), ...(options.allowCorsOrigin !== undefined && hosts.trustsCors(url) ? [options.allowCorsOrigin] : [])];
     const origin = c.req.header("origin");
     if (!isJsonContentType(c.req.header("content-type")) || origin === undefined || !trustedOrigins.includes(origin)) {
       return c.json({ error: "Request origin or content type refused" }, 403);
@@ -345,7 +366,7 @@ export function createOzenoApp(options: OzenoAppOptions): { readonly app: Hono<{
   app.all("/mcp", async (c: AppContext) => {
     try {
       const origin = c.req.header("origin");
-      if (origin !== undefined && origin !== new URL(c.req.url).origin && origin !== options.publicOrigin) {
+      if (origin !== undefined && !hosts.own(new URL(c.req.url)).includes(origin)) {
         return c.json({ error: "Request origin refused" }, 403);
       }
       const token = bearerToken(c);

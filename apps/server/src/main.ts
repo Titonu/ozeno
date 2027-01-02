@@ -1,7 +1,8 @@
 import process, { env } from "node:process";
-import { serve } from "@hono/node-server";
 import { pendingMigrations } from "@ozeno/kernel/db";
 import { createOzenoApp } from "./app.js";
+import { HostSettingError, parseAllowedHosts, parsePublicOrigin } from "./hosts.js";
+import { httpServer } from "./listen.js";
 import { bypassesRowSecurity, openPool } from "./pool.js";
 import { DemoSecretError, parseDemoSecret } from "./site/sandbox.js";
 
@@ -23,7 +24,6 @@ function fail(message: string): never {
 
 const port = parsePort(env["PORT"]);
 const databaseUrl = env["DATABASE_URL"]?.trim();
-const publicOrigin = env["OZENO_PUBLIC_ORIGIN"]?.trim();
 const secureCookies = env["OZENO_INSECURE_COOKIES"] !== "true";
 const staticDir = env["STATIC_DIR"]?.trim();
 const trustedProxies = env["OZENO_TRUSTED_PROXIES"]?.trim() || "0";
@@ -61,6 +61,18 @@ async function bootstrap(): Promise<void> {
     await pool.end();
     fail("OZENO_TRUSTED_PROXIES must be a number from 0 to 9: how many proxies in front may be believed about the caller's address");
   }
+  let publicOrigin: string | undefined;
+  let allowedHosts: readonly string[] = [];
+  try {
+    publicOrigin = parsePublicOrigin(env["OZENO_PUBLIC_ORIGIN"]);
+    allowedHosts = parseAllowedHosts(env["OZENO_ALLOWED_HOSTS"]);
+  } catch (error) {
+    await pool.end();
+    fail(error instanceof HostSettingError ? error.message : "OZENO_PUBLIC_ORIGIN or OZENO_ALLOWED_HOSTS could not be read");
+  }
+  if (publicOrigin === undefined) {
+    console.warn(`OZENO_PUBLIC_ORIGIN is not set: Ozeno answers under any host name${allowedHosts.length === 0 ? "" : ", and OZENO_ALLOWED_HOSTS has no effect"}. Set it to the address people open`);
+  }
   const proxies = Number.parseInt(trustedProxies, 10);
   if (proxies === 0) {
     console.log("OZENO_TRUSTED_PROXIES is 0: sign-ins that reach the server from a private address, as they do through Docker or a proxy, have no limit per address");
@@ -76,11 +88,11 @@ async function bootstrap(): Promise<void> {
     ...(demoSecret === undefined ? {} : { demo: { secret: demoSecret, trustedProxies: proxies } }),
     ...(staticDir && staticDir.length > 0 ? { staticDir } : {}),
     ...(allowCorsOrigin !== undefined ? { allowCorsOrigin } : {}),
-    ...(publicOrigin !== undefined && publicOrigin.length > 0 ? { publicOrigin } : {}),
+    ...(publicOrigin === undefined ? {} : { publicOrigin, allowedHosts }),
   });
 
-  const server = serve({ fetch: app.fetch, port }, (info) => {
-    console.log(`Ozeno API server listening on http://localhost:${info.port} (persistence: postgres)`);
+  const server = httpServer(app.fetch, publicOrigin).listen(port, () => {
+    console.log(`Ozeno API server listening on http://localhost:${port} (persistence: postgres)`);
   });
 
   const shutdown = async () => {
