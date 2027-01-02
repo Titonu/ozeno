@@ -13,8 +13,8 @@
 | Web app (`Vite` + `React 19`) | Built: setup, contacts, products, accounts, periods, deals, orders, deliveries, stock write-offs, bills, payments, journal entries, opening balances, approvals |
 | Demo seed | Built (`apps/server/src/seed.ts`) |
 | Typed RPC and OpenAPI (`oRPC`) | Planned |
-| MCP server at `/mcp`: one tool per action an agent may propose, and its own proposals | Built (`apps/server/src/mcp.ts`, `specs/mcp-server.spec.md`) |
-| MCP tools that read records, OAuth for AI apps | Planned |
+| MCP server at `/mcp`: paged reads, one tool per action an agent may propose, and its own proposals | Built (`apps/server/src/mcp.ts`, `apps/server/src/reads.ts`, `specs/mcp-server.spec.md`) |
+| OAuth for AI apps | Planned |
 | Background queues (`PgBoss` / `DBOS`) | Planned |
 | `pgvector`, `tsvector` search | Planned |
 | AI proposals: agent tokens, recorded previews, approval by re-running | Built (`0007_proposals.sql`, `packages/kernel/src/db/proposals.ts`, `apps/web/src/screens/Approvals.tsx`) |

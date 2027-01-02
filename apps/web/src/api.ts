@@ -284,7 +284,6 @@ export interface DashboardData {
   readonly purchaseOrders: readonly PurchaseOrderDto[];
   readonly auditChain: readonly AuditEventDto[];
   readonly auditChainValid: boolean;
-  readonly mcpToolCount: number;
 }
 
 export type Role = "owner" | "accountant" | "sales" | "warehouse" | "viewer";
@@ -378,17 +377,6 @@ export interface AgentDto {
   readonly createdAt: string;
   readonly expiresAt: string;
   readonly status: "active" | "expired" | "revoked";
-}
-
-export interface McpToolDto {
-  readonly name: string;
-  readonly resource: string;
-  readonly requiredAction: string;
-}
-
-export interface McpToolsResponse {
-  readonly count: number;
-  readonly tools: readonly McpToolDto[];
 }
 
 export class ApiError extends Error {
@@ -553,7 +541,7 @@ export function revokeAgent(id: string): Promise<unknown> {
 }
 
 /** Fills sections the server omitted for this role with empty values, so screens render uniformly. */
-export function withDefaults(raw: Partial<DashboardData> & Pick<DashboardData, "tenantId" | "companyId" | "currency" | "scale" | "mcpToolCount">): DashboardData {
+export function withDefaults(raw: Partial<DashboardData> & Pick<DashboardData, "tenantId" | "companyId" | "currency" | "scale">): DashboardData {
   return {
     role: "",
     needsSetup: false,
@@ -576,10 +564,6 @@ export function withDefaults(raw: Partial<DashboardData> & Pick<DashboardData, "
     auditChainValid: true,
     ...raw,
   };
-}
-
-export function fetchMcpTools(): Promise<McpToolsResponse> {
-  return apiRequest<McpToolsResponse>("/api/v1/mcp/tools");
 }
 
 /** Runs one action of the product. Its name and input are the same ones an agent proposes. */

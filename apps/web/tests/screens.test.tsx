@@ -5,7 +5,7 @@ import { withDefaults } from "../src/api";
 import type { ReactElement } from "react";
 import { Accounting } from "../src/screens/Accounting";
 import { BillForm, EntryPage, InvoicePage, JournalForm } from "../src/screens/AccountingForms";
-import { Agents } from "../src/screens/Agents";
+import { Agents, NewAgent } from "../src/screens/Agents";
 import { Contacts } from "../src/screens/Contacts";
 import { Inventory } from "../src/screens/Inventory";
 import { Login } from "../src/screens/Login";
@@ -28,7 +28,6 @@ const limited = withDefaults({
   companyId: "c",
   currency: "USD",
   scale: 2,
-  mcpToolCount: 0,
   inventory: { products: [{ id: "p", sku: "S-1", name: "Sensor", uom: "unit", costingMethod: "fifo", isActive: true }], locations: [] },
   parties: [{ id: "v", kind: "organization", name: "Apex Supply", isActive: true }],
   opportunities: [{ id: "o", partyId: "p", title: "Deal", stageId: "proposal", expectedRevenue: money, probabilityBps: 5000, probabilitySource: "manual" }],
@@ -321,7 +320,8 @@ describe("buttons (specs/zenui-v2-1.spec.md, section 3)", () => {
     Contacts: html(<Contacts {...props} data={full} can={can} />),
     Settings: html(<Settings {...props} data={full} can={can} />),
     Setup: html(<Setup can={can} onSaved={props.onSaved} />),
-    Agents: html(<Agents tools={[]} onError={close} onDone={close} />),
+    Agents: html(<Agents onError={close} onDone={close} />),
+    "a new agent": html(<NewAgent name="Helper" token="ozeno_agent_x" address="https://erp.example/mcp" onCopy={close} onClose={close} />),
     Members: html(<Members onError={close} onDone={close} />),
     "a draft sales order": html(<SalesOrderPage {...props} data={full} can={can} order={sale} onClose={close} />),
     "a confirmed sales order": html(<SalesOrderPage {...props} data={full} can={can} order={{ ...sale, status: "confirmed" }} onClose={close} />),

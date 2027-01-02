@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import fc from "fast-check";
 import {
-  compileZenblockMcpTools,
   createMoney,
   CurrencyMismatchError,
   registerParty,
@@ -492,16 +491,8 @@ describe("I-CRM-04: Zero-Drift Order-to-Invoice Bridge (@ozeno/accounting)", () 
   });
 });
 
-describe("I-CRM-06: Declarative MCP Zenblock Compilation", () => {
-  it("compiles CRM_SALES_ZENBLOCK into scoped MCP tools and rejects invalid payloads", () => {
-    const tools = compileZenblockMcpTools(CRM_SALES_ZENBLOCK);
-    expect(tools.map((t) => t.name)).toEqual([
-      "crm_sales.query",
-      "crm_sales.simulate",
-      "crm_sales.propose",
-      "crm_sales.audit",
-    ]);
-
+describe("I-CRM-06: Declarative Zenblock", () => {
+  it("CRM_SALES_ZENBLOCK rejects invalid payloads", () => {
     expect(
       CRM_SALES_ZENBLOCK.schema.safeParse({
         orderId: "so-1",

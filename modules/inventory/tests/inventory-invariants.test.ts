@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import fc from "fast-check";
 import {
-  compileZenblockMcpTools,
   createMoney,
   toDecimalString,
   type CurrencyCode,
@@ -15,7 +14,6 @@ import {
   computeOnHandQuantity,
   computeStockAvailability,
   InsufficientStockError,
-  INVENTORY_ZENBLOCK,
   LocationError,
   lookupProductByBarcode,
   postStockMoveWithValuation,
@@ -496,18 +494,6 @@ describe("I-INV-05: Serial/Lot Tracking & Closed Fiscal Period Lock", () => {
         },
       ),
     ).toThrow(PeriodClosedError);
-  });
-});
-
-describe("I-INV-06: MCP Zenblock", () => {
-  it("compiles inventory MCP tools", () => {
-    const tools = compileZenblockMcpTools(INVENTORY_ZENBLOCK);
-    expect(tools.map((t) => t.name)).toEqual([
-      "inventory.query",
-      "inventory.simulate",
-      "inventory.propose",
-      "inventory.audit",
-    ]);
   });
 });
 

@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import fc from "fast-check";
 import {
-  compileZenblockMcpTools,
   createMoney,
   CurrencyMismatchError,
   InvalidMoneyError,
@@ -475,15 +474,6 @@ describe("I-FX-06: Immutable Settlement Reversal, Period Locks & MCP Zenblock", 
     expect(tb.isBalanced).toBe(true);
     const fxGainBal = tb.accounts.find((a) => a.accountId === FX_ACCOUNTS.fxGainAccountId);
     expect(fxGainBal?.netDebitMinusCredit).toBe(0n);
-
-    // MCP Zenblock compilation
-    const tools = compileZenblockMcpTools(ACCOUNTING_FX_ZENBLOCK);
-    expect(tools.map((t) => t.name)).toEqual([
-      "accounting_fx.query",
-      "accounting_fx.simulate",
-      "accounting_fx.propose",
-      "accounting_fx.audit",
-    ]);
   });
 });
 

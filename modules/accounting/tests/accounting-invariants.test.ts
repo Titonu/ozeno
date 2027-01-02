@@ -1,5 +1,4 @@
 import {
-  compileZenblockMcpTools,
   createMoney,
   CurrencyMismatchError,
   isValidIsoCalendarDate,
@@ -7,7 +6,6 @@ import {
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import {
-  ACCOUNTING_INVOICE_ZENBLOCK,
   AccountError,
   applyPayment,
   computeInvoiceTotals,
@@ -431,16 +429,6 @@ describe("Ozeno Accounting Invariants (I-ACC-*)", () => {
     expect(() => computeTrialBalance([invEntry, eurEntry])).toThrow(
       CurrencyMismatchError,
     );
-  });
-
-  it("compiles scoped MCP tools via @ozeno/kernel", () => {
-    const tools = compileZenblockMcpTools(ACCOUNTING_INVOICE_ZENBLOCK);
-    expect(tools.map((t) => t.name).sort()).toEqual([
-      "accounting_invoice.audit",
-      "accounting_invoice.propose",
-      "accounting_invoice.query",
-      "accounting_invoice.simulate",
-    ]);
   });
 });
 

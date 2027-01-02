@@ -3,7 +3,6 @@ import type { GridDensity, ThemeMode } from "@ozeno/zenui";
 import {
   ApiError,
   fetchDashboard,
-  fetchMcpTools,
   fetchMe,
   fetchProposals,
   logout,
@@ -11,7 +10,6 @@ import {
   withDefaults,
   type DashboardData,
   type MeResponse,
-  type McpToolDto,
   type ProposalsResponse,
   type Scope,
 } from "./api";
@@ -49,7 +47,6 @@ export function App() {
   const [density, setDensity] = usePreference<GridDensity>("density");
   const [active, setActive] = useState<WorkspaceId>("today");
   const [data, setData] = useState<DashboardData | null>(null);
-  const [mcpTools, setMcpTools] = useState<readonly McpToolDto[]>([]);
   const [proposals, setProposals] = useState(NO_PROPOSALS);
   const [busy, setBusy] = useState(false);
   /** Changes on every click in the menu, so choosing a page again leaves an open form. */
@@ -124,12 +121,11 @@ export function App() {
     const load = latestLoad.current;
     setLoadFailed(false);
     try {
-      const [dash, mcp, proposed] = await Promise.all([fetchDashboard(), fetchMcpTools(), fetchProposals()]);
+      const [dash, proposed] = await Promise.all([fetchDashboard(), fetchProposals()]);
       if (load !== latestLoad.current) {
         return false;
       }
       setData(withDefaults(dash));
-      setMcpTools(mcp.tools);
       setProposals(proposed);
       setAccessDenied(false);
       return true;
@@ -342,7 +338,7 @@ export function App() {
                 Screen !== undefined && <Screen key={`${company}|${visit}`} data={data} {...screenProps} />
               )}
               {active === "approvals" && <Approvals key={company} data={data} list={proposals} onMessage={setMessage} onSaved={showSaved} onStale={refreshProposals} />}
-              {active === "agents" && <Agents key={company} tools={mcpTools} onError={showError} onDone={showDone} />}
+              {active === "agents" && <Agents key={company} onError={showError} onDone={showDone} />}
               {active === "members" && <Members key={company} onError={showError} onDone={showDone} />}
             </>
           ) : scope === undefined ? (

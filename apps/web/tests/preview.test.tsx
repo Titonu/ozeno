@@ -9,7 +9,6 @@ const data = withDefaults({
   companyId: "c",
   currency: "USD",
   scale: 2,
-  mcpToolCount: 0,
   accounts: [{ id: "1400", code: "1400", name: "Inventory Asset", type: "asset", isActive: true }],
 });
 const names = namesIn(data);

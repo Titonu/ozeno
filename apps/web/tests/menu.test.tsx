@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { GROUPS, Menu, WORKSPACES } from "../src/Menu";
-import { Agents } from "../src/screens/Agents";
+import { Agents, NewAgent } from "../src/screens/Agents";
 
 /** The fixed roles, as `packages/kernel/src/db/permissions.ts` lists them. */
 const ROLES: Readonly<Record<string, readonly string[]>> = {
@@ -51,11 +51,20 @@ describe("I-UI-14: agent tools", () => {
     expect(WORKSPACES.map((page) => page.id as string)).not.toContain("agent-tools");
   });
 
-  it("is a section of Agents, which only a role that manages members can open", () => {
-    const shown = renderToStaticMarkup(<Agents tools={[{ name: "crm_list_orders", resource: "crm", requiredAction: "read" }]} onError={none} onDone={none} />);
-    expect(shown).toMatch(/<h2[^>]*>What agents can do<\/h2>[\s\S]*crm_list_orders/);
+  it("are no list on Agents, which only a role that manages members can open", () => {
+    const shown = renderToStaticMarkup(<Agents onError={none} onDone={none} />);
+    expect(shown).not.toContain("What agents can do");
+    expect(shown).toContain("What an agent reads goes to the AI service it runs on.");
     for (const [role, permissions] of Object.entries(ROLES)) {
       expect(labels(menu(permissions)).includes("Agents"), role).toBe(permissions.includes("members:manage"));
     }
+  });
+
+  it("shows a new agent's address and an example that does not hold the token", () => {
+    const shown = renderToStaticMarkup(<NewAgent name="Helper" token="ozeno_agent_secret" address="https://erp.example/mcp" onCopy={none} onClose={none} />);
+    expect(shown).toContain('value="https://erp.example/mcp"');
+    const example = /<pre[^>]*>([\s\S]*)<\/pre>/.exec(shown)?.[1]?.replaceAll("&quot;", '"') ?? "";
+    expect(JSON.parse(example)).toEqual({ mcpServers: { ozeno: { type: "http", url: "https://erp.example/mcp", headers: { Authorization: "Bearer ${OZENO_AGENT_TOKEN}" } } } });
+    expect(shown.match(/ozeno_agent_secret/g)).toHaveLength(1);
   });
 });

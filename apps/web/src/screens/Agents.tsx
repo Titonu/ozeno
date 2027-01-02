@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
-import { createAgent, fetchAgents, revokeAgent, type AgentDto, type McpToolDto } from "../api";
+import { createAgent, fetchAgents, revokeAgent, type AgentDto } from "../api";
 import { ACTION_UNCERTAIN, errorText, UNREACHABLE } from "../errors";
 import { inWords } from "../status";
 import { Button } from "../ui/Button";
@@ -22,8 +22,54 @@ export const AGENT_PERMISSIONS: readonly (readonly [permission: string, label: s
 ];
 const LABELS = new Map(AGENT_PERMISSIONS);
 
+/** For an AI app's settings. It names a variable, so the token is not left in a file or a command history. */
+const connectionExample = (address: string): string =>
+  JSON.stringify({ mcpServers: { ozeno: { type: "http", url: address, headers: { Authorization: "Bearer ${OZENO_AGENT_TOKEN}" } } } }, null, 2);
+
+/** Shown once, right after an agent is created: its token, and how an AI app uses it. */
+export function NewAgent({
+  name,
+  token,
+  address,
+  onCopy,
+  onClose,
+}: {
+  readonly name: string;
+  readonly token: string;
+  readonly address: string;
+  readonly onCopy: (text: string, done: string) => void;
+  readonly onClose: () => void;
+}) {
+  return (
+    <div className="oz-link">
+      <Field label={`Token for ${name}, valid for 90 days`} help="Ozeno shows it only once. Keep it where you keep passwords.">
+        {(control) => <input {...control} className="oz-code" readOnly value={token} onFocus={(e) => e.target.select()} />}
+      </Field>
+      <div className="oz-actions">
+        <Button onClick={() => onCopy(token, "Token copied")}>Copy token</Button>
+      </div>
+      <Field label="Address for AI apps" help="For any app that connects over MCP and can send a header. It sends the token as a Bearer token.">
+        {(control) => <input {...control} className="oz-code" readOnly value={address} onFocus={(e) => e.target.select()} />}
+      </Field>
+      <div className="oz-actions">
+        <Button onClick={() => onCopy(address, "Address copied")}>Copy address</Button>
+      </div>
+      <p className="oz-muted">
+        In Claude Code, put the token in an environment variable named <code>OZENO_AGENT_TOKEN</code> and this in <code>.mcp.json</code>:
+      </p>
+      <pre className="oz-code oz-example" tabIndex={0} aria-label="Example settings">
+        {connectionExample(address)}
+      </pre>
+      <div className="oz-actions">
+        <Button onClick={() => onCopy(connectionExample(address), "Settings copied")}>Copy settings</Button>
+        <Button onClick={onClose}>Done</Button>
+      </div>
+    </div>
+  );
+}
+
 /** Owner-only: the agents that may propose changes in this company, and their one-time tokens. */
-export function Agents({ tools, onError, onDone }: { readonly tools: readonly McpToolDto[]; readonly onError: (text: string) => void; readonly onDone: (text: string) => void }) {
+export function Agents({ onError, onDone }: { readonly onError: (text: string) => void; readonly onDone: (text: string) => void }) {
   const [agents, setAgents] = useState<readonly AgentDto[]>([]);
   const [name, setName] = useState("");
   const [permissions, setPermissions] = useState<ReadonlySet<string>>(new Set());
@@ -71,13 +117,13 @@ export function Agents({ tools, onError, onDone }: { readonly tools: readonly Mc
       setCreated((shown) => (shown?.id === agent.id ? null : shown));
     });
 
-  const copy = async (token: string) => {
+  const copy = async (text: string, done: string) => {
     try {
-      await navigator.clipboard.writeText(token);
-      onDone("Token copied");
+      await navigator.clipboard.writeText(text);
+      onDone(done);
     } catch {
       // Browsers offer no clipboard to a page served over plain HTTP.
-      onError("The browser did not allow copying. Select the token and copy it yourself.");
+      onError("The browser did not allow copying. Select the text and copy it yourself.");
     }
   };
 
@@ -99,15 +145,7 @@ export function Agents({ tools, onError, onDone }: { readonly tools: readonly Mc
         <p className="oz-muted">An agent reads and proposes. Nothing it proposes is saved until a person approves it.</p>
       </div>
       {created !== null && (
-        <div className="oz-link">
-          <Field label={`Token for ${created.name}, valid for 90 days`} help="The agent sends it as a Bearer token. Ozeno shows it only once.">
-            {(control) => <input {...control} className="oz-code" readOnly value={created.token} onFocus={(e) => e.target.select()} />}
-          </Field>
-          <div className="oz-actions">
-            <Button onClick={() => void copy(created.token)}>Copy token</Button>
-            <Button onClick={() => setCreated(null)}>Done</Button>
-          </div>
-        </div>
+        <NewAgent name={created.name} token={created.token} address={`${window.location.origin}/mcp`} onCopy={(text, done) => void copy(text, done)} onClose={() => setCreated(null)} />
       )}
       <LedgerTable
         label="Agents"
@@ -144,6 +182,7 @@ export function Agents({ tools, onError, onDone }: { readonly tools: readonly Mc
               </label>
             ))}
           </fieldset>
+          <p className="oz-muted">What an agent reads goes to the AI service it runs on. Contacts' email addresses and phone numbers are never included.</p>
           <p className="oz-muted">To propose a vendor bill, an agent needs both purchasing and accounting changes.</p>
           <div>
             <Button type="submit" kind="main" disabled={busy || permissions.size === 0}>
@@ -151,20 +190,6 @@ export function Agents({ tools, onError, onDone }: { readonly tools: readonly Mc
             </Button>
           </div>
         </form>
-      </section>
-      <section>
-        <h2 className="oz-section">What agents can do</h2>
-        <LedgerTable
-          label="What agents can do"
-          rows={tools}
-          rowKey={(tool) => tool.name}
-          empty="No tools yet."
-          columns={[
-            { head: "Tool", cell: (tool) => <code>{tool.name}</code> },
-            { head: "Works on", cell: (tool) => inWords(tool.resource) },
-            { head: "Permission needed", cell: (tool) => inWords(tool.requiredAction) },
-          ]}
-        />
       </section>
     </>
   );

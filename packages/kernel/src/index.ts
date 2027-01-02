@@ -470,7 +470,7 @@ export function assertTenantScope(
 }
 
 /* -------------------------------------------------------------------------- */
-/* 2.5 Declarative Zenblock Registry & MCP Tool Compiler                      */
+/* 2.5 Declarative Zenblock Registry                                          */
 /* -------------------------------------------------------------------------- */
 
 export type PermissionAction =
@@ -488,45 +488,6 @@ export interface ZenblockDefinition<S extends z.ZodRawShape = z.ZodRawShape> {
   readonly version: string;
   readonly schema: z.ZodObject<S>;
   readonly permissions: readonly PermissionAction[];
-}
-
-export interface CompiledMcpTool {
-  readonly name: string;
-  readonly resource: string;
-  readonly requiredAction: PermissionAction;
-  readonly inputSchema: z.ZodType<unknown>;
-}
-
-const MCP_ACTION_MAP: ReadonlyArray<{
-  readonly suffix: string;
-  readonly action: PermissionAction;
-}> = [
-  { suffix: "query", action: "read" },
-  { suffix: "simulate", action: "simulate" },
-  { suffix: "propose", action: "propose" },
-  { suffix: "audit", action: "audit" },
-];
-
-export function compileZenblockMcpTools(
-  block: ZenblockDefinition,
-): readonly CompiledMcpTool[] {
-  const allowed = new Set(block.permissions);
-  const tools: CompiledMcpTool[] = [];
-
-  for (const mapping of MCP_ACTION_MAP) {
-    if (allowed.has(mapping.action)) {
-      tools.push(
-        Object.freeze({
-          name: `${block.name}.${mapping.suffix}`,
-          resource: block.name,
-          requiredAction: mapping.action,
-          inputSchema: block.schema,
-        }),
-      );
-    }
-  }
-
-  return Object.freeze(tools);
 }
 
 /* -------------------------------------------------------------------------- */

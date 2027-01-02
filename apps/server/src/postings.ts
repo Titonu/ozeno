@@ -71,7 +71,7 @@ export const postBill = defineCommand({
   input: z
     .object({
       id: newId,
-      partyId: idOf("the supplier"),
+      partyId: idOf("the supplier", "contact.list"),
       issueDate: dateOf("Date on the bill, also the day it is posted"),
       dueDate: dateOf("When it has to be paid").optional(),
       lines: linesOf(
@@ -81,7 +81,7 @@ export const postBill = defineCommand({
             quantity,
             unitPriceMinor: amountOf(minorUnits, "Price of one unit before tax"),
             taxRateBps: percentOf("Tax added to this line"),
-            accountId: idOf("the account to charge, usually an expense account"),
+            accountId: idOf("the account to charge, usually an expense account", "accounting.account.list"),
           })
           .strict(),
       ),
@@ -129,10 +129,10 @@ export const recordPayment = defineCommand({
   input: z
     .object({
       id: newId,
-      invoiceId: idOf("the posted invoice or bill"),
+      invoiceId: idOf("the posted invoice or bill", "accounting.invoice.list"),
       amountMinor: amountOf(positiveMinorUnits, "The amount paid, no more than what is left to pay"),
       paymentDate: dateOf("The day the money moved"),
-      accountId: idOf("the bank or cash account the money went in or out of"),
+      accountId: idOf("the bank or cash account the money went in or out of", "accounting.account.list"),
     })
     .strict(),
   async run(db, ctx, input) {
@@ -153,14 +153,14 @@ export const recordPayment = defineCommand({
 export const reversePayment = defineCommand({
   name: "accounting.payment.reverse",
   permissions: ["accounting:write"],
-  input: z.object({ paymentId: idOf("the payment"), reversalDate: dateOf("The day the reversal is posted") }).strict(),
+  input: z.object({ paymentId: idOf("the payment", "accounting.invoice.get"), reversalDate: dateOf("The day the reversal is posted") }).strict(),
   run: async (db, ctx, input) => ({ invoice: await reversePaymentCommand(db, ctx, input) }),
 });
 
 export const voidDocument = defineCommand({
   name: "accounting.invoice.void",
   permissions: ["accounting:write"],
-  input: z.object({ invoiceId: idOf("the posted invoice or bill"), voidDate: dateOf("The day the opposite entry is posted") }).strict(),
+  input: z.object({ invoiceId: idOf("the posted invoice or bill", "accounting.invoice.list"), voidDate: dateOf("The day the opposite entry is posted") }).strict(),
   async run(db, ctx, input) {
     if (await isMatchedBill(db, ctx, input.invoiceId)) {
       throw new SubledgerError("This bill belongs to a purchase order, so it cannot be voided");
@@ -182,7 +182,7 @@ export const postJournal = defineCommand({
       lines: linesOf(
         z
           .object({
-            accountId: idOf("the account", "Accounts that invoices, bills or stock keep up to date are refused."),
+            accountId: idOf("the account", "accounting.account.list", "Accounts that invoices, bills or stock keep up to date are refused."),
             side: z.enum(["debit", "credit"]).describe("Which side of the account the amount goes to. Debits and credits must add up to the same."),
             amountMinor: positiveMinorUnits,
           })
@@ -215,7 +215,7 @@ export const postOpeningInvoice = defineCommand({
     .object({
       id: newId,
       direction: z.enum(["customer_invoice", "vendor_bill"]).describe("customer_invoice when a customer still owes it, vendor_bill when the company does."),
-      partyId: idOf("the customer or supplier"),
+      partyId: idOf("the customer or supplier", "contact.list"),
       /** What the document says, such as its old number. */
       description: text(500).describe("What the document says, such as its old number."),
       issueDate: dateOf("Date on the document"),
@@ -249,7 +249,7 @@ export const postOpeningInvoice = defineCommand({
 export const postOpeningStock = defineCommand({
   name: "inventory.opening_stock.post",
   permissions: ["inventory:write", "accounting:write"],
-  input: z.object({ id: newId, productId: idOf("the product"), quantity, unitCostMinor: amountOf(positiveMinorUnits, "What one unit cost"), postingDate: dateOf("The day it enters the books") }).strict(),
+  input: z.object({ id: newId, productId: idOf("the product", "inventory.product.list"), quantity, unitCostMinor: amountOf(positiveMinorUnits, "What one unit cost"), postingDate: dateOf("The day it enters the books") }).strict(),
   async run(db, ctx, input) {
     const moveId = await refuseRepeat(db, ctx, stockMoves, input.id);
     const money = await companyMoney(db, ctx);

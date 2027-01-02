@@ -1,0 +1,386 @@
+/**
+ * The small reads agents get over MCP (specs/mcp-server.spec.md §4), so an action never needs a guessed
+ * id. Lists come in pages. A purchase price or a cost needs accounting:read, as it does for people, and no
+ * contact's email or phone number is read at all: what an agent reads goes to its model's provider.
+ */
+import { z } from "zod";
+import { formatMoney, subtractMoney, type Money } from "@ozeno/kernel";
+import {
+  getCompany,
+  pageAccounts,
+  pageFiscalPeriods,
+  pageJournalEntries,
+  pageParties,
+  RecordNotFoundError,
+  type OzenoDb,
+  type Page,
+  type Permission,
+} from "@ozeno/kernel/db";
+import { computeInvoiceTotals } from "@ozeno/accounting";
+import { findListedInvoice, listPayments, pageInvoices, type ListedInvoice } from "@ozeno/accounting/pg";
+import { computeSalesOrderTotals } from "@ozeno/crm";
+import { loadListedSalesOrder, pageDeliveries, pageOpportunities, pageSalesOrders, pageStages, type ListedSalesOrder } from "@ozeno/crm/pg";
+import { listSupplierPlaces, pageProducts, pageStock } from "@ozeno/inventory/pg";
+import { computePurchaseOrderTotals } from "@ozeno/purchase";
+import { isMatchedBill, loadListedPurchaseOrder, pagePurchaseOrders, type ListedPurchaseOrder } from "@ozeno/purchase/pg";
+import type { AgentIdentity } from "./agents.js";
+import { dateOf, idOf, text } from "./inputs.js";
+
+export interface ReadTool<I = never> {
+  readonly name: string;
+  readonly title: string;
+  readonly description: string;
+  /** Any one of these is enough. */
+  readonly permissions: readonly Permission[];
+  readonly input: z.ZodType<I, unknown>;
+  run(db: OzenoDb, agent: AgentIdentity, input: I): Promise<unknown>;
+}
+
+const MAX_ROWS = 100;
+const page = {
+  limit: z.number().int().min(1).max(MAX_ROWS).default(50).describe("Rows in one answer, 100 at most. Left out, 50."),
+  cursor: z.string().min(1).max(8_000).describe("nextCursor from the answer before, to get the rows after it. Keep the other fields the same.").optional(),
+};
+const search = (what: string) => ({ search: text(200).describe(`Only rows whose ${what} contains this text, in any case.`).optional() });
+const active = (what: string) => ({ isActive: z.boolean().describe(`True for ${what} in use, false for those taken out of use. Left out, both.`).optional() });
+const byContact = { partyId: idOf("a contact", "contact.list", "Only what is with this contact.").optional() };
+const byProduct = { productId: idOf("a product", "inventory.product.list", "Only rows with this product.").optional() };
+const days = (what: string) => ({ from: dateOf(`First ${what} to include`).optional(), to: dateOf(`Last ${what} to include`).optional() });
+const status = <const T extends readonly [string, ...string[]]>(values: T) => ({ status: z.enum(values).describe("Only rows in this state. Left out, all of them.").optional() });
+
+/** As people write it, and as actions take it. */
+const moneyOf = (money: Money) => ({ amount: formatMoney(money), currency: money.currency, minor: money.minorUnits.toString() });
+const listed = <T>({ rows, nextCursor }: Page<T>, show: (row: T) => unknown = (row) => row) => ({ rows: rows.map(show), ...(nextCursor === undefined ? {} : { nextCursor }) });
+
+function salesOrderHead({ order, customer }: ListedSalesOrder) {
+  return {
+    id: order.id,
+    name: `SO ${order.number}`,
+    status: order.status,
+    customerId: order.partyId,
+    customer,
+    orderDate: order.orderDate,
+    total: moneyOf(computeSalesOrderTotals(order.lines, order.currency, order.scale).grandTotal),
+  };
+}
+
+const canSeeCosts = ({ context }: AgentIdentity): boolean => context.permissions.has("accounting:read");
+
+function purchaseOrderHead({ order, supplier }: ListedPurchaseOrder, agent: AgentIdentity) {
+  return {
+    id: order.id,
+    name: `PO ${order.number}`,
+    status: order.status,
+    supplierId: order.vendorPartyId,
+    supplier,
+    orderDate: order.orderDate,
+    expectedDate: order.expectedDate,
+    ...(canSeeCosts(agent) ? { total: moneyOf(computePurchaseOrderTotals(order.lines, order.currency, order.scale).grandTotal) } : {}),
+  };
+}
+
+function invoiceHead({ invoice, number, contact }: ListedInvoice) {
+  const total = computeInvoiceTotals(invoice.lines, invoice.currency, invoice.scale).grandTotal;
+  const isOwed = invoice.status !== "draft" && invoice.status !== "voided";
+  return {
+    id: invoice.id,
+    name: `${invoice.direction === "vendor_bill" ? "Bill" : "Invoice"} ${number ?? "draft"}`,
+    direction: invoice.direction,
+    status: invoice.status,
+    contactId: invoice.partyId,
+    contact,
+    issueDate: invoice.issueDate,
+    dueDate: invoice.dueDate,
+    total: moneyOf(total),
+    ...(isOwed ? { unpaid: moneyOf(subtractMoney(total, invoice.amountPaid)) } : {}),
+  };
+}
+
+/** Infers the input type, which a plain array of tools would lose. */
+const tool = <I>(definition: ReadTool<I>): ReadTool => definition as unknown as ReadTool;
+
+const ANY_READ: readonly Permission[] = ["crm:read", "accounting:read", "inventory:read", "purchase:read"];
+
+/** In the order agents see them. */
+export const READS: readonly ReadTool[] = [
+  tool({
+    name: "company.get",
+    title: "Read the company",
+    description: "Gives the company's name, its currency and decimals, today's date on the server (UTC), and your own name and permissions.",
+    permissions: ANY_READ,
+    input: z.object({}).strict(),
+    async run(db, agent) {
+      const company = await getCompany(db, agent.context);
+      return {
+        name: company.name,
+        currency: company.functionalCurrency,
+        decimals: company.scale,
+        today: new Date().toISOString().slice(0, 10),
+        agent: { name: agent.name, permissions: [...agent.context.permissions].sort() },
+      };
+    },
+  }),
+  tool({
+    name: "contact.list",
+    title: "List contacts",
+    description: "Lists customers, suppliers and other contacts by name.",
+    permissions: ["crm:read", "purchase:read", "accounting:read"],
+    input: z.object({ ...search("name"), ...active("contacts"), ...page }).strict(),
+    run: async (db, { context }, input) => listed(await pageParties(db, context, input)),
+  }),
+  tool({
+    name: "crm.stage.list",
+    title: "List deal stages",
+    description: "Lists the stages a deal goes through, in order, with the usual chance of winning in hundredths of a percent.",
+    permissions: ["crm:read"],
+    input: z.object(page).strict(),
+    run: async (db, { context }, input) => listed(await pageStages(db, context, input)),
+  }),
+  tool({
+    name: "crm.opportunity.list",
+    title: "List deals",
+    description: "Lists deals by title, with their stage and expected value.",
+    permissions: ["crm:read"],
+    input: z.object({ ...search("title or contact"), stageId: idOf("a stage", "crm.stage.list", "Only deals in this stage.").optional(), ...byContact, ...page }).strict(),
+    run: async (db, { context }, input) =>
+      listed(await pageOpportunities(db, context, input), ({ opportunity, contact, stage }) => ({
+        id: opportunity.id,
+        title: opportunity.title,
+        contactId: opportunity.partyId,
+        contact,
+        stageId: opportunity.stageId,
+        stage,
+        expectedRevenue: moneyOf(opportunity.expectedRevenue),
+        probabilityBps: opportunity.probabilityBps,
+        expectedCloseDate: opportunity.expectedCloseDate,
+        lostReason: opportunity.lostReason,
+      })),
+  }),
+  tool({
+    name: "crm.order.list",
+    title: "List sales orders",
+    description: "Lists sales orders, newest first, without their lines.",
+    permissions: ["crm:read"],
+    input: z
+      .object({ ...search("number or customer"), ...status(["draft", "sent", "confirmed", "invoiced", "cancelled"]), ...byContact, ...byProduct, ...days("order date"), ...page })
+      .strict(),
+    run: async (db, { context }, input) => listed(await pageSalesOrders(db, context, input), salesOrderHead),
+  }),
+  tool({
+    name: "crm.order.get",
+    title: "Read a sales order",
+    description: "Gives one sales order with its lines and how much of each was delivered.",
+    permissions: ["crm:read"],
+    input: z.object({ orderId: idOf("the sales order", "crm.order.list") }).strict(),
+    async run(db, { context }, { orderId }) {
+      const found = await loadListedSalesOrder(db, context, orderId);
+      const { order } = found;
+      return {
+        ...salesOrderHead(found),
+        validUntil: order.validUntil,
+        opportunityId: order.opportunityId,
+        invoiceId: order.invoiceId,
+        lines: order.lines.map((line, index) => ({
+          lineNo: index + 1,
+          productId: line.productId,
+          description: line.description,
+          quantity: line.quantity,
+          delivered: line.deliveredQty,
+          unitPrice: moneyOf(line.unitPrice),
+          discountBps: line.discountBps,
+          taxRateBps: line.taxRateBps,
+        })),
+      };
+    },
+  }),
+  tool({
+    name: "inventory.product.list",
+    title: "List products",
+    description: "Lists products by code, with the unit each is counted in.",
+    permissions: ["inventory:read"],
+    input: z.object({ ...search("code or name"), ...active("products"), ...page }).strict(),
+    run: async (db, { context }, input) =>
+      listed(await pageProducts(db, context, input), ({ id, sku, name, uom, isActive }) => ({ id, code: sku, name, unit: uom, isActive })),
+  }),
+  tool({
+    name: "inventory.stock.list",
+    title: "List stock",
+    description: "Lists what is on hand, reserved and available, by product and place. Empty places are listed too, because goods can go there.",
+    permissions: ["inventory:read"],
+    input: z.object({ ...search("product code, product name or place"), ...byProduct, ...page }).strict(),
+    run: async (db, { context }, input) =>
+      listed(await pageStock(db, context, input), ({ productId, sku, product, uom, locationId, location, onHand, reserved, available }) => ({
+        productId,
+        code: sku,
+        product,
+        unit: uom,
+        placeId: locationId,
+        place: location,
+        onHand,
+        reserved,
+        available,
+      })),
+  }),
+  tool({
+    name: "inventory.delivery.list",
+    title: "List what is left to deliver",
+    description: "Lists the lines of confirmed sales orders that still have goods to send, oldest order first.",
+    permissions: ["inventory:read"],
+    input: z.object({ ...search("order number, customer or product"), ...byProduct, ...page }).strict(),
+    run: async (db, { context }, input) =>
+      listed(await pageDeliveries(db, context, input), ({ orderId, orderNumber, lineNo, orderDate, customer, productId, sku, product, uom, ordered, delivered, remaining }) => ({
+        orderId,
+        order: `SO ${orderNumber}`,
+        lineNo,
+        orderDate,
+        customer,
+        productId,
+        code: sku,
+        product,
+        unit: uom,
+        ordered,
+        delivered,
+        remaining,
+      })),
+  }),
+  tool({
+    name: "purchase.order.list",
+    title: "List purchase orders",
+    description: "Lists purchase orders, newest first, without their lines.",
+    permissions: ["purchase:read"],
+    input: z
+      .object({
+        ...search("number or supplier"),
+        ...status(["rfq", "sent", "confirmed", "partially_received", "received", "billed", "cancelled"]),
+        ...byContact,
+        ...byProduct,
+        ...days("order date"),
+        ...page,
+      })
+      .strict(),
+    run: async (db, agent, input) => listed(await pagePurchaseOrders(db, agent.context, input), (row) => purchaseOrderHead(row, agent)),
+  }),
+  tool({
+    name: "purchase.order.get",
+    title: "Read a purchase order",
+    description: "Gives one purchase order with its lines and how much of each was received and billed.",
+    permissions: ["purchase:read"],
+    input: z.object({ orderId: idOf("the purchase order", "purchase.order.list") }).strict(),
+    async run(db, agent, { orderId }) {
+      const found = await loadListedPurchaseOrder(db, agent.context, orderId);
+      return {
+        ...purchaseOrderHead(found, agent),
+        lines: found.order.lines.map((line) => ({
+          lineId: line.lineId,
+          productId: line.productId,
+          description: line.description,
+          ordered: line.orderedQty,
+          received: line.receivedQty,
+          billed: line.billedQty,
+          ...(canSeeCosts(agent) ? { unitPrice: moneyOf(line.unitPrice) } : {}),
+          taxRateBps: line.taxRateBps,
+        })),
+        // Places belong to inventory, for people too.
+        ...(agent.context.permissions.has("inventory:read") ? { supplierPlaces: await listSupplierPlaces(db, agent.context) } : {}),
+      };
+    },
+  }),
+  tool({
+    name: "accounting.invoice.list",
+    title: "List invoices and bills",
+    description: "Lists customer invoices and supplier bills, newest first, with what is still unpaid and without their lines.",
+    permissions: ["accounting:read"],
+    input: z
+      .object({
+        ...search("number or contact"),
+        direction: z.enum(["customer_invoice", "vendor_bill"]).describe("Only invoices to customers, or only bills from suppliers. Left out, both.").optional(),
+        ...status(["draft", "posted", "partially_paid", "paid", "voided"]),
+        ...byContact,
+        ...days("date on the document"),
+        ...page,
+      })
+      .strict(),
+    run: async (db, { context }, input) => listed(await pageInvoices(db, context, input), invoiceHead),
+  }),
+  tool({
+    name: "accounting.invoice.get",
+    title: "Read an invoice or bill",
+    description: "Gives one invoice or bill with its lines and payments.",
+    permissions: ["accounting:read"],
+    input: z.object({ invoiceId: idOf("the invoice or bill", "accounting.invoice.list") }).strict(),
+    async run(db, { context }, { invoiceId }) {
+      const found = await findListedInvoice(db, context, invoiceId);
+      if (found === undefined) {
+        throw new RecordNotFoundError("Invoice not found");
+      }
+      const { invoice } = found;
+      return {
+        ...invoiceHead(found),
+        /** Its purchase order counts on it, so it cannot be voided. */
+        isFromPurchaseOrder: await isMatchedBill(db, context, invoice.id),
+        lines: invoice.lines.map((line) => ({
+          description: line.description,
+          quantity: line.quantity,
+          unitPrice: moneyOf(line.unitPrice),
+          taxRateBps: line.taxRateBps,
+          accountId: line.revenueOrExpenseAccountId,
+        })),
+        payments: (await listPayments(db, context, invoice)).map(({ id, date, amount, reversedOn, isRecorded }) => ({
+          // One from a bank statement cannot be reversed by itself, so it gets no id to try with.
+          ...(isRecorded ? { paymentId: id } : { isFromBankStatement: true }),
+          date,
+          amount: moneyOf(amount),
+          reversedOn: reversedOn ?? undefined,
+        })),
+      };
+    },
+  }),
+  tool({
+    name: "accounting.account.list",
+    title: "List accounts",
+    description: "Lists the chart of accounts by code, each with its balance and the side it is on.",
+    permissions: ["accounting:read"],
+    input: z
+      .object({
+        ...search("code or name"),
+        type: z.enum(["asset", "liability", "equity", "revenue", "expense"]).describe("Only accounts of this kind. Bank and cash accounts are assets.").optional(),
+        ...active("accounts"),
+        ...page,
+      })
+      .strict(),
+    run: async (db, { context }, input) =>
+      listed(await pageAccounts(db, context, input), ({ id, code, name, type, isActive, balance }) => ({
+        id,
+        code,
+        name,
+        type,
+        isActive,
+        balance: { side: balance.side, ...moneyOf(balance.amount) },
+      })),
+  }),
+  tool({
+    name: "accounting.journal.list",
+    title: "List journal entries",
+    description: "Lists journal entries, newest first, with their lines.",
+    permissions: ["accounting:read"],
+    input: z.object({ ...search("number or memo"), ...days("posting date"), ...page }).strict(),
+    run: async (db, { context }, input) =>
+      listed(await pageJournalEntries(db, context, input), ({ id, number, entryDate, memo, sourceType, reversalOf, lines }) => ({
+        id,
+        name: `Entry ${number}`,
+        entryDate,
+        memo: memo ?? undefined,
+        source: sourceType,
+        reverses: reversalOf === null ? undefined : `Entry ${reversalOf}`,
+        lines: lines.map(({ accountId, account, contact, side, amount }) => ({ accountId, account, contact: contact ?? undefined, side, ...moneyOf(amount) })),
+      })),
+  }),
+  tool({
+    name: "accounting.period.list",
+    title: "List fiscal periods",
+    description: "Lists fiscal periods, oldest first. Nothing can be posted in a closed one.",
+    permissions: ["accounting:read"],
+    input: z.object({ ...status(["open", "closed"]), ...page }).strict(),
+    run: async (db, { context }, input) => listed(await pageFiscalPeriods(db, context, input)),
+  }),
+];

@@ -80,7 +80,6 @@ const ROUTES: readonly Route[] = [
   { name: "proposal-approve", method: "POST", path: "/api/v1/proposals/no-such-id/approve", scoped: true, body: { version: 1 } },
   { name: "proposal-reject", method: "POST", path: "/api/v1/proposals/no-such-id/reject", scoped: true, body: {} },
   { name: "proposal-withdraw", method: "POST", path: "/api/v1/proposals/no-such-id/withdraw", scoped: true, body: {} },
-  { name: "mcp-tools", method: "GET", path: "/api/v1/mcp/tools", scoped: false },
   { name: "me", method: "GET", path: "/api/v1/auth/me", scoped: false },
   { name: "password-change", method: "POST", path: "/api/v1/auth/password", scoped: false, body: { currentPassword: "wrong wrong wrong", newPassword: "another correct horse" } },
 ];
@@ -112,7 +111,6 @@ const EXPECTED: Readonly<Record<string, Readonly<Record<Role, "allow" | "deny">>
   "proposal-approve": { owner: "allow", accountant: "allow", sales: "allow", warehouse: "allow", viewer: "allow" },
   "proposal-reject": { owner: "allow", accountant: "allow", sales: "allow", warehouse: "allow", viewer: "allow" },
   "proposal-withdraw": { owner: "deny", accountant: "deny", sales: "deny", warehouse: "deny", viewer: "deny" },
-  "mcp-tools": { owner: "allow", accountant: "allow", sales: "allow", warehouse: "allow", viewer: "allow" },
   me: { owner: "allow", accountant: "allow", sales: "allow", warehouse: "allow", viewer: "allow" },
   "password-change": { owner: "allow", accountant: "allow", sales: "allow", warehouse: "allow", viewer: "allow" },
 };

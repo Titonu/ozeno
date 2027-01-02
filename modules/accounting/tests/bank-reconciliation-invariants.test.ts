@@ -1,12 +1,10 @@
 import {
-  compileZenblockMcpTools,
   createMoney,
   CurrencyMismatchError,
 } from "@ozeno/kernel";
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import {
-  ACCOUNTING_BANK_RECON_ZENBLOCK,
   AlreadyReconciledError,
   BankStatementError,
   computeTrialBalance,
@@ -505,16 +503,6 @@ describe("Bank Statement Reconciliation Invariants (I-REC-*)", () => {
         "je-ccy-bad",
       ),
     ).toThrow(CurrencyMismatchError);
-  });
-
-  it("I-REC-06: compiles scoped MCP tools via @ozeno/kernel", () => {
-    const tools = compileZenblockMcpTools(ACCOUNTING_BANK_RECON_ZENBLOCK);
-    expect(tools.map((t) => t.name).sort()).toEqual([
-      "accounting_bank_reconciliation.audit",
-      "accounting_bank_reconciliation.propose",
-      "accounting_bank_reconciliation.query",
-      "accounting_bank_reconciliation.simulate",
-    ]);
   });
 
   it("I-PULSE-00: rejects impossible calendar line/reversal dates with BankStatementError", () => {

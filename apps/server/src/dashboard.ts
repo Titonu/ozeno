@@ -32,11 +32,7 @@ const PARTY_READ_PERMISSIONS: readonly Permission[] = ["crm:read", "accounting:r
  * One read-only snapshot of the company's workspace, restricted to the sections the caller may read.
  * A section the caller may not read is absent from the result, not empty.
  */
-export async function readDashboard(
-  db: OzenoDb,
-  ctx: AuthorizedContext,
-  mcpToolCount: number,
-): Promise<Record<string, unknown>> {
+export async function readDashboard(db: OzenoDb, ctx: AuthorizedContext): Promise<Record<string, unknown>> {
   const can = (...required: readonly Permission[]): boolean => required.some((p) => ctx.permissions.has(p));
   const company = await getCompany(db, ctx);
   const out: Record<string, unknown> = {
@@ -44,7 +40,6 @@ export async function readDashboard(
     companyId: ctx.companyId,
     currency: company.functionalCurrency,
     scale: company.scale,
-    mcpToolCount,
     needsSetup: await needsSetup(db, ctx),
   };
 

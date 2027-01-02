@@ -17,7 +17,7 @@ import { withoutPurchaseCost } from "./costs.js";
 import { amountOf, dateOf, idWords, minorUnits, quantity } from "./inputs.js";
 
 const nonEmpty = z.string().trim().min(1);
-const recordOf = (what: string, more?: string) => nonEmpty.describe(idWords(what, more));
+const recordOf = (what: string, from: string, more?: string) => nonEmpty.describe(idWords(what, from, more));
 
 /** The posted entry, only for callers who can read the ledger. */
 export async function entryOf(db: OzenoDb, ctx: AuthorizedContext, entryId: string | null | undefined) {
@@ -35,8 +35,8 @@ export function proposedByAgent(ctx: AuthorizedContext): boolean {
 
 const advanceInput = z
   .object({
-    opportunityId: recordOf("the deal"),
-    targetStageId: recordOf("the stage it moves to"),
+    opportunityId: recordOf("the deal", "crm.opportunity.list"),
+    targetStageId: recordOf("the stage it moves to", "crm.stage.list"),
     probabilityBps: z.number().int().min(0).max(10_000).describe("Chance of winning, in hundredths of a percent: 2500 is 25%. Left out, the stage's own chance is used.").optional(),
     lostReason: nonEmpty.describe("Why the deal was lost. Needed when it moves to a lost stage.").optional(),
   })
@@ -62,7 +62,7 @@ export const advanceOpportunity = defineCommand({
 
 const invoiceInput = z
   .object({
-    orderId: recordOf("the confirmed sales order"),
+    orderId: recordOf("the confirmed sales order", "crm.order.list"),
     issueDate: dateOf("Date of the invoice, also the day it is posted"),
     dueDate: dateOf("When it has to be paid").optional(),
   })
@@ -94,13 +94,13 @@ export const invoiceAndPostOrder = defineCommand({
 
 const receiveInput = z
   .object({
-    orderId: recordOf("the confirmed purchase order"),
-    lineId: recordOf("the line of that order"),
+    orderId: recordOf("the confirmed purchase order", "purchase.order.list"),
+    lineId: recordOf("the line of that order", "purchase.order.get"),
     quantity,
     receiveDate: dateOf("The day the goods arrived"),
     lotNumber: nonEmpty.describe("The supplier's lot number, if the goods have one.").optional(),
-    vendorLocationId: recordOf("the supplier's place in Ozeno", "Leave out to use the usual one.").optional(),
-    destLocationId: recordOf("the place the goods go to", "Left out, they go to the warehouse's stock room.").optional(),
+    vendorLocationId: recordOf("the supplier's place in Ozeno", "supplierPlaces in purchase.order.get", "Leave out to use the usual one.").optional(),
+    destLocationId: recordOf("the place the goods go to", "inventory.stock.list", "Left out, they go to the warehouse's stock room.").optional(),
   })
   .strict();
 
@@ -140,14 +140,14 @@ export const receivePurchaseLine = defineCommand({
 
 const billInput = z
   .object({
-    orderId: recordOf("the purchase order the bill is for"),
+    orderId: recordOf("the purchase order the bill is for", "purchase.order.list"),
     issueDate: dateOf("Date on the supplier's bill, also the day it is posted"),
     dueDate: dateOf("When it has to be paid").optional(),
     lines: z
       .array(
         z
           .object({
-            lineId: recordOf("the purchase order line being billed"),
+            lineId: recordOf("the purchase order line being billed", "purchase.order.get"),
             billedQty: quantity,
             billedUnitPriceMinor: amountOf(minorUnits, "Price of one unit on the bill, before tax"),
           })
