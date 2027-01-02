@@ -1,22 +1,29 @@
 import { PermissionDeniedError } from "@ozeno/kernel";
 import { assertPermitted, ROLE_PERMISSIONS, runCommand, type AuthorizedContext, type OzenoDb } from "@ozeno/kernel/db";
 import { COMMANDS } from "../actions.js";
+import { savePurchasingSettings } from "../commands.js";
 import { READS } from "../reads.js";
 import { CAST, type CastIds, type CastKey } from "./cast.js";
 
 /** Looks something up as the person taking the step, through a registered read. */
 export type Read = (name: string, input?: Record<string, unknown>) => Promise<unknown>;
 
+/** What an earlier step answered, by that step's `key`: the order it created, the invoice it posted. */
+export type Got = (key: string) => unknown;
+
 /**
  * One thing a cast member does: a registered action with the input a person would send
- * (specs/demo-company.spec.md §3). An input that needs an id the system assigned looks it up first.
+ * (specs/demo-company.spec.md §3). An input that needs an id the system assigned takes it from the
+ * answer of an earlier step, as the web app does, or looks it up with a read.
  */
 export interface Step {
   /** The day it happens. Steps run in date order, and in the order given within a day. */
   readonly date: string;
   readonly as: CastKey;
   readonly action: string;
-  readonly input: Record<string, unknown> | ((read: Read) => Promise<Record<string, unknown>>);
+  readonly input: Record<string, unknown> | ((read: Read, got: Got) => Promise<Record<string, unknown>> | Record<string, unknown>);
+  /** A name for this step's answer, so that a later step can use it. */
+  readonly key?: string;
 }
 
 export interface Scope {
@@ -55,14 +62,28 @@ export function timeline(steps: readonly Step[]): readonly Step[] {
  * does for a person, and audited under that person's name.
  */
 export async function runSteps(db: OzenoDb, scope: Scope, ids: CastIds, steps: readonly Step[]): Promise<void> {
+  const answers = new Map<string, unknown>();
+  const got: Got = (key) => {
+    if (!answers.has(key)) {
+      throw new Error(`The demo uses the answer of a step that has not run: ${key}`);
+    }
+    return answers.get(key);
+  };
   for (const step of timeline(steps)) {
-    const command = COMMANDS.get(step.action);
+    // The purchasing limits have a route of their own, so that no agent can propose looser ones.
+    const command = step.action === savePurchasingSettings.name ? savePurchasingSettings : COMMANDS.get(step.action);
     if (command === undefined) {
       throw new Error(`The demo uses an action that does not exist: ${step.action}`);
     }
     const ctx = contextOf(scope, ids, step.as);
     assertPermitted(ctx, command.permissions, "all");
-    const raw = typeof step.input === "function" ? await step.input(readAs(db, ctx, step.as)) : step.input;
-    await runCommand(db, ctx, command, command.input.parse(raw));
+    const raw = typeof step.input === "function" ? await step.input(readAs(db, ctx, step.as), got) : step.input;
+    const answer = await runCommand(db, ctx, command, command.input.parse(raw));
+    if (step.key !== undefined) {
+      if (answers.has(step.key)) {
+        throw new Error(`Two steps of the demo share the key ${step.key}`);
+      }
+      answers.set(step.key, answer);
+    }
   }
 }
