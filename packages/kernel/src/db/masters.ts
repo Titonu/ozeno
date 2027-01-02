@@ -4,6 +4,7 @@ import { accounts, companies, fiscalPeriods, parties } from "./schema.js";
 import { appendAuditRow, type Actor } from "./audit.js";
 import type { OzenoDb } from "./tx.js";
 import { FieldConflictError, InactiveRecordError, RecordNotFoundError, WorkspaceNotFoundError } from "./errors.js";
+import { defineKind, type RecordKind } from "./kinds.js";
 
 type Scope = Pick<SecurityContext, "tenantId" | "companyId">;
 
@@ -146,6 +147,92 @@ export async function listAccounts(db: OzenoDb, ctx: Scope): Promise<readonly { 
     .where(and(eq(accounts.tenantId, ctx.tenantId), eq(accounts.companyId, ctx.companyId)))
     .orderBy(asc(accounts.code));
 }
+
+/**
+ * A contact, declared once (specs/declared-records.spec.md §2). Sales and purchasing each have their own
+ * actions because their permissions differ.
+ */
+export const CONTACT_KIND = defineKind({
+  key: "contact",
+  label: "Contact",
+  plural: "Contacts",
+  entity: "party",
+  module: "contacts",
+  table: "parties",
+  actions: [
+    { create: { name: "crm.contact.create", permissions: ["crm:write"] }, update: { name: "crm.contact.update", permissions: ["crm:write"] } },
+    { create: { name: "purchase.contact.create", permissions: ["purchase:write"] }, update: { name: "purchase.contact.update", permissions: ["purchase:write"] } },
+  ],
+  readable: ["crm:read", "accounting:read", "purchase:read"],
+  id: { input: "contactId", from: "contact.list" },
+  title: "name",
+  fields: [
+    {
+      key: "kind",
+      column: "kind",
+      label: "Type",
+      describe: "Whether the contact is a person or a company.",
+      type: "choice",
+      options: [
+        { value: "person", word: "Person" },
+        { value: "organization", word: "Company" },
+      ],
+      onCreate: { rule: "required", start: "organization" },
+      onUpdate: { rule: "never" },
+      agentMaySend: true,
+    },
+    {
+      key: "name",
+      column: "name",
+      label: "Name",
+      describe: "The name people see.",
+      type: "text",
+      max: 200,
+      onCreate: { rule: "required" },
+      onUpdate: { rule: "optional" },
+      personal: true,
+      // The approver must see whom a proposal adds, so a name is the one personal detail an agent may send.
+      agentMaySend: true,
+    },
+    {
+      key: "email",
+      column: "email",
+      label: "Email",
+      describe: "Email address.",
+      type: "email",
+      max: 254,
+      onCreate: { rule: "optional" },
+      onUpdate: { rule: "optional", nullClears: true },
+      personal: true,
+      agentMaySend: false,
+    },
+    {
+      key: "phone",
+      column: "phone",
+      label: "Phone",
+      describe: "Phone number.",
+      type: "phone",
+      max: 40,
+      onCreate: { rule: "optional" },
+      onUpdate: { rule: "optional", nullClears: true },
+      personal: true,
+      agentMaySend: false,
+    },
+    {
+      key: "isActive",
+      column: "is_active",
+      label: "Status",
+      hint: "An inactive contact cannot be used on new documents.",
+      describe: "False takes it out of use without deleting it. True brings it back.",
+      type: "yes_no",
+      words: { yes: "Active", no: "Inactive" },
+      onCreate: { rule: "never" },
+      onUpdate: { rule: "optional" },
+      agentMaySend: true,
+    },
+  ],
+  unset: ["parent_party_id"],
+} as const satisfies RecordKind);
 
 export async function createParty(db: OzenoDb, ctx: Actor, input: PartyInput): Promise<void> {
   await db.insert(parties).values({

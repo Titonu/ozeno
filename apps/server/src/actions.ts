@@ -19,7 +19,7 @@ import { loadInvoiceNumbers, loadRequiredInvoice, paidInvoiceId } from "@ozeno/a
 import { loadProduct } from "@ozeno/inventory/pg";
 import { loadPurchaseOrder } from "@ozeno/purchase/pg";
 import { advanceOpportunity, billAndPostOrder, invoiceAndPostOrder, receivePurchaseLine } from "./commands.js";
-import { addAccount, addProduct, agentContactInput, changeAccount, changeProduct, closePeriod, openYear, purchaseContact, salesContact } from "./masters.js";
+import { addAccount, addProduct, agentContact, agentProduct, changeAccount, changeProduct, closePeriod, openYear, purchaseContact, salesContact } from "./masters.js";
 import { addOpportunity, addPurchaseOrder, addSalesOrder, cancelPurchase, cancelSale, confirmPurchase, confirmSale } from "./orders.js";
 import { chooseDefaultAccounts, postBill, postJournal, postOpeningInvoice, postOpeningStock, recordPayment, reversePayment, voidDocument } from "./postings.js";
 import { removeStockLevel, setStockLevel } from "./reorder.js";
@@ -97,7 +97,7 @@ const about = (entity: "sales_order" | "purchase_order" | "invoice", recordId: s
 
 peopleOnly(setupCompany);
 
-proposable(salesContact.create, { title: "Add a contact", module: "crm", agentInput: agentContactInput, subject: (_db, _ctx, input) => Promise.resolve(input.name) });
+proposable(salesContact.create, { title: "Add a contact", module: "crm", ...agentContact, subject: (_db, _ctx, input) => Promise.resolve(input.name) });
 peopleOnly(salesContact.update);
 proposable(advanceOpportunity, {
   title: "Move an opportunity to another stage",
@@ -118,7 +118,7 @@ proposable(addSalesOrder, { title: "Create a sales order", module: "crm", subjec
 proposable(confirmSale, { title: "Confirm a sales order", module: "crm", subject: (db, ctx, input) => saleSubject(db, ctx, input.orderId), records: (_db, _ctx, input) => about("sales_order", input.orderId, "order") });
 proposable(cancelSale, { title: "Cancel a sales order", module: "crm", subject: (db, ctx, input) => saleSubject(db, ctx, input.orderId), records: (_db, _ctx, input) => about("sales_order", input.orderId, "order") });
 
-proposable(purchaseContact.create, { title: "Add a supplier contact", module: "purchase", agentInput: agentContactInput, subject: (_db, _ctx, input) => Promise.resolve(input.name) });
+proposable(purchaseContact.create, { title: "Add a supplier contact", module: "purchase", ...agentContact, subject: (_db, _ctx, input) => Promise.resolve(input.name) });
 peopleOnly(purchaseContact.update);
 proposable(addPurchaseOrder, {
   title: "Create a purchase order",
@@ -144,10 +144,11 @@ proposable(billAndPostOrder, {
   records: (_db, _ctx, input) => about("purchase_order", input.orderId, "document"),
 });
 
-proposable(addProduct, { title: "Add a product", module: "inventory", subject: (_db, _ctx, input) => Promise.resolve(`${input.sku} ${input.name}`) });
+proposable(addProduct, { title: "Add a product", module: "inventory", ...agentProduct.create, subject: (_db, _ctx, input) => Promise.resolve(`${input.sku} ${input.name}`) });
 proposable(changeProduct, {
   title: "Change a product",
   module: "inventory",
+  ...agentProduct.update,
   async subject(db, ctx, input) {
     const product = await loadProduct(db, ctx, input.productId);
     return `${product.sku} ${product.name}`;

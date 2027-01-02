@@ -3,6 +3,7 @@ export * from "./audit-heads.js";
 export * from "./errors.js";
 export * from "./changes.js";
 export * from "./command.js";
+export * from "./kinds.js";
 export * from "./ledger.js";
 export * from "./lists.js";
 export * from "./masters.js";
