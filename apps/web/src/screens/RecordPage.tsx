@@ -20,12 +20,14 @@ interface RecordPageProps {
   readonly actions?: ReactNode;
   /** A question an action asks before it runs, such as its date. */
   readonly asking?: ReactNode;
+  /** Where the record stands: the steps under the title. */
+  readonly strip?: ReactNode;
   readonly onClose: () => void;
   readonly children: ReactNode;
 }
 
 /** One document as a whole page. */
-export function RecordPage({ title, from, facts, actions, asking, onClose, children }: RecordPageProps) {
+export function RecordPage({ title, from, facts, actions, asking, strip, onClose, children }: RecordPageProps) {
   return (
     <>
       <div>
@@ -36,6 +38,7 @@ export function RecordPage({ title, from, facts, actions, asking, onClose, child
         <div className="oz-actions oz-actions--wrap">{actions}</div>
       </div>
       {asking}
+      {strip}
       <Facts facts={facts} />
       {children}
     </>

@@ -1,5 +1,6 @@
 import { Field } from "../ui/Field";
 import type { DashboardData } from "../api";
+import type { RecordKind, RecordTarget } from "../records";
 
 export interface ScreenProps {
   readonly data: DashboardData;
@@ -9,10 +10,16 @@ export interface ScreenProps {
   readonly run: (done: string, action: () => Promise<unknown>, posts?: boolean) => void;
   /** Reloads the data after a form was saved, then shows `done`. `posts` as in `run`. */
   readonly onSaved: (done: string, posts?: boolean) => Promise<void>;
+  /** Opens a record on its own page, also from another page, and moves the focus to its heading. */
+  readonly openRecord: (kind: RecordKind, id: string) => void;
+  /** Whether this person may open the page that kind of record is on. A link is offered only then. */
+  readonly mayOpenRecord: (kind: RecordKind) => boolean;
+  /** The record this screen was opened for, if any. */
+  readonly target?: RecordTarget;
 }
 
 export interface Message {
-  readonly state?: "posted" | "stopped";
+  readonly state?: "posted" | "stopped" | "attention";
   readonly title: string;
   readonly detail?: string;
 }

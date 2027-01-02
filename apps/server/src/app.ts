@@ -34,6 +34,7 @@ import {
 } from "@ozeno/kernel/db";
 import { acceptAsNewUser, acceptAsSignedIn, changeOwnPassword, createInvitation, createPasswordReset, inspectInvitation, listInvitations, listMembers, loginUser, logoutSession, permissionsOf, redeemPasswordReset, revokeInvitation, sessionUser, setMemberRole, type SessionMembership, type SessionUser } from "./auth.js";
 import { proposalEngine, runAction } from "./actions.js";
+import { CHAIN_KINDS, CHAIN_PERMISSION, readChain } from "./chain.js";
 import { AGENT_PERMISSIONS, agentByToken, createAgent, listAgents, revokeAgent, type AgentIdentity } from "./agents.js";
 import { BRIEF_PERMISSIONS, briefQuery, readBrief, serverToday } from "./brief.js";
 import { ANY_REPORT, reportQuestion, runReport } from "./reports.js";
@@ -552,6 +553,7 @@ export function createOzenoApp(options: OzenoAppOptions): { readonly app: Hono<{
   });
 
   /* ---- Reads ---- */
+  const chainParams = z.object({ kind: z.enum(CHAIN_KINDS), id: z.string().min(1).max(200) }).strict();
   app.get("/api/v1/dashboard", async (c) => {
     try {
       const ctx = companyContext(c);
@@ -604,6 +606,14 @@ export function createOzenoApp(options: OzenoAppOptions): { readonly app: Hono<{
       return failed(c, err);
     }
   });
+
+  /** Where a record stands: its order, what moved, what was invoiced and what was paid (specs/record-page.spec.md §3). */
+  app.get("/api/v1/records/:kind/:id/chain", (c) =>
+    inCompany(c, async (ctx) => {
+      const { kind, id } = chainParams.parse(c.req.param());
+      return c.json(toJsonSafe(await authorizedRead(pool, ctx, [CHAIN_PERMISSION[kind]], "all", (db) => readChain(db, ctx, kind, id))));
+    }),
+  );
 
   app.get("/api/v1/settings/purchasing", async (c) => {
     try {

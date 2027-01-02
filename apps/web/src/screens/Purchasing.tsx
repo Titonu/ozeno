@@ -3,6 +3,7 @@ import { formatMinorUnits } from "@ozeno/zenui";
 import type { PurchaseOrderDto } from "../api";
 import { linesInWords, purchaseName } from "../documents";
 import { moneyColumn } from "../money";
+import { targetOf } from "../records";
 import { statusOf } from "../status";
 import { Button } from "../ui/Button";
 import { LedgerTable } from "../ui/LedgerTable";
@@ -11,7 +12,7 @@ import type { ScreenProps } from "./shared";
 
 export function Purchasing(props: ScreenProps) {
   const { data, can, onSaved } = props;
-  const [open, setOpen] = useState<string | null>(null);
+  const [open, setOpen] = useState<string | null>(() => targetOf(props.target, "purchase_order") ?? null);
   const close = () => setOpen(null);
   const order = data.purchaseOrders.find((candidate) => candidate.id === open);
   if (open === "new") {

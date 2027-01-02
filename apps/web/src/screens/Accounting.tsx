@@ -3,6 +3,7 @@ import { formatAmount } from "@ozeno/zenui";
 import { entryAbout, entryName, invoiceName } from "../documents";
 import { moneyColumn } from "../money";
 import { namesIn } from "../preview";
+import { targetOf } from "../records";
 import { inWords, statusOf } from "../status";
 import { Button } from "../ui/Button";
 import { LedgerTable } from "../ui/LedgerTable";
@@ -13,8 +14,12 @@ import { TrialBalance } from "./TrialBalance";
 
 type Page = "new-bill" | "new-entry" | { readonly invoice: string } | { readonly entry: string };
 
-export function Accounting({ data, can, onSaved }: ScreenProps) {
-  const [page, setPage] = useState<Page | null>(null);
+export function Accounting({ data, can, onSaved, openRecord, mayOpenRecord, target }: ScreenProps) {
+  const [page, setPage] = useState<Page | null>(() => {
+    const invoice = targetOf(target, "invoice");
+    const entry = targetOf(target, "journal_entry");
+    return invoice !== undefined ? { invoice } : entry !== undefined ? { entry } : null;
+  });
   const close = () => setPage(null);
   if (page === "new-bill") {
     return <BillForm data={data} onSaved={onSaved} onClose={close} />;
@@ -24,7 +29,7 @@ export function Accounting({ data, can, onSaved }: ScreenProps) {
   }
   const invoice = page !== null && "invoice" in page ? data.invoices.find((candidate) => candidate.id === page.invoice) : undefined;
   if (invoice !== undefined) {
-    return <InvoicePage key={invoice.id} invoice={invoice} data={data} can={can} onSaved={onSaved} onClose={close} />;
+    return <InvoicePage key={invoice.id} invoice={invoice} data={data} can={can} onSaved={onSaved} onClose={close} openRecord={openRecord} mayOpenRecord={mayOpenRecord} />;
   }
   const entry = page !== null && "entry" in page ? data.journalEntries.find((candidate) => candidate.id === page.entry) : undefined;
   if (entry !== undefined) {
