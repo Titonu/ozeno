@@ -20,6 +20,7 @@ import { advanceOpportunity, billAndPostOrder, invoiceAndPostOrder, receivePurch
 import { addAccount, addProduct, agentContactInput, changeAccount, changeProduct, closePeriod, openYear, purchaseContact, salesContact } from "./masters.js";
 import { addOpportunity, addPurchaseOrder, addSalesOrder, cancelPurchase, cancelSale, confirmPurchase, confirmSale } from "./orders.js";
 import { chooseDefaultAccounts, postBill, postJournal, postOpeningInvoice, postOpeningStock, recordPayment, reversePayment, voidDocument } from "./postings.js";
+import { removeStockLevel, setStockLevel } from "./reorder.js";
 import { setupCompany } from "./setup.js";
 import { deliverSalesLine, writeOffStock } from "./stock.js";
 import { TABLE_RULES } from "./tables.js";
@@ -151,6 +152,22 @@ proposable(writeOffStock, {
   title: "Write off stock",
   module: "inventory",
   subject: async (db, ctx, input) => `${input.quantity} ${(await loadProduct(db, ctx, input.productId)).name}, ${input.reason}`,
+});
+proposable(setStockLevel, {
+  title: "Set a stock level",
+  module: "inventory",
+  async subject(db, ctx, input) {
+    const product = await loadProduct(db, ctx, input.productId);
+    return `${product.sku} ${product.name}: minimum ${input.minQty}, target ${input.targetQty}`;
+  },
+});
+proposable(removeStockLevel, {
+  title: "Remove a stock level",
+  module: "inventory",
+  async subject(db, ctx, input) {
+    const product = await loadProduct(db, ctx, input.productId);
+    return `${product.sku} ${product.name}`;
+  },
 });
 // The warehouse's work, so those who read inventory read what it is about.
 proposable(deliverSalesLine, {

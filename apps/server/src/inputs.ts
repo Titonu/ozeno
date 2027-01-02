@@ -21,6 +21,9 @@ export const quantity = z
   .string()
   .regex(/^(?!0+(?:\.0+)?$)\d{1,14}(?:\.\d{1,6})?$/)
   .describe('How many, in the product\'s own unit, as decimal text above zero, such as "2" or "1.5".');
+/** A stock level, which may be zero. */
+export const level = z.string().regex(/^\d{1,14}(?:\.\d{1,6})?$/);
+export const levelWords = (what: string): string => `${what}, in the product's own unit, as decimal text, such as "0" or "12.5".`;
 const MINOR = "in the smallest unit of the company's currency, as digits only. With two decimals, \"1250\" is 12.50.";
 /** Whole units of the currency's smallest part, such as cents. */
 export const minorUnits = z.string().regex(/^\d{1,20}$/).describe(`An amount ${MINOR}`);

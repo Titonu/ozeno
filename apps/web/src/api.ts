@@ -244,6 +244,26 @@ export interface AuditEventDto {
 }
 
 /** Sections the server omits when the caller may not read them; `loadDashboard` fills them in. */
+/** Where a product with a minimum stands. Quantities are exact text. */
+export interface StockLevelDto {
+  readonly productId: string;
+  readonly sku: string;
+  readonly name: string;
+  readonly unit: string;
+  readonly minQty: string;
+  readonly maxQty: string;
+  readonly multipleQty?: string;
+  readonly onHandQty: string;
+  readonly onOrderQty: string;
+  readonly toDeliverQty: string;
+  readonly expectedQty: string;
+  readonly state: "low" | "waiting" | "enough";
+  /** Since when a waiting product has been late. */
+  readonly lateSince?: string;
+  /** Only when low. */
+  readonly orderQty?: string;
+}
+
 export interface DashboardData {
   readonly tenantId: string;
   readonly companyId: string;
@@ -283,6 +303,8 @@ export interface DashboardData {
   };
   readonly inventoryAvailability: readonly InventoryAvailabilityDto[];
   readonly deliveries: readonly DeliveryDto[];
+  /** Absent unless the role can read inventory. */
+  readonly stockLevels?: readonly StockLevelDto[];
   readonly purchaseOrders: readonly PurchaseOrderDto[];
   readonly auditChain: readonly AuditEventDto[];
   readonly auditChainValid: boolean;

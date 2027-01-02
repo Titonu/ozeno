@@ -10,15 +10,19 @@ import { FormPage } from "../ui/FormPage";
 import { LedgerTable } from "../ui/LedgerTable";
 import { ActiveField, activeWord, changedFields, type ScreenProps } from "./shared";
 import { DeliveryForm, inStock, placesOf, WriteOffForm } from "./StockForms";
+import { StockLevelForm, StockLevels } from "./StockLevels";
 
 const costing = (method: string) => COSTING.get(method) ?? inWords(method);
 
-export function Inventory({ data, can, onSaved }: ScreenProps) {
-  const [open, setOpen] = useState<ProductDto | "new" | "write-off" | { readonly deliver: DeliveryDto } | null>(null);
+export function Inventory({ data, can, busy, run, onSaved }: ScreenProps) {
+  const [open, setOpen] = useState<ProductDto | "new" | "write-off" | { readonly deliver: DeliveryDto } | { readonly level: string | undefined } | null>(null);
   const { products, valuationLayers: layers } = data.inventory;
   const close = () => setOpen(null);
   if (open === "write-off") {
     return <WriteOffForm data={data} onSaved={onSaved} onClose={close} />;
+  }
+  if (open !== null && open !== "new" && "level" in open) {
+    return <StockLevelForm data={data} productId={open.level} onSaved={onSaved} onClose={close} />;
   }
   if (open !== null && open !== "new" && "deliver" in open) {
     return <DeliveryForm line={open.deliver} data={data} onSaved={onSaved} onClose={close} />;
@@ -95,6 +99,7 @@ export function Inventory({ data, can, onSaved }: ScreenProps) {
           ]}
         />
       </section>
+      <StockLevels rows={data.stockLevels ?? []} can={can} busy={busy} run={run} onSet={(level) => setOpen({ level })} />
       <section>
         <div className="oz-section-head">
           <h2 className="oz-section">Stock by location</h2>

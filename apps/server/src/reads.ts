@@ -22,6 +22,7 @@ import { computeSalesOrderTotals } from "@ozeno/crm";
 import { loadListedSalesOrder, pageDeliveries, pageOpportunities, pageSalesOrders, pageStages, type ListedSalesOrder } from "@ozeno/crm/pg";
 import { listSupplierPlaces, pageProducts, pageStock } from "@ozeno/inventory/pg";
 import { computePurchaseOrderTotals } from "@ozeno/purchase";
+import { readStockLevels } from "@ozeno/pulse/pg";
 import { isMatchedBill, loadListedPurchaseOrder, pagePurchaseOrders, type ListedPurchaseOrder } from "@ozeno/purchase/pg";
 import type { AgentIdentity } from "./agents.js";
 import { BRIEF_PERMISSIONS, readBrief, serverToday } from "./brief.js";
@@ -286,6 +287,33 @@ export const READS: readonly ReadTool[] = [
         delivered,
         remaining,
       })),
+  }),
+  tool({
+    name: "inventory.reorder.list",
+    title: "List stock levels",
+    description:
+      "Lists the products that have a minimum stock level, by code: what is on hand, on order from suppliers and still to deliver, and whether it is low (order more), waiting (enough is on order) or enough.",
+    permissions: ["inventory:read"],
+    input: z.object({ ...search("product code or name"), ...byProduct, state: z.enum(["low", "waiting", "enough"]).describe("Only products in this state. Left out, all of them.").optional(), ...page }).strict(),
+    run: async (db, { context }, { limit, cursor, ...filter }) =>
+      listed(
+        await readStockLevels(db, context, { ...filter, today: new Date().toISOString().slice(0, 10), page: { limit, cursor } }),
+        ({ ruleId: _rule, sku, unit, locationId, minQty, maxQty, multipleQty, onHandQty, reservedQty, onOrderQty, toDeliverQty, expectedQty, orderQty, ...rest }) => ({
+          ...rest,
+          code: sku,
+          unit,
+          placeId: locationId,
+          minimum: minQty,
+          target: maxQty,
+          multiple: multipleQty,
+          onHand: onHandQty,
+          reserved: reservedQty,
+          onOrder: onOrderQty,
+          toDeliver: toDeliverQty,
+          expected: expectedQty,
+          toOrder: orderQty,
+        }),
+      ),
   }),
   tool({
     name: "purchase.order.list",

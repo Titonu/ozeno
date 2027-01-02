@@ -17,6 +17,12 @@ export function typedQuantity(text: string): string | null {
   return plain === null || !/[1-9]/.test(plain) || plain.split(".")[0]!.length > 14 ? null : plain;
 }
 
+/** A stock level: as a quantity, and zero is allowed. */
+export function typedLevel(text: string): string | null {
+  const plain = plainDecimal(text, 6);
+  return plain === null || plain.split(".")[0]!.length > 14 ? null : plain;
+}
+
 /** "1,200.5" as "120050" when the currency has 2 decimals. */
 export function typedAmount(text: string, scale: number): string | null {
   const plain = plainDecimal(text, scale);
@@ -47,6 +53,10 @@ export class Typed {
 
   quantity(field: string, text: string): string {
     return this.#read(field, typedQuantity(text), "Use a number above zero", "");
+  }
+
+  level(field: string, text: string): string {
+    return this.#read(field, typedLevel(text), "Use a number, zero or more", "");
   }
 
   amount(field: string, text: string, positive = false): string {

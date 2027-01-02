@@ -238,6 +238,18 @@ const SAMPLES: Readonly<Record<string, Sample>> = {
     agent: async () => ({ id: randomUUID(), productId: "prod-sensor", quantity: "1", writeOffDate: "2026-04-12", reason: "Broken in transport" }),
     creates: "stock_moves",
   },
+  "inventory.reorder_rule.set": {
+    roles: ["owner", "warehouse"],
+    agent: async () => ({ productId: await product(), minQty: "1", targetQty: "5" }),
+  },
+  "inventory.reorder_rule.remove": {
+    roles: ["owner", "warehouse"],
+    agent: async () => {
+      const productId = await product();
+      await ok("owner", "inventory.reorder_rule.set", { productId, minQty: "1", targetQty: "5" });
+      return { productId };
+    },
+  },
   "crm.order.deliver_line": {
     roles: ["owner", "warehouse"],
     agent: async () => {

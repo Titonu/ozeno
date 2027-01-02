@@ -651,6 +651,12 @@ select {
   white-space: nowrap;
 }
 
+/* A table with many columns, so that its actions stay on screen */
+.oz-dense .oz-table th,
+.oz-dense .oz-table td {
+  padding-inline: var(--oz-space-2);
+}
+
 .oz-table th {
   height: 36px;
   color: var(--oz-muted);

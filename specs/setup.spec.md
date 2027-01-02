@@ -2,6 +2,8 @@
 
 > **Status:** Frozen (Human Gate #1 — 2027-01-02) • **Packages:** `packages/kernel`, `modules/*`, `apps/server`, `apps/web` (`AGPLv3`), `packages/zenui` (`MIT`) if a control is missing
 > **Depends On:** [foundation](./foundation.spec.md), [hardening](./hardening.spec.md), [proposals](./proposals.spec.md), [zenui-v2](./zenui-v2.spec.md)
+>
+> **Amended by [reorder-rules](./reorder-rules.spec.md)** (2027-01-02): `inventory.reorder_rule.set` can create a record and takes no `id`, because the product names it.
 
 > **Amended by:** [zenui-v2-1](./zenui-v2-1.spec.md) (2027-01-02): "Each list gets one main button" in section 7 now reads "one button in its heading", in the `plain` kind.
 
