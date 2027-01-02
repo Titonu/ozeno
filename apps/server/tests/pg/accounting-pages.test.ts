@@ -468,6 +468,27 @@ describe("every route here", () => {
     expect(await state()).toBe(before);
   });
 
+  it("finds the same invoices when a search matches more contacts than are named one by one", async () => {
+    const before = await all<Invoice>("lists/invoices", "limit=100&search=apex");
+    expect(before.length).toBeGreaterThan(2);
+    expect(new Set(before.map((invoice) => invoice["contact"]))).toEqual(new Set(["Apex Supply"]));
+    // 5,001 more contacts with that word in their name and no documents. Stored directly: the rules that check a contact are not in question here.
+    const client = await test.owner.connect();
+    try {
+      await client.query("SET session_replication_role = replica");
+      await client.query("INSERT INTO ozeno.parties (tenant_id, company_id, id, kind, name) SELECT $1, $2, 'many-' || n, 'organization', 'Apex branch ' || n FROM generate_series(1, 5001) n", [TENANT, HQ]);
+    } finally {
+      await client.query("SET session_replication_role = origin");
+      client.release();
+    }
+    expect((await all<Invoice>("lists/invoices", "limit=100&search=apex")).map((invoice) => invoice.id)).toEqual(before.map((invoice) => invoice.id));
+    expect((await all<Invoice>("lists/invoices", "limit=2&search=apex")).map((invoice) => invoice.id)).toEqual(before.map((invoice) => invoice.id));
+    expect(await all<Invoice>("lists/invoices", "limit=100&search=apex%20branch")).toEqual([]);
+    const theirs = await callTool(agent, "accounting.invoice.list", { limit: 100, search: "apex" });
+    expect((("value" in theirs ? theirs.value : undefined) as Page<{ id: string }>).rows.map((invoice) => invoice.id)).toEqual(before.map((invoice) => invoice.id));
+    await test.owner.query("DELETE FROM ozeno.parties WHERE tenant_id = $1 AND company_id = $2 AND id LIKE 'many-%'", [TENANT, HQ]);
+  });
+
   it("neither hides nor repeats an invoice when one is added between two pages (I-LOAD-02)", async () => {
     const before = await all<Invoice>("lists/invoices", "limit=100");
     const first = await read<Page<Invoice>>("lists/invoices?limit=3");

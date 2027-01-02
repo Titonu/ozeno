@@ -1,6 +1,6 @@
-import { and, eq, inArray, lt, or, sql, type SQL } from "drizzle-orm";
+import { and, eq, inArray, lt, or, sql } from "drizzle-orm";
 import { trimDecimalZeros, type SecurityContext } from "@ozeno/kernel";
-import { betweenDays, containsText, hasNumber, inCompany, paging, parties, valueOf, type OzenoDb, type Page, type PageRequest } from "@ozeno/kernel/db";
+import { betweenDays, containsText, hasNumber, inCompany, paging, parties, partyNamed, partyNames, type OzenoDb, type Page, type PageRequest } from "@ozeno/kernel/db";
 import { products } from "@ozeno/inventory/pg";
 import type { Opportunity, PipelineStageDefinition, SalesOrder } from "../index.js";
 import { loadSalesOrder, loadSalesOrders, opportunityOf, type DeliveryLine } from "./load.js";
@@ -101,16 +101,15 @@ export interface SalesOrderFilter {
 /** Newest first. */
 export async function pageSalesOrders(db: OzenoDb, ctx: Scope, filter: PageRequest & SalesOrderFilter): Promise<Page<ListedSalesOrder>> {
   const pages = paging("sales_order", [[salesOrders.number, "bigint"]], "desc", filter);
-  // Every order has its customer. Read by key, which needs no statistics to be planned well.
-  const customer = valueOf(parties.name, parties, ctx, salesOrders.partyId) as SQL<string>;
+  const named = await partyNamed(db, ctx, salesOrders.partyId, filter.search);
   const { rows, ...rest } = pages.page(
     await db
-      .select({ id: salesOrders.id, customer, position: pages.position })
+      .select({ id: salesOrders.id, partyId: salesOrders.partyId, position: pages.position })
       .from(salesOrders)
       .where(
         and(
           inCompany(salesOrders, ctx),
-          filter.search === undefined ? undefined : or(containsText([customer], filter.search), hasNumber(salesOrders.number, filter.search)),
+          named === undefined ? undefined : or(named, hasNumber(salesOrders.number, filter.search)),
           filter.status === undefined ? undefined : eq(salesOrders.status, filter.status),
           filter.partyId === undefined ? undefined : eq(salesOrders.partyId, filter.partyId),
           filter.productId === undefined
@@ -124,7 +123,9 @@ export async function pageSalesOrders(db: OzenoDb, ctx: Scope, filter: PageReque
       .limit(pages.limit),
   );
   const loaded = new Map((await loadSalesOrders(db, ctx, rows.map((row) => row.id))).map((order) => [order.id, order]));
-  return { ...rest, rows: rows.map((row) => ({ order: loaded.get(row.id)!, customer: row.customer })) };
+  // Every order has its customer.
+  const names = await partyNames(db, ctx, rows.map((row) => row.partyId));
+  return { ...rest, rows: rows.map((row) => ({ order: loaded.get(row.id)!, customer: names.get(row.partyId) ?? "" })) };
 }
 
 export async function loadListedSalesOrder(db: OzenoDb, ctx: Scope, id: string): Promise<ListedSalesOrder> {

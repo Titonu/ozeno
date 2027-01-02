@@ -1,6 +1,6 @@
-import { and, asc, eq, inArray, or, sql, type SQL } from "drizzle-orm";
+import { and, asc, eq, inArray, or, sql } from "drizzle-orm";
 import { createMoney, type Money } from "@ozeno/kernel";
-import { betweenDays, containsText, hasNumber, inCompany, journalEntries, paging, parties, toMinorUnits, valueOf, type OzenoDb, type Page, type PageRequest } from "@ozeno/kernel/db";
+import { betweenDays, hasNumber, inCompany, journalEntries, paging, parties, partyNamed, partyNames, toMinorUnits, valueOf, type OzenoDb, type Page, type PageRequest } from "@ozeno/kernel/db";
 import type { Invoice, InvoiceStatus } from "../index.js";
 import { loadInvoices, type Scope } from "./load.js";
 import { invoices, settlements } from "./tables.js";
@@ -33,16 +33,15 @@ const shownStatus = sql`(CASE WHEN ${invoices.status} <> 'posted' THEN ${invoice
 export async function pageInvoices(db: OzenoDb, ctx: Scope, filter: PageRequest & InvoiceFilter): Promise<Page<ListedInvoice>> {
   // The expression of the index `invoices_order`.
   const pages = paging("invoice", [[invoices.issueDate, "date"], [sql`COALESCE(${invoices.number}, 0)`, "bigint"], [invoices.id, "text"]], "desc", filter);
-  // Every invoice has its contact.
-  const contact = valueOf(parties.name, parties, ctx, invoices.partyId) as SQL<string>;
+  const named = await partyNamed(db, ctx, invoices.partyId, filter.search);
   const { rows, ...rest } = pages.page(
     await db
-      .select({ id: invoices.id, number: invoices.number, contact, position: pages.position })
+      .select({ id: invoices.id, number: invoices.number, partyId: invoices.partyId, position: pages.position })
       .from(invoices)
       .where(
         and(
           inCompany(invoices, ctx),
-          filter.search === undefined ? undefined : or(containsText([contact], filter.search), hasNumber(invoices.number, filter.search)),
+          named === undefined ? undefined : or(named, hasNumber(invoices.number, filter.search)),
           filter.direction === undefined ? undefined : eq(invoices.direction, filter.direction),
           filter.status === undefined ? undefined : sql`${shownStatus} = ${filter.status}`,
           filter.partyId === undefined ? undefined : eq(invoices.partyId, filter.partyId),
@@ -54,7 +53,9 @@ export async function pageInvoices(db: OzenoDb, ctx: Scope, filter: PageRequest 
       .limit(pages.limit),
   );
   const loaded = new Map((await loadInvoices(db, ctx, rows.map((row) => row.id))).map((invoice) => [invoice.id, invoice]));
-  return { ...rest, rows: rows.map((row) => ({ invoice: loaded.get(row.id)!, number: row.number?.toString() ?? null, contact: row.contact })) };
+  // Every invoice has its contact.
+  const names = await partyNames(db, ctx, rows.map((row) => row.partyId));
+  return { ...rest, rows: rows.map((row) => ({ invoice: loaded.get(row.id)!, number: row.number?.toString() ?? null, contact: names.get(row.partyId) ?? "" })) };
 }
 
 /** Undefined when the company has no such invoice. */
@@ -107,14 +108,21 @@ export async function findEntryDocuments(db: OzenoDb, ctx: Scope, entries: reado
     .select({ id: invoices.id, direction: invoices.direction, number: invoices.number })
     .from(invoices)
     .where(and(inCompany(invoices, ctx), inArray(invoices.id, entries.map((entry) => entry.sourceId))));
-  const paid = await db
-    .select({ entryId: settlements.entryId, direction: valueOf(invoices.direction, invoices, ctx, settlements.invoiceId) as SQL<string>, number: valueOf(invoices.number, invoices, ctx, settlements.invoiceId) })
+  const payments = await db
+    .select({ entryId: settlements.entryId, invoiceId: settlements.invoiceId })
     .from(settlements)
     .where(and(inCompany(settlements, ctx), inArray(settlements.entryId, entries.map((entry) => entry.id))))
     .orderBy(asc(settlements.invoiceId));
+  // The invoices they pay, in one read.
+  const paidIds = [...new Set(payments.map((payment) => payment.invoiceId))];
+  const paidInvoices = paidIds.length === 0 ? [] : await db.select({ id: invoices.id, direction: invoices.direction, number: invoices.number }).from(invoices).where(and(inCompany(invoices, ctx), inArray(invoices.id, paidIds)));
+  const paidById = new Map(paidInvoices.map((row) => [row.id, row]));
   const byInvoice = new Map(posted.map((row) => [row.id, row]));
   // One entry can pay several invoices. It is named for the first of them by id, as the page has always done.
-  const byEntry = new Map([...paid].reverse().map((row) => [row.entryId, row]));
+  const byEntry = new Map([...payments].reverse().flatMap((payment) => {
+    const invoice = paidById.get(payment.invoiceId);
+    return invoice === undefined ? [] : [[payment.entryId, invoice] as const];
+  }));
   const found = new Map<string, EntryDocument>();
   for (const entry of entries) {
     const invoice = byInvoice.get(entry.sourceId);

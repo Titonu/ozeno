@@ -19,6 +19,9 @@ async function main(): Promise<void> {
   try {
     const result = await migrateDatabase(owner, { appPassword });
     console.log(`Migrations: ${result.applied.length} applied, ${result.skipped.length} already present`);
+    if (result.statisticsError !== undefined) {
+      console.warn(`The database's statistics could not be refreshed (${result.statisticsError}). PostgreSQL will gather them by itself; until then large lists may open slowly.`);
+    }
   } finally {
     await owner.end();
   }

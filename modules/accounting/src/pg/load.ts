@@ -1,5 +1,5 @@
-import { and, asc, eq, inArray, isNull, type SQL } from "drizzle-orm";
-import { companies, fiscalPeriods, groupRows, journalEntries, loadJournalEntry, toMinorUnits, valueOf, type OzenoDb } from "@ozeno/kernel/db";
+import { and, asc, eq, inArray, isNull } from "drizzle-orm";
+import { companies, fiscalPeriods, groupRows, journalEntries, loadJournalEntry, toMinorUnits, type OzenoDb } from "@ozeno/kernel/db";
 import { createMoney, trimDecimalZeros, toRateString, type CurrencyCode, type JournalEntry, type SecurityContext } from "@ozeno/kernel";
 import type {
   BankStatementLine,
@@ -167,10 +167,8 @@ async function loadRows(db: OzenoDb, ctx: Scope, ids?: readonly string[]) {
       ),
     )
     .orderBy(asc(invoiceLines.invoiceId), asc(invoiceLines.lineNo));
-  // The entry's number decides the order. Every settlement has its entry.
-  const entryNumber = valueOf(journalEntries.number, journalEntries, ctx, settlements.entryId) as SQL<bigint>;
-  const settledRows = await db
-    .select({ row: settlements, number: entryNumber })
+  const settlementRows = await db
+    .select()
     .from(settlements)
     .where(
       and(
@@ -178,9 +176,23 @@ async function loadRows(db: OzenoDb, ctx: Scope, ids?: readonly string[]) {
         eq(settlements.companyId, ctx.companyId),
         ids && inArray(settlements.invoiceId, [...ids]),
       ),
-    )
-    .orderBy(asc(entryNumber));
-  return { rows, lines, settled: settledRows };
+    );
+  // The entry's number decides the order, and every settlement has its entry. The numbers come in one read:
+  // for a few invoices by the entries' ids, and for the whole company all of them, as a list of ids would
+  // reach PostgreSQL's limit of parameters.
+  const entryIds = [...new Set(settlementRows.map((row) => row.entryId))];
+  const entries =
+    entryIds.length === 0
+      ? []
+      : await db
+          .select({ id: journalEntries.id, number: journalEntries.number })
+          .from(journalEntries)
+          .where(and(eq(journalEntries.tenantId, ctx.tenantId), eq(journalEntries.companyId, ctx.companyId), ids && inArray(journalEntries.id, entryIds)));
+  const numberOf = new Map(entries.map((entry) => [entry.id, entry.number]));
+  const settled = settlementRows
+    .map((row) => ({ row, number: numberOf.get(row.entryId) ?? 0n }))
+    .sort((a, b) => (a.number < b.number ? -1 : a.number > b.number ? 1 : 0));
+  return { rows, lines, settled };
 }
 
 function buildInvoice(row: InvoiceRow, lines: readonly LineRow[], settled: readonly { row: SettlementRow }[], ctx: Scope): Invoice {

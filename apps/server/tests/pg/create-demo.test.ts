@@ -108,7 +108,11 @@ describe("admin create-demo", () => {
   }, 120_000);
 
   it("answers already-present on a second run, also after someone was invited", async () => {
+    // What PostgreSQL believes the table holds. The first run's login could not count it; this one can.
+    const believed = async () => (await test.owner.query<{ n: number }>("SELECT reltuples::float8 AS n FROM pg_class WHERE oid = 'ozeno.parties'::regclass")).rows[0]!.n;
+    expect(await believed()).toBeLessThan(25);
     const again = createDemo([], "");
+    expect(await believed()).toBeGreaterThanOrEqual(25);
     expect([again.status, again.stdout.split("\n")[0]]).toEqual([0, "Demo company demo/kayu-raya: already-present"]);
     await grant(test, await createUser(test, "guest@x.test", PASSWORD), "demo", "kayu-raya", "viewer");
     const invited = createDemo([], "");

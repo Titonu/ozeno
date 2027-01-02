@@ -15,6 +15,8 @@ export interface MigrateOptions {
 export interface MigrationResult {
   readonly applied: readonly string[];
   readonly skipped: readonly string[];
+  /** Why the statistics could not be refreshed. The migrations stand all the same. */
+  readonly statisticsError?: string;
 }
 
 function checksumOf(sql: string): string {
@@ -73,7 +75,8 @@ export async function migrateDatabase(ownerPool: Pool, options: MigrateOptions =
     if (options.appPassword !== undefined) {
       await client.query(`ALTER ROLE ozeno_app LOGIN PASSWORD ${client.escapeLiteral(options.appPassword)}`);
     }
-    return { applied, skipped };
+    const statisticsError = await refreshStatistics(client);
+    return { applied, skipped, ...(statisticsError === undefined ? {} : { statisticsError }) };
   } finally {
     try {
       await client.query("SELECT pg_advisory_unlock(hashtextextended($1, 0))", [MIGRATION_LOCK_KEY]);
@@ -81,6 +84,23 @@ export async function migrateDatabase(ownerPool: Pool, options: MigrateOptions =
       releaseError = error instanceof Error ? error : new Error(String(error));
     }
     client.release(releaseError);
+  }
+}
+
+/**
+ * Has PostgreSQL count and sample every table, so that it plans the first reads well. Without this it guesses
+ * until its own background pass comes round, and a guess can read a whole table for each row of a page. That
+ * matters right after a restore or another large load, and this step runs at every start. A table the login
+ * may not analyze is skipped with a notice, not an error. Returns why it failed, if it did: it never throws.
+ */
+export async function refreshStatistics(owner: { query(sql: string): Promise<unknown> }): Promise<string | undefined> {
+  try {
+    await owner.query("ANALYZE");
+    return undefined;
+  } catch (error) {
+    // Statistics only make reads faster. A start or a finished load must not fail for want of them, and
+    // PostgreSQL gathers them by itself a little later.
+    return error instanceof Error ? error.message : String(error);
   }
 }
 

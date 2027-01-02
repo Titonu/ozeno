@@ -228,6 +228,8 @@ docker compose up -d
 
 Sign in with the email and password from the time of the backup. Your companies, their records and the audit log are as they were.
 
+A restored database has no statistics, and without them PostgreSQL plans large lists badly. The last command takes care of it: every start refreshes them before the app comes up.
+
 ## Reset a password
 
 An owner can create a one-time reset link for any member under **Members**, and sends it to them.
