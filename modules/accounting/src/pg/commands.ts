@@ -13,6 +13,7 @@ import {
 } from "@ozeno/kernel/db";
 import {
   applyPayment,
+  assertOpenPeriod,
   computeInvoiceTotals,
   InvalidInvoiceError,
   postInvoice,
@@ -52,12 +53,13 @@ import {
   loadPostingSettings,
   loadRequiredInvoice,
   loadSettlementRecord,
+  paidInvoiceId,
   type Ledger,
   type PostingSettingsView,
   type Scope,
 } from "./load.js";
 import { bankStatementLines, exchangeRates, invoiceLines, invoices, postingSettings, settlements } from "./tables.js";
-import { RecordNotFoundError } from "@ozeno/kernel/db";
+import { FieldConflictError, listAccounts, RecordNotFoundError } from "@ozeno/kernel/db";
 
 export type Actor = Scope & Pick<SecurityContext, "actorId" | "actorType" | "agentId">;
 
@@ -206,6 +208,28 @@ export async function savePostingSettings(
   await audit(db, ctx, "posting_settings", ctx.companyId, "save", input);
 }
 
+/** The accounts new orders and opening balances post to. Companies from before these existed choose them once. */
+export async function saveDefaultAccounts(
+  db: OzenoDb,
+  ctx: Actor,
+  input: { readonly salesAccountId: string; readonly openingBalanceAccountId: string },
+): Promise<void> {
+  await requireActiveAccounts(db, ctx, [input.salesAccountId, input.openingBalanceAccountId]);
+  const types = new Map((await listAccounts(db, ctx)).map((account) => [account.id, account.type]));
+  if (types.get(input.salesAccountId) !== "revenue") {
+    throw new FieldConflictError("salesAccountId", "Choose a revenue account");
+  }
+  if (types.get(input.openingBalanceAccountId) !== "equity") {
+    throw new FieldConflictError("openingBalanceAccountId", "Choose an equity account");
+  }
+  await loadPostingSettings(db, ctx);
+  await db
+    .update(postingSettings)
+    .set(input)
+    .where(and(eq(postingSettings.tenantId, ctx.tenantId), eq(postingSettings.companyId, ctx.companyId)));
+  await audit(db, ctx, "posting_settings", ctx.companyId, "save", input);
+}
+
 export async function saveExchangeRate(
   db: OzenoDb,
   ctx: Actor,
@@ -264,7 +288,7 @@ export interface DraftInvoiceInput {
 export async function createDraftInvoice(db: OzenoDb, ctx: Actor, input: DraftInvoiceInput): Promise<Invoice> {
   const id = input.id ?? randomUUID();
   if (input.dueDate !== undefined && input.dueDate < input.issueDate) {
-    throw new InvalidInvoiceError(`Invoice dueDate "${input.dueDate}" precedes issueDate "${input.issueDate}"`);
+    throw new InvalidInvoiceError(`It cannot be due on ${input.dueDate}, before its date ${input.issueDate}`);
   }
   const lines: InvoiceLine[] = input.lines.map((line) => {
     if (line.unitPrice.currency !== input.currency || line.unitPrice.scale !== input.scale) {
@@ -408,7 +432,8 @@ export async function applyPaymentCommand(
     paymentDate: input.paymentDate,
     cashAccountId: input.cashAccountId,
   };
-  const entryId = randomUUID();
+  // The payment and its entry share the caller's id, so the same request can never pay twice.
+  const entryId = payment.id;
 
   const result = applyPayment(invoice, payment, settings.accounts, periods, entryId);
   await postEntry(db, ctx, {
@@ -426,6 +451,65 @@ export async function applyPaymentCommand(
   });
   await audit(db, ctx, "invoice", invoice.id, "payment", { entryId, paymentId: payment.id });
   return result.invoice;
+}
+
+/** Takes one recorded payment back with a mirrored entry. The payment stays on record, marked reversed. */
+export async function reversePaymentCommand(
+  db: OzenoDb,
+  ctx: Actor,
+  input: { readonly paymentId: string; readonly reversalDate: string },
+): Promise<Invoice> {
+  const invoice = await loadRequiredInvoice(db, ctx, await paidInvoiceId(db, ctx, input.paymentId));
+  const payment = invoice.settlements?.find((settlement) => settlement.entryId === input.paymentId);
+  if (payment === undefined || payment.reversedOn !== undefined) {
+    throw new SubledgerError("This payment is already reversed");
+  }
+  assertFunctionalInvoice(invoice, await loadLedger(db, ctx));
+  if (input.reversalDate < payment.date) {
+    throw new InvalidInvoiceError(`The payment is dated ${payment.date}, so it cannot be reversed on ${input.reversalDate}`);
+  }
+  assertOpenPeriod(input.reversalDate, await loadPeriods(db, ctx));
+  const reversalEntryId = randomUUID();
+  await reverseEntry(db, ctx, input.paymentId, {
+    id: reversalEntryId,
+    reversalDate: input.reversalDate,
+    sourceType: "payment",
+    sourceId: input.paymentId,
+  });
+  await db.update(settlements).set({ reversalEntryId, reversedOn: input.reversalDate }).where(
+    and(eq(settlements.tenantId, ctx.tenantId), eq(settlements.companyId, ctx.companyId), eq(settlements.entryId, input.paymentId)),
+  );
+  await audit(db, ctx, "invoice", invoice.id, "reverse_payment", { paymentId: input.paymentId, reversalEntryId });
+  return loadRequiredInvoice(db, ctx, invoice.id);
+}
+
+export interface JournalLineInput {
+  readonly accountId: string;
+  readonly side: "debit" | "credit";
+  readonly amount: Money;
+}
+
+/** A balanced entry typed by hand. The caller has refused the accounts that documents keep. */
+export async function postJournalCommand(
+  db: OzenoDb,
+  ctx: Actor,
+  input: { readonly id: string; readonly entryDate: string; readonly memo: string; readonly sourceType: string; readonly sourceId: string; readonly lines: readonly JournalLineInput[] },
+): Promise<JournalEntry> {
+  assertOpenPeriod(input.entryDate, await loadPeriods(db, ctx));
+  await requireActiveAccounts(db, ctx, input.lines.map((line) => line.accountId));
+  await postEntry(db, ctx, {
+    id: input.id,
+    entryDate: input.entryDate,
+    sourceType: input.sourceType,
+    sourceId: input.sourceId,
+    memo: input.memo,
+    lines: input.lines.map(({ accountId, side, amount }) => {
+      const zero = createMoney(0n, amount.currency, amount.scale);
+      return { accountId, debit: side === "debit" ? amount : zero, credit: side === "credit" ? amount : zero };
+    }),
+  });
+  await audit(db, ctx, "journal_entry", input.id, "post", { sourceType: input.sourceType });
+  return loadJournalEntryRequired(db, ctx, input.id);
 }
 
 export async function postForeignInvoiceCommand(

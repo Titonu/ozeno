@@ -14,7 +14,7 @@ const purchase = (key: readonly string[], rest: Partial<TableRule> = {}): TableR
 
 export const TABLE_RULES: TableRules = {
   audit_events: "ignored",
-  /** Holds the last journal and invoice numbers given out. */
+  /** Holds the last journal, invoice and order numbers given out. */
   number_counters: "ignored",
 
   companies: { module: "company", key: [], readable: ["accounting:read"], ignored: ["created_at"] },
@@ -35,9 +35,10 @@ export const TABLE_RULES: TableRules = {
   valuation_layers: accounting(["id"], { ignored: ["seq"] }),
 
   pipeline_stages: crm(["id"]),
-  opportunities: crm(["id"]),
+  /** The owner is whoever saves it, so for a proposal the person who approves. */
+  opportunities: crm(["id"], { ignored: ["owner_id"] }),
   stage_events: crm(["seq"], { ignored: ["seq", "occurred_at"] }),
-  sales_orders: crm(["id"]),
+  sales_orders: crm(["id"], { numbers: ["number"] }),
   sales_order_lines: crm(["order_id", "line_no"]),
 
   products: inventory(["id"], { costs: ["standard_cost"] }),
@@ -47,7 +48,7 @@ export const TABLE_RULES: TableRules = {
   stock_reservations: inventory(["id"]),
   reorder_rules: inventory(["id"]),
 
-  purchase_orders: purchase(["id"]),
+  purchase_orders: purchase(["id"], { numbers: ["number"] }),
   purchase_order_lines: purchase(["order_id", "line_id"], { costs: ["unit_price"] }),
   purchase_bill_lines: purchase(["invoice_id", "line_id"]),
   purchase_settings: purchase([]),

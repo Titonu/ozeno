@@ -18,10 +18,12 @@
 - **Accounting:** invoices and bills, payments and settlements, bank statement import and reconciliation, multi-currency invoices and FX gain or loss.
 - **Company setup:** the owner of a new company picks the first month of the fiscal year and names the warehouse. That opens 12 periods and adds a short chart of accounts, the usual deal stages and the stock locations, in one transaction.
 - **Everyday records:** contacts, products, accounts and fiscal periods, added and changed in the web app. Records are made inactive, never deleted.
+- **Everyday documents:** deals, sales and purchase orders, expense bills, payments and journal entries, entered in the web app. Orders are numbered per company and can be cancelled until they are invoiced or goods arrive. A posted document is never edited: an invoice is voided and a payment reversed by an opposite entry. Ozeno records payments; it never moves money.
+- **Opening balances:** unpaid invoices and bills, stock and account balances from before the company used Ozeno.
 - **CRM and sales:** pipeline stages, opportunities with an audit trail of stage changes, sales orders that convert to posted invoices.
 - **Inventory and purchasing:** FIFO, average-cost and standard-cost valuation with purchase price variance, transfers, stock reservations, reorder rules, purchase orders, goods receipts, and three-way matched vendor bills.
 - **AI proposals.** An owner gives an external agent a token with chosen permissions. The agent can read and propose, never write or approve. The server runs the proposed action and rolls it back to record its exact changes, a person approves them, and the server runs it again and commits only if the changes are the same.
-- **HTTP API:** a dashboard snapshot, one route that runs every action (`POST /api/v1/actions/:name`: company setup, contacts, products, accounts, periods, moving a deal, invoicing an order, receiving and billing a purchase), the same actions for agents to propose, and a health check that reports PostgreSQL status.
+- **HTTP API:** a dashboard snapshot, one route that runs every action (`POST /api/v1/actions/:name`: company setup, contacts, products, accounts, periods, deals, orders, receipts, invoices and bills, payments, corrections, journal entries and opening balances), the same actions for agents to propose, and a health check that reports PostgreSQL status.
 - **Web app:** screens for sales, inventory, purchasing, contacts, accounting and settings, with the same actions, an Approvals screen that shows every change a proposal would make, and an Agents screen where owners create and revoke agents.
 - **Demo data:** `seed` loads a small company through the same commands the API uses.
 
@@ -32,6 +34,7 @@
 - Background job queues (`PgBoss`), full-text and vector search (`tsvector`, `pgvector`).
 - Two-factor sign-in, SSO, email password reset, custom roles, and autopilot governance.
 - HTTP routes for bank reconciliation and FX (the modules exist).
+- Delivering stock for a sales order, and stock write-offs. Sales orders do not reduce stock yet.
 
 See [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md) for the technical detail.
 

@@ -271,6 +271,10 @@ code,
   gap: var(--oz-space-2);
 }
 
+.oz-actions--wrap {
+  flex-wrap: wrap;
+}
+
 /* Fields */
 input,
 select {
@@ -476,6 +480,8 @@ select {
 
 /* Tables */
 .oz-sheet {
+  /* Hidden headings are placed by position: without this they would widen the page on a phone. */
+  position: relative;
   max-width: 100%;
   overflow-x: auto;
   border: 1px solid var(--oz-line);
@@ -552,6 +558,93 @@ select {
 [data-density="compact"] .oz-table .oz-btn {
   font-size: var(--oz-text-dense);
   line-height: 18px;
+}
+
+/* The lines of a document while they are typed */
+.oz-lines td {
+  height: auto;
+  padding: var(--oz-space-2);
+  vertical-align: top;
+}
+
+.oz-lines th {
+  padding: 0 var(--oz-space-2);
+}
+
+.oz-lines tbody td.oz-num:not(:has(input)) {
+  padding-top: var(--oz-space-4);
+}
+
+.oz-table.oz-lines :is(input, select, .oz-btn) {
+  width: 100%;
+  height: 36px;
+}
+
+.oz-lines .oz-text {
+  min-width: 160px;
+}
+
+.oz-lines .oz-num {
+  min-width: 92px;
+}
+
+.oz-lines .oz-num input {
+  text-align: right;
+}
+
+.oz-lines small {
+  display: block;
+  white-space: normal;
+}
+
+.oz-cell-error :is(input, select) {
+  border: 2px solid var(--oz-stop);
+}
+
+.oz-cell-error small {
+  color: var(--oz-stop);
+}
+
+.oz-lines-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--oz-space-4);
+}
+
+.oz-totals {
+  min-width: 260px;
+  margin: 0;
+}
+
+.oz-totals > div {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--oz-space-5);
+  padding: var(--oz-space-1) 0;
+}
+
+.oz-totals > div:last-child {
+  border-top: 2px solid var(--oz-ink);
+  font-weight: 600;
+}
+
+/* A record's facts */
+.oz-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--oz-space-4) var(--oz-space-8);
+  margin: 0;
+}
+
+.oz-facts dt {
+  color: var(--oz-muted);
+}
+
+.oz-facts dd,
+.oz-totals dd {
+  margin: 0;
 }
 
 /* A value an agent suggests, until someone approves it */

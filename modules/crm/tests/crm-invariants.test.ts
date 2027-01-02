@@ -325,8 +325,9 @@ describe("I-CRM-03: Sales Order Exact Pricing & Lifecycle State Machine", () => 
     const confirmed = confirmSalesOrder(sent, "2026-04-15");
     expect(confirmed.status).toBe("confirmed");
 
-    // Cannot cancel confirmed order
-    expect(() => cancelSalesOrder(confirmed)).toThrow(InvalidSalesOrderStateError);
+    // A confirmed order can be cancelled until it is invoiced
+    expect(cancelSalesOrder(confirmed).status).toBe("cancelled");
+    expect(() => cancelSalesOrder({ ...confirmed, status: "invoiced", invoiceId: "inv-1" })).toThrow(InvalidSalesOrderStateError);
 
     const cancelled = cancelSalesOrder(draft);
     expect(cancelled.status).toBe("cancelled");

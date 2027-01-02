@@ -22,6 +22,7 @@ import {
 } from "@ozeno/kernel";
 import { Decimal } from "decimal.js";
 import { z } from "zod";
+import { lineAmounts } from "./line-amounts.js";
 
 /* -------------------------------------------------------------------------- */
 /* Internal Helpers                                                           */
@@ -29,11 +30,7 @@ import { z } from "zod";
 
 const POSITIVE_QTY_REGEX = /^\d+(?:\.\d{1,6})?$/;
 
-function roundHalfUpToBigInt(value: Decimal): bigint {
-  return BigInt(value.toDecimalPlaces(0, Decimal.ROUND_HALF_UP).toFixed(0));
-}
-
-function assertOpenPeriod(
+export function assertOpenPeriod(
   postingDate: string,
   periods: readonly FiscalPeriod[],
 ): void {
@@ -45,7 +42,7 @@ function assertOpenPeriod(
     if (postingDate >= period.startDate && postingDate <= period.endDate) {
       if (period.status === "closed") {
         throw new PeriodClosedError(
-          `Fiscal period "${period.id}" (${period.startDate}..${period.endDate}) is closed`,
+          `The period from ${period.startDate} to ${period.endDate} is closed`,
         );
       }
       matchedOpen = true;
@@ -53,7 +50,7 @@ function assertOpenPeriod(
   }
   if (!matchedOpen) {
     throw new PeriodClosedError(
-      `No open fiscal period covers posting date "${postingDate}"`,
+      `No open period contains ${postingDate}`,
     );
   }
 }
@@ -316,15 +313,9 @@ export function computeInvoiceTotals(
       );
     }
 
-    const lineSubMinor = roundHalfUpToBigInt(
-      qty.mul(new Decimal(line.unitPrice.minorUnits.toString())),
-    );
-    const lineTaxMinor = roundHalfUpToBigInt(
-      new Decimal(lineSubMinor.toString()).mul(line.taxRateBps).div(10_000),
-    );
-
-    const lineSubMoney = createMoney(lineSubMinor, currency, scale);
-    const lineTaxMoney = createMoney(lineTaxMinor, currency, scale);
+    const amounts = lineAmounts({ quantity: line.quantity, unitPriceMinor: line.unitPrice.minorUnits, taxRateBps: line.taxRateBps });
+    const lineSubMoney = createMoney(amounts.net, currency, scale);
+    const lineTaxMoney = createMoney(amounts.tax, currency, scale);
 
     lineSubtotals.push(lineSubMoney);
     lineTaxes.push(lineTaxMoney);
@@ -369,7 +360,7 @@ export function postInvoice(
         accountId: accounts.arAccountId,
         debit: totals.grandTotal,
         credit: zero,
-        memo: `AR for ${invoice.id}`,
+        memo: "Customer invoice",
       });
     }
     invoice.lines.forEach((line, idx) => {
@@ -388,7 +379,7 @@ export function postInvoice(
         accountId: accounts.taxPayableAccountId,
         debit: zero,
         credit: totals.taxTotal,
-        memo: `Output tax for ${invoice.id}`,
+        memo: "Output tax",
       });
     }
   } else {
@@ -408,7 +399,7 @@ export function postInvoice(
         accountId: accounts.taxReceivableAccountId,
         debit: totals.taxTotal,
         credit: zero,
-        memo: `Input tax for ${invoice.id}`,
+        memo: "Input tax",
       });
     }
     if (totals.grandTotal.minorUnits > 0n) {
@@ -416,7 +407,7 @@ export function postInvoice(
         accountId: accounts.apAccountId,
         debit: zero,
         credit: totals.grandTotal,
-        memo: `AP for ${invoice.id}`,
+        memo: "Supplier bill",
       });
     }
   }
@@ -450,7 +441,7 @@ export function voidInvoice(
 ): { readonly invoice: Invoice; readonly reversalEntry: JournalEntry } {
   if (invoice.status !== "posted") {
     throw new InvalidInvoiceStateError(
-      `Only posted unpaid invoices can be voided (current status: "${invoice.status}")`,
+      invoice.status === "voided" ? "It is already void" : invoice.status === "draft" ? "A draft has nothing to void" : "Reverse its payments first, then void it",
     );
   }
   if (invoice.amountPaid.minorUnits > 0n || activeSettlements(invoice).length > 0) {
@@ -475,7 +466,7 @@ export function voidInvoice(
   assertOpenPeriod(reversalDate, periods);
   if (reversalDate < originalEntry.entryDate) {
     throw new InvalidInvoiceError(
-      `Void date "${reversalDate}" cannot precede entry date "${originalEntry.entryDate}"`,
+      `It was posted on ${originalEntry.entryDate}, so it cannot be voided on ${reversalDate}`,
     );
   }
   const reversalEntry = reverseJournalEntry(originalEntry, reversalEntryId, reversalDate);
@@ -500,7 +491,7 @@ export function applyPayment(
 ): { readonly invoice: Invoice; readonly entry: JournalEntry } {
   if (invoice.status !== "posted" && invoice.status !== "partially_paid") {
     throw new InvalidInvoiceStateError(
-      `Cannot apply payment to invoice in status "${invoice.status}"`,
+      invoice.status === "paid" ? "It is already paid in full" : `A ${invoice.status === "voided" ? "void" : invoice.status} document cannot be paid`,
     );
   }
   if (payment.invoiceId !== invoice.id) {
@@ -511,7 +502,7 @@ export function applyPayment(
   assertOpenPeriod(payment.paymentDate, periods);
   if (precedesPosting(invoice, payment.paymentDate)) {
     throw new InvalidInvoiceError(
-      `Payment date "${payment.paymentDate}" cannot precede posting of invoice "${invoice.id}"`,
+      `The payment date ${payment.paymentDate} is before the date the invoice was posted`,
     );
   }
 
@@ -531,7 +522,7 @@ export function applyPayment(
   const remaining = subtractMoney(totals.grandTotal, invoice.amountPaid);
   if (payment.amount.minorUnits > remaining.minorUnits) {
     throw new OverpaymentError(
-      `Payment (${payment.amount.minorUnits}) exceeds remaining balance (${remaining.minorUnits})`,
+      "The payment is more than what is left to pay",
     );
   }
 
@@ -549,13 +540,13 @@ export function applyPayment(
             accountId: payment.cashAccountId,
             debit: payment.amount,
             credit: zero,
-            memo: `Payment ${payment.id} for ${invoice.id}`,
+            memo: "Payment",
           },
           {
             accountId: accounts.arAccountId,
             debit: zero,
             credit: payment.amount,
-            memo: `Settle AR for ${invoice.id}`,
+            memo: "Customer payment",
           },
         ]
       : [
@@ -563,13 +554,13 @@ export function applyPayment(
             accountId: accounts.apAccountId,
             debit: payment.amount,
             credit: zero,
-            memo: `Settle AP for ${invoice.id}`,
+            memo: "Supplier payment",
           },
           {
             accountId: payment.cashAccountId,
             debit: zero,
             credit: payment.amount,
-            memo: `Payment ${payment.id} for ${invoice.id}`,
+            memo: "Payment",
           },
         ];
 

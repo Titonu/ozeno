@@ -170,8 +170,11 @@ describe("I-PUR-01: RFQ -> PO Lifecycle & Exact Pricing", () => {
     const confirmed = confirmPurchaseOrder(sent, "2026-04-02");
     expect(confirmed.status).toBe("confirmed");
 
-    // Cannot cancel confirmed PO
-    expect(() => cancelPurchaseOrder(confirmed)).toThrow(InvalidPurchaseOrderStateError);
+    // A confirmed order can be cancelled until something is received or billed
+    expect(cancelPurchaseOrder(confirmed).status).toBe("cancelled");
+    for (const progress of [{ receivedQty: toDecimalString("1") }, { billedQty: toDecimalString("1") }]) {
+      expect(() => cancelPurchaseOrder({ ...confirmed, lines: confirmed.lines.map((line) => ({ ...line, ...progress })) })).toThrow(InvalidPurchaseOrderStateError);
+    }
 
     const cancelled = cancelPurchaseOrder(rfq);
     expect(cancelled.status).toBe("cancelled");

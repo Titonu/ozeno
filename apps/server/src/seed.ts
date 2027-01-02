@@ -48,7 +48,7 @@ export async function seedDemoWorkspace(pool: Pool, ctx: SecurityContext): Promi
 
 async function provisionDemo(db: OzenoDb, ctx: SecurityContext): Promise<void> {
 
-  const coa: readonly { readonly id: string; readonly code: string; readonly name: string; readonly type: "asset" | "liability" | "revenue" | "expense" }[] = [
+  const coa: readonly { readonly id: string; readonly code: string; readonly name: string; readonly type: "asset" | "liability" | "equity" | "revenue" | "expense" }[] = [
     { id: "1010-cash", code: "1010", name: "Operating Bank (USD)", type: "asset" },
     { id: "1100-ar", code: "1100", name: "Accounts Receivable", type: "asset" },
     { id: "1200-tax-in", code: "1200", name: "Input Tax Receivable", type: "asset" },
@@ -56,6 +56,7 @@ async function provisionDemo(db: OzenoDb, ctx: SecurityContext): Promise<void> {
     { id: "2100-ap", code: "2100", name: "Accounts Payable", type: "liability" },
     { id: "2150-stock-interim", code: "2150", name: "Stock Interim (GR/IR)", type: "liability" },
     { id: "2200-tax-out", code: "2200", name: "Output Tax Payable", type: "liability" },
+    { id: "3000-opening", code: "3000", name: "Opening Balance", type: "equity" },
     { id: "4000-rev", code: "4000", name: "Software & Hardware Revenue", type: "revenue" },
     { id: "5100-cogs", code: "5100", name: "Cost of Goods Sold", type: "expense" },
     { id: "5200-inv-loss", code: "5200", name: "Inventory Shrinkage", type: "expense" },
@@ -71,6 +72,7 @@ async function provisionDemo(db: OzenoDb, ctx: SecurityContext): Promise<void> {
     taxPayableAccountId: "2200-tax-out",
     taxReceivableAccountId: "1200-tax-in",
     salesAccountId: "4000-rev",
+    openingBalanceAccountId: "3000-opening",
   });
   await saveInventorySettings(db, ctx, {
     inventoryAssetAccountId: "1400-inventory",

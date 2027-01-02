@@ -14,14 +14,11 @@ import {
   type OzenoDb,
   type Permission,
 } from "@ozeno/kernel/db";
+import { newId, recordId, text } from "./inputs.js";
 import { needsSetup } from "./setup.js";
 
 /** Contacts, products, accounts and periods (specs/setup.spec.md §4). Records are made inactive, never deleted. */
 
-/** Chosen by the caller, so sending the same request twice cannot create the record twice. */
-export const newId = z.uuid().toLowerCase().optional();
-const recordId = z.string().min(1).max(200);
-const text = (max: number) => z.string().trim().min(1).max(max);
 const name = text(200);
 
 const CHANGES_NOTHING = "Change at least one field";

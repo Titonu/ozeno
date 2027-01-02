@@ -1,13 +1,14 @@
 import { useState } from "react";
 import { formatBps, formatMinorUnits } from "@ozeno/zenui";
 import { runAction, type OpportunityDto, type PipelineStageDto, type SalesOrderDto } from "../api";
-import { DatedAction } from "../DatedAction";
+import { saleName } from "../documents";
 import { moneyColumn } from "../money";
 import { inWords, statusOf } from "../status";
 import { Button } from "../ui/Button";
 import { Field } from "../ui/Field";
 import { FormPage } from "../ui/FormPage";
 import { LedgerTable } from "../ui/LedgerTable";
+import { DealForm, SalesOrderForm, SalesOrderPage } from "./SalesForms";
 import type { ScreenProps } from "./shared";
 
 /** Who set the chance of winning a deal. */
@@ -17,18 +18,34 @@ const CHANCE_SOURCES: ReadonlyMap<string, string> = new Map([
   ["ai_predicted", "Estimated by an agent"],
 ]);
 
-export function Sales({ data, can, busy, run, onSaved }: ScreenProps) {
-  const [moving, setMoving] = useState<OpportunityDto | null>(null);
+type Page = "new-deal" | "new-order" | { readonly move: OpportunityDto } | { readonly order: string };
+
+export function Sales(props: ScreenProps) {
+  const { data, can, onSaved } = props;
+  const [page, setPage] = useState<Page | null>(null);
+  const close = () => setPage(null);
   const stages = new Map(data.pipelineStages.map((stage) => [stage.id, stage.name]));
   const names = new Map(data.parties.map((party) => [party.id, party.name]));
-  const customer = (id: string) => names.get(id) ?? id;
+  const customer = (id: string) => names.get(id) ?? "Unknown contact";
   const numbers = new Map(data.invoices.map((invoice) => [invoice.id, invoice.number]));
   // A won deal is final.
   const isWon = (deal: OpportunityDto) => data.pipelineStages.some((stage) => stage.id === deal.stageId && stage.category === "won");
   const expected = moneyColumn("Expected", data.opportunities.map((deal) => deal.expectedRevenue));
   const pipeline = data.weightedPipeline;
-  if (moving !== null) {
-    return <MoveDeal deal={moving} stages={data.pipelineStages} onSaved={onSaved} onClose={() => setMoving(null)} />;
+  const total = moneyColumn("Total", data.salesOrders.map((order) => order.total));
+  const mayAdd = can("crm:write") && !data.needsSetup;
+  if (page === "new-deal") {
+    return <DealForm data={data} onSaved={onSaved} onClose={close} />;
+  }
+  if (page === "new-order") {
+    return <SalesOrderForm data={data} onSaved={onSaved} onClose={close} />;
+  }
+  if (page !== null && "move" in page) {
+    return <MoveDeal deal={page.move} stages={data.pipelineStages} onSaved={onSaved} onClose={close} />;
+  }
+  const opened = page === null ? undefined : data.salesOrders.find((order) => order.id === page.order);
+  if (opened !== undefined) {
+    return <SalesOrderPage key={opened.id} {...props} order={opened} onClose={close} />;
   }
   return (
     <>
@@ -36,12 +53,17 @@ export function Sales({ data, can, busy, run, onSaved }: ScreenProps) {
       <section>
         <div className="oz-section-head">
           <h2 className="oz-section">Deals</h2>
-          {pipeline !== null && (
-            <span className="tabular-nums">
-              {formatMinorUnits(pipeline.totalWeighted.minorUnits, pipeline.totalWeighted.currency, pipeline.totalWeighted.scale)} expected from {pipeline.openCount} open {pipeline.openCount === 1 ? "deal" : "deals"}, weighted by chance
-            </span>
+          {mayAdd && (
+            <Button kind="main" onClick={() => setPage("new-deal")}>
+              New deal
+            </Button>
           )}
         </div>
+        {pipeline !== null && (
+          <p className="tabular-nums">
+            {formatMinorUnits(pipeline.totalWeighted.minorUnits, pipeline.totalWeighted.currency, pipeline.totalWeighted.scale)} expected from {pipeline.openCount} open {pipeline.openCount === 1 ? "deal" : "deals"}, weighted by chance
+          </p>
+        )}
         <LedgerTable
           label="Deals"
           rows={data.opportunities}
@@ -56,7 +78,7 @@ export function Sales({ data, can, busy, run, onSaved }: ScreenProps) {
               cell: (deal) =>
                 can("crm:write") &&
                 !isWon(deal) && (
-                  <Button aria-label={`Move ${deal.title}`} onClick={() => setMoving(deal)}>
+                  <Button aria-label={`Move ${deal.title}`} onClick={() => setPage({ move: deal })}>
                     Move
                   </Button>
                 ),
@@ -68,7 +90,14 @@ export function Sales({ data, can, busy, run, onSaved }: ScreenProps) {
         />
       </section>
       <section>
-        <h2 className="oz-section">Sales orders</h2>
+        <div className="oz-section-head">
+          <h2 className="oz-section">Sales orders</h2>
+          {mayAdd && (
+            <Button kind="main" onClick={() => setPage("new-order")}>
+              New order
+            </Button>
+          )}
+        </div>
         <LedgerTable
           label="Sales orders"
           rows={data.salesOrders}
@@ -76,19 +105,20 @@ export function Sales({ data, can, busy, run, onSaved }: ScreenProps) {
           mark={(order) => (statusOf("salesOrder", order.status).posted ? "posted" : null)}
           empty="No sales orders yet."
           columns={[
-            { head: "Order", cell: (order) => order.id },
+            {
+              head: "Order",
+              cell: (order) => (
+                <Button aria-label={`Open ${saleName(order)}`} onClick={() => setPage({ order: order.id })}>
+                  {saleName(order)}
+                </Button>
+              ),
+            },
             { head: "Customer", cell: (order) => customer(order.partyId) },
             { head: "Date", cell: (order) => order.orderDate },
             { head: "Status", cell: (order) => statusOf("salesOrder", order.status).word },
             // Only those who can read accounting get invoice numbers.
             ...(can("accounting:read") ? [{ head: "Invoice", cell: (order: SalesOrderDto) => (order.invoiceId === undefined ? "None" : (numbers.get(order.invoiceId) ?? "Not assigned")) }] : []),
-            {
-              head: "Action",
-              cell: (order) =>
-                order.status === "confirmed" && can("crm:invoice") ? (
-                  <DatedAction label="Post invoice" about={order.id} dateLabel="Invoice date" busy={busy} onConfirm={(date) => run(`Invoice for ${customer(order.partyId)} posted`, () => runAction("crm.order.invoice_and_post", { orderId: order.id, issueDate: date }), true)} />
-                ) : null,
-            },
+            { head: total.head, num: true, cell: (order) => total.show(order.total) },
           ]}
         />
       </section>

@@ -10,7 +10,7 @@
 | Accounting, CRM, inventory, purchasing module logic | Built: pure TypeScript functions plus PostgreSQL command layers (`modules/*/src/pg`) |
 | Sign-in: local accounts (scrypt), sessions, lockout, roles and enforced permissions, invitation and reset links | Built (`0005_identity.sql`, `apps/server/src/auth.ts`, `permissions.ts`) |
 | HTTP API (`Hono`): dashboard, one route for every action, health, MCP discovery | Built (`apps/server/src/app.ts`) |
-| Web app (`Vite` + `React 19`) | Built: setup, contacts, products, accounts, periods, sales, purchasing, approvals |
+| Web app (`Vite` + `React 19`) | Built: setup, contacts, products, accounts, periods, deals, orders, bills, payments, journal entries, opening balances, approvals |
 | Demo seed | Built (`apps/server/src/seed.ts`) |
 | Typed RPC and OpenAPI (`oRPC`) | Planned |
 | Runtime MCP server and generated tools | Planned (the API lists 24 compiled definitions only) |

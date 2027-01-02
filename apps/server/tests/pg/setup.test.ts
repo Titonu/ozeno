@@ -100,23 +100,39 @@ const account = async () => (await ok("owner", "accounting.account.create", { id
 const product = async () =>
   ((await ok("owner", "inventory.product.create", { id: randomUUID(), sku: unique("SKU"), name: "Widget", uom: "unit", costingMethod: "fifo" }))["product"] as { id: string }).id;
 
-async function salesOrder(partyId = "party-acme"): Promise<string> {
+async function salesOrder(partyId = "party-acme", status: "draft" | "confirmed" = "confirmed"): Promise<string> {
   const id = unique("so");
   await tx(test, actor(HQ), (db) =>
     createSalesOrder(db, actor(HQ), { id, partyId, currency: "USD" as CurrencyCode, scale: 2, orderDate: "2026-04-05", lines: [{ description: "Work", quantity: "1", unitPrice: usd(10_000n), discountBps: 0, taxRateBps: 0, revenueAccountId: "4000-rev" }] }),
   );
+  if (status === "draft") {
+    return id;
+  }
   await test.owner.query("UPDATE ozeno.sales_orders SET status = 'sent' WHERE id = $1", [id]);
   await test.owner.query("UPDATE ozeno.sales_orders SET status = 'confirmed' WHERE id = $1", [id]);
   return id;
 }
 
-async function purchaseOrder(productId = "prod-bolt", vendorPartyId = "party-vendor-1", accountId = "2150-stock-interim"): Promise<string> {
+async function purchaseOrder(productId = "prod-bolt", vendorPartyId = "party-vendor-1", accountId = "2150-stock-interim", status: "rfq" | "confirmed" = "confirmed"): Promise<string> {
   const id = unique("po");
   await tx(test, actor(HQ), (db) =>
     createPurchaseOrder(db, actor(HQ), { id, vendorPartyId, currency: "USD" as CurrencyCode, scale: 2, orderDate: "2026-04-06", lines: [{ lineId: `${id}-L1`, productId, description: "Titanium Bolt", orderedQty: "10", unitPrice: usd(12_345n), taxRateBps: 0, accountId }] }),
   );
+  if (status === "rfq") {
+    return id;
+  }
   await test.owner.query("UPDATE ozeno.purchase_orders SET status = 'sent' WHERE id = $1", [id]);
   await test.owner.query("UPDATE ozeno.purchase_orders SET status = 'confirmed' WHERE id = $1", [id]);
+  return id;
+}
+async function postedBill(): Promise<string> {
+  const input = { id: randomUUID(), partyId: "party-vendor-1", issueDate: "2026-04-07", lines: [{ description: "Cleaning", quantity: "1", unitPriceMinor: "12345", taxRateBps: 0, accountId: "5200-inv-loss" }] };
+  await ok("owner", "accounting.bill.post", input);
+  return input.id;
+}
+async function payment(): Promise<string> {
+  const id = randomUUID();
+  await ok("owner", "accounting.payment.record", { id, invoiceId: await postedBill(), amountMinor: "12345", paymentDate: "2026-04-10", accountId: "1010-cash" });
   return id;
 }
 const receipt = async () => {
@@ -160,6 +176,61 @@ const SAMPLES: Readonly<Record<string, Sample>> = {
       return { opportunityId: id, targetStageId: "qualified" };
     },
   },
+  "crm.opportunity.create": {
+    roles: ["owner", "sales"],
+    agent: async () => ({ id: randomUUID(), partyId: "party-acme", title: "New line", expectedRevenueMinor: "77777", expectedCloseDate: "2026-09-30" }),
+    creates: "opportunities",
+  },
+  "crm.order.create": {
+    roles: ["owner", "sales"],
+    agent: async () => ({ id: randomUUID(), partyId: "party-acme", orderDate: "2026-04-05", lines: [{ description: "Work", quantity: "1.5", unitPriceMinor: "12345", taxRateBps: 1100 }] }),
+    creates: "sales_orders",
+  },
+  "crm.order.confirm": { roles: ["owner", "sales"], agent: async () => ({ orderId: await salesOrder("party-acme", "draft"), confirmedDate: "2026-04-06" }) },
+  "crm.order.cancel": { roles: ["owner", "sales"], agent: async () => ({ orderId: await salesOrder() }) },
+  "purchase.order.create": {
+    roles: ["owner", "accountant"],
+    agent: async () => ({ id: randomUUID(), vendorPartyId: "party-vendor-1", orderDate: "2026-04-06", lines: [{ productId: "prod-bolt", quantity: "10", unitPriceMinor: "12345", taxRateBps: 0 }] }),
+    creates: "purchase_orders",
+  },
+  "purchase.order.confirm": { roles: ["owner", "accountant"], agent: async () => ({ orderId: await purchaseOrder("prod-bolt", "party-vendor-1", "2150-stock-interim", "rfq"), confirmedDate: "2026-04-07" }) },
+  "purchase.order.cancel": { roles: ["owner", "accountant"], agent: async () => ({ orderId: await purchaseOrder() }) },
+  "accounting.bill.post": {
+    roles: ["owner", "accountant"],
+    agent: async () => ({ id: randomUUID(), partyId: "party-vendor-1", issueDate: "2026-04-07", dueDate: "2026-05-07", lines: [{ description: "Cleaning", quantity: "1", unitPriceMinor: "12345", taxRateBps: 1000, accountId: "5200-inv-loss" }] }),
+    creates: "invoices",
+  },
+  "accounting.payment.record": {
+    roles: ["owner", "accountant"],
+    agent: async () => ({ id: randomUUID(), invoiceId: await postedBill(), amountMinor: "10000", paymentDate: "2026-04-10", accountId: "1010-cash" }),
+    creates: "journal_entries",
+  },
+  "accounting.payment.reverse": { roles: ["owner", "accountant"], agent: async () => ({ paymentId: await payment(), reversalDate: "2026-04-11" }) },
+  "accounting.invoice.void": { roles: ["owner", "accountant"], agent: async () => ({ invoiceId: await postedBill(), voidDate: "2026-04-08" }) },
+  "accounting.journal.post": {
+    roles: ["owner", "accountant"],
+    agent: async () => ({
+      id: randomUUID(),
+      entryDate: "2026-04-10",
+      memo: "Bank fee",
+      lines: [
+        { accountId: "5200-inv-loss", side: "debit", amountMinor: "500" },
+        { accountId: "1010-cash", side: "credit", amountMinor: "500" },
+      ],
+    }),
+    creates: "journal_entries",
+  },
+  "accounting.opening_invoice.post": {
+    roles: ["owner", "accountant"],
+    agent: async () => ({ id: randomUUID(), direction: "customer_invoice", partyId: "party-acme", description: "Old invoice 88", issueDate: "2025-11-20", dueDate: "2025-12-20", postingDate: "2026-01-01", amountMinor: "77777" }),
+    creates: "invoices",
+  },
+  "inventory.opening_stock.post": {
+    roles: ["owner"],
+    agent: async () => ({ id: randomUUID(), productId: "prod-bolt", quantity: "3", unitCostMinor: "12345", postingDate: "2026-01-01" }),
+    creates: "stock_moves",
+  },
+  "accounting.default_accounts.save": { roles: ["owner", "accountant"], agent: null, person: async () => ({ salesAccountId: "4000-rev", openingBalanceAccountId: "3000-opening" }) },
   "crm.order.invoice_and_post": { roles: ["owner", "accountant", "sales"], agent: async () => ({ orderId: await salesOrder(), issueDate: "2026-04-07" }) },
   "purchase.order.receive_line": { roles: ["owner", "accountant", "warehouse"], agent: receipt },
   "purchase.order.bill_and_post": {
@@ -379,7 +450,7 @@ describe("I-SET-05 and 06: what agents may propose", () => {
     const proposal = (await (await asAgent(token, "/api/v1/proposals", { action: "purchase.order.receive_line", input: await receipt() })).json()) as { id: string; subject: string | null };
     expect(proposal.subject).toBeNull();
     const seen = (await (await call(app, `/api/v1/proposals/${proposal.id}`, { cookie: cookies["warehouse"], ...HQ })).json()) as { subject: string };
-    expect(seen.subject).toBe("Apex Industrial Supply, 2 Titanium Bolt");
+    expect(seen.subject).toEqual(expect.stringMatching(/^PO \d+, Apex Industrial Supply, 2 Titanium Bolt$/));
     await expect(test.owner.query("UPDATE ozeno.proposals SET subject = 'other' WHERE id = $1", [proposal.id])).rejects.toThrow(/Only the decision/);
   });
 });

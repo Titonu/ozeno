@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
-import { type CurrencyCode, type Money, type SecurityContext } from "@ozeno/kernel";
+import { toDecimalString, trimDecimalZeros, type CurrencyCode, type Money, type SecurityContext } from "@ozeno/kernel";
 import { appendAuditRow, requireActiveAccounts, requireActiveParty, toDecimal, type OzenoDb } from "@ozeno/kernel/db";
 import { createDraftInvoice } from "@ozeno/accounting/pg";
 import type { Invoice } from "@ozeno/accounting";
@@ -13,6 +13,7 @@ import {
   createDefaultPipelineStages,
   registerPipelineStage,
   sendSalesOrder,
+  validateSalesOrder,
   type Opportunity,
   type PipelineStageDefinition,
   type ProbabilitySource,
@@ -197,15 +198,17 @@ export async function createSalesOrder(
     scale: input.scale,
     orderDate: input.orderDate,
     ...(input.validUntil === undefined ? {} : { validUntil: input.validUntil }),
-    lines: input.lines,
+    lines: input.lines.map((line) => ({ ...line, quantity: toDecimalString(trimDecimalZeros(line.quantity)) })),
     status: "draft",
   };
+  validateSalesOrder(order);
   await requireActiveParty(db, ctx, input.partyId);
   await requireActiveAccounts(db, ctx, input.lines.map((line) => line.revenueAccountId));
-  await db.insert(salesOrders).values({
+  const [inserted] = await db.insert(salesOrders).values({
     tenantId: ctx.tenantId,
     companyId: ctx.companyId,
     id,
+    number: 0n,
     partyId: input.partyId,
     opportunityId: input.opportunityId ?? null,
     currency: input.currency,
@@ -213,9 +216,12 @@ export async function createSalesOrder(
     orderDate: input.orderDate,
     validUntil: input.validUntil ?? null,
     status: "draft",
-  });
+  }).returning({ number: salesOrders.number });
+  if (inserted === undefined) {
+    throw new Error("Sales order insert returned no row");
+  }
   await db.insert(salesOrderLines).values(
-    input.lines.map((line, index) => ({
+    order.lines.map((line, index) => ({
       tenantId: ctx.tenantId,
       companyId: ctx.companyId,
       orderId: id,
@@ -229,7 +235,7 @@ export async function createSalesOrder(
     })),
   );
   await appendAuditRow(db, ctx, { entity: "sales_order", recordId: id, action: "create", payload: { partyId: input.partyId } });
-  return order;
+  return { ...order, number: inserted.number.toString() };
 }
 
 async function moveOrder(db: OzenoDb, ctx: Actor, orderId: string, next: SalesOrder, action: string): Promise<SalesOrder> {

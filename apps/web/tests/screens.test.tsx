@@ -2,9 +2,13 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { withDefaults } from "../src/api";
 import type { ReactElement } from "react";
+import { Accounting } from "../src/screens/Accounting";
+import { InvoicePage, JournalForm } from "../src/screens/AccountingForms";
 import { Contacts } from "../src/screens/Contacts";
 import { Inventory } from "../src/screens/Inventory";
+import { PurchaseOrderForm, PurchaseOrderPage } from "../src/screens/PurchaseForms";
 import { Purchasing } from "../src/screens/Purchasing";
+import { SalesOrderForm, SalesOrderPage } from "../src/screens/SalesForms";
 import { Sales } from "../src/screens/Sales";
 import { Settings } from "../src/screens/Settings";
 import { Setup } from "../src/screens/Setup";
@@ -28,6 +32,7 @@ const limited = withDefaults({
   purchaseOrders: [
     {
       id: "po-1",
+      number: "7",
       vendorPartyId: "v",
       currency: "USD",
       scale: 2,
@@ -69,11 +74,18 @@ describe("lists of records", () => {
   it("show names, never ids, and the buttons only to those who may change them", () => {
     const buying = html(<Purchasing {...props} can={only()} />);
     expect(buying).toContain("Apex Supply");
-    expect(buying).not.toMatch(/line-1|>v</);
+    expect(buying).toContain("PO 7");
+    expect(buying).not.toMatch(/po-1|line-1|>v</);
     for (const [Screen, button, permission] of [
       [Contacts, "New contact", "purchase:write"],
       [Inventory, "New product", "inventory:write"],
+      [Sales, "New deal", "crm:write"],
+      [Sales, "New order", "crm:write"],
+      [Purchasing, "New order", "purchase:write"],
+      [Accounting, "New bill", "accounting:write"],
+      [Accounting, "New entry", "accounting:write"],
       [Settings, "New account", "accounting:write"],
+      [Settings, "Bring in an invoice or bill", "accounting:write"],
       [Settings, "Open next year", "accounting:close_period"],
     ] as const) {
       const data = { ...limited, fiscalPeriods: [{ id: "a", startDate: "2027-01-01", endDate: "2027-01-31", status: "open" }] };
@@ -104,4 +116,125 @@ it("a change sends only what the person changed", () => {
   expect(changedFields(before, { ...before })).toBeNull();
   expect(changedFields(before, { ...before, email: "a@b.test" })).toEqual({ email: "a@b.test" });
   expect(changedFields({ ...before, email: "a@b.test" }, before)).toEqual({ email: null });
+});
+
+const settlement = { entryId: "e-pay", date: "2026-07-20", amount: money };
+const bill = {
+  id: "i-1",
+  number: "4",
+  direction: "vendor_bill" as const,
+  partyId: "v",
+  currency: "USD",
+  scale: 2,
+  issueDate: "2026-07-10",
+  status: "posted",
+  lines: [{ description: "Rent", quantity: "1", unitPrice: money, taxRateBps: 0, revenueOrExpenseAccountId: "acc-1" }],
+  settlements: [] as (typeof settlement & { reversedOn?: string })[],
+  amountPaid: { ...money, minorUnits: "0" },
+  total: money,
+  unpaid: money,
+  isMatched: false,
+};
+const books = withDefaults({
+  ...limited,
+  accounts: [
+    { id: "acc-1", code: "6000", name: "Rent", type: "expense", isActive: true },
+    { id: "acc-bank", code: "1000", name: "Bank", type: "asset", isActive: true },
+    { id: "acc-ar", code: "1100", name: "Receivable", type: "asset", isActive: true },
+    { id: "acc-old", code: "6900", name: "Old expense", type: "expense", isActive: false },
+  ],
+  settingAccounts: { arAccountId: "acc-ar", apAccountId: "x", taxReceivableAccountId: "x" },
+  invoices: [bill],
+  journalEntries: [
+    { id: "e-1", number: "1", sourceType: "invoice", sourceId: "i-1", currency: "USD", entryDate: "2026-07-10", postedAt: "2026-07-10T00:00:00Z", status: "posted", lines: [] },
+    { id: "e-pay", number: "2", sourceType: "payment", sourceId: "e-pay", currency: "USD", entryDate: "2026-07-20", postedAt: "2026-07-20T00:00:00Z", status: "posted", lines: [] },
+  ],
+});
+const sale = {
+  id: "s-1",
+  number: "12",
+  partyId: "v",
+  currency: "USD",
+  scale: 2,
+  orderDate: "2026-07-10",
+  status: "draft",
+  lines: [{ description: "Work", quantity: "1", unitPrice: money, discountBps: 0, taxRateBps: 0 }],
+  total: money,
+};
+const all = () => true;
+const close = () => undefined;
+
+describe("one sales order", () => {
+  const page = (status: string, can: (permission: string) => boolean = all) => html(<SalesOrderPage {...props} data={books} can={can} order={{ ...sale, status }} onClose={close} />);
+
+  it("offers only what its status and the role allow", () => {
+    const offers = (shown: string) => ["Confirm order", "Post invoice", "Cancel order"].filter((label) => shown.includes(label));
+    expect(offers(page("draft"))).toEqual(["Confirm order", "Cancel order"]);
+    expect(offers(page("confirmed"))).toEqual(["Post invoice", "Cancel order"]);
+    for (const status of ["invoiced", "cancelled"]) {
+      expect(offers(page(status)), status).toEqual([]);
+    }
+    expect(offers(page("confirmed", only("crm:invoice")))).toEqual(["Post invoice"]);
+    expect(offers(page("draft", only()))).toEqual([]);
+  });
+
+  it("has no Jade until it is invoiced, never Indigo, and no id", () => {
+    expect(page("confirmed")).not.toMatch(/--posted|--proposed|s-1/);
+    expect(page("invoiced")).toContain("oz-state--posted");
+  });
+});
+
+describe("one purchase order", () => {
+  const order = limited.purchaseOrders[0]!;
+  const page = (changes: Partial<typeof order>) => html(<PurchaseOrderPage {...props} data={books} can={all} order={{ ...order, ...changes }} onClose={close} />);
+
+  it("can be cancelled until goods arrive, and billed only by those who see prices", () => {
+    const fresh = order.lines.map((line) => ({ ...line, receivedQty: "0" }));
+    expect(page({ status: "confirmed", lines: fresh })).toMatch(/Cancel order.*Receive 5/s);
+    expect(page({ status: "received" })).not.toMatch(/Cancel order|Post bill/);
+    expect(page({ status: "received", lines: order.lines.map((line) => ({ ...line, unitPrice: money })) })).toContain("Post bill for 5");
+  });
+});
+
+describe("one invoice or bill", () => {
+  const page = (changes: Partial<typeof bill>, can: (permission: string) => boolean = all) => html(<InvoicePage data={books} can={can} invoice={{ ...bill, ...changes }} onSaved={props.onSaved} onClose={close} />);
+  const offers = (shown: string) => ["Record payment", ">Void</button", ">Reverse</button"].filter((label) => shown.includes(label));
+
+  it("can be voided only without payments and without a purchase order, and a payment reversed only once", () => {
+    expect(offers(page({}))).toEqual(["Record payment", ">Void</button"]);
+    expect(offers(page({ isMatched: true }))).toEqual(["Record payment"]);
+    expect(offers(page({ status: "partially_paid", settlements: [settlement] }))).toEqual(["Record payment", ">Reverse</button"]);
+    expect(offers(page({ settlements: [{ ...settlement, reversedOn: "2026-07-21" }] }))).toEqual(["Record payment", ">Void</button"]);
+    expect(offers(page({ status: "paid", settlements: [settlement] }))).toEqual([">Reverse</button"]);
+    expect(offers(page({ status: "voided" }))).toEqual([]);
+    expect(offers(page({ settlements: [settlement] }, only("accounting:read")))).toEqual([]);
+  });
+
+  it("leaves a payment that came from the bank alone", () => {
+    expect(offers(page({ status: "paid", settlements: [{ ...settlement, entryId: "e-1" }] }))).toEqual([]);
+  });
+});
+
+describe("the accounting page", () => {
+  it("says what each entry is about, without an id", () => {
+    const auditChain = [{ seq: 1, entity: "invoice", recordId: "i-1", action: "post", actorId: "user", hash: "sha256:abc", prevHash: "" }] as unknown as typeof books.auditChain;
+    const shown = html(<Accounting {...props} data={{ ...books, auditChain, invoices: [{ ...bill, settlements: [settlement] }] }} can={all} />);
+    expect(shown).toMatch(/>Bill 4<\/td>/);
+    expect(shown).toContain("Payment of bill 4");
+    expect(shown).not.toMatch(/>(?:i-1|e-1|e-pay|v)</);
+  });
+});
+
+describe("forms for new documents", () => {
+  it("offer only active records, and never an account that documents keep", () => {
+    const shown = html(<JournalForm data={books} onSaved={props.onSaved} onClose={close} />);
+    expect(shown).toContain("1000 Bank");
+    expect(shown).not.toMatch(/1100 Receivable|6900 Old expense/);
+  });
+
+  it("use neither Jade nor Indigo for what a person types", () => {
+    for (const Form of [SalesOrderForm, PurchaseOrderForm, JournalForm]) {
+      expect(html(<Form data={books} onSaved={props.onSaved} onClose={close} />)).not.toMatch(/--posted|--proposed|oz-proposed/);
+    }
+  });
 });

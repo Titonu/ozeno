@@ -849,7 +849,7 @@ describe("accounting settlements: no settlement before posting", () => {
         OPEN,
         "je-adv",
       );
-    expect(() => pay("2026-03-09")).toThrow(/cannot precede posting/);
+    expect(() => pay("2026-03-09")).toThrow(/payment date 2026-03-09 is before/);
     expect(() => reconcile("2026-03-09")).toThrow(/cannot precede posting/);
     expect(pay("2026-03-10").invoice.amountPaid).toEqual(amount);
     expect(reconcile("2026-03-10").invoices[0]?.amountPaid).toEqual(amount);

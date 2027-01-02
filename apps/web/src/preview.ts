@@ -1,9 +1,10 @@
 import { formatAmount, formatBps } from "@ozeno/zenui";
 import type { DashboardData, PreviewChangeDto } from "./api";
+import { entryName, invoiceName, purchaseName, saleName } from "./documents";
 import { inWords, statusOf, type DocumentKind } from "./status";
 
 /** The names the reader may see for recorded ids, by the kind of record. */
-export type Names = Readonly<Record<"account" | "party" | "product" | "location" | "stage" | "opportunity" | "purchaseLine", ReadonlyMap<string, string>>>;
+export type Names = Readonly<Record<"account" | "party" | "product" | "location" | "stage" | "opportunity" | "purchaseLine" | "order" | "invoice" | "entry", ReadonlyMap<string, string>>>;
 
 /** A line's id is unique only within its order, so an id used twice with different words stays an id. */
 function purchaseLineNames(data: DashboardData): ReadonlyMap<string, string> {
@@ -23,6 +24,9 @@ export function namesIn(data: DashboardData): Names {
     stage: new Map(data.pipelineStages.map((stage) => [stage.id, stage.name])),
     opportunity: new Map(data.opportunities.map((opportunity) => [opportunity.id, opportunity.title])),
     purchaseLine: purchaseLineNames(data),
+    order: new Map([...data.salesOrders.map((order) => [order.id, saleName(order)] as const), ...data.purchaseOrders.map((order) => [order.id, purchaseName(order)] as const)]),
+    invoice: new Map(data.invoices.map((invoice) => [invoice.id, invoiceName(invoice)])),
+    entry: new Map(data.journalEntries.map((entry) => [entry.id, entryName(entry)])),
   };
 }
 
@@ -39,11 +43,19 @@ const NAMED: Readonly<Record<string, keyof Names>> = {
   to_stage_id: "stage",
   opportunity_id: "opportunity",
   purchase_line_id: "purchaseLine",
+  order_id: "order",
+  purchase_order_id: "order",
+  invoice_id: "invoice",
+  entry_id: "entry",
+  posted_entry_id: "entry",
+  reversal_entry_id: "entry",
+  reversal_of_id: "entry",
 };
 
 const AMOUNTS: ReadonlySet<string> = new Set([
   "debit",
   "credit",
+  "amount",
   "amount_currency",
   "unit_price",
   "unit_cost",
@@ -70,6 +82,15 @@ const FIELD_NAMES: Readonly<Record<string, string>> = {
   to_category: "To outcome",
   entry_id: "Journal entry",
   posted_entry_id: "Journal entry",
+  reversal_entry_id: "Opposite entry",
+  reversal_of_id: "Opposite of",
+  source_id: "Source",
+  source_type: "Source type",
+  settled_on: "Paid on",
+  issue_date: "Date",
+  due_date: "Due on",
+  revenue_account_id: "Account",
+  discount_bps: "Discount",
   line_no: "Line",
   ordered_qty: "Ordered quantity",
   received_qty: "Received quantity",
@@ -161,8 +182,16 @@ export function fieldValue(table: string, field: string, value: string | null, n
   if (field === "costing_method") {
     return COSTING.get(value) ?? inWords(value);
   }
+  return nameOf(field, value, names) ?? value;
+}
+
+/** The name of the record a field points to, when the reader may see it. */
+function nameOf(field: string, value: string, names: Names): string | undefined {
+  if (field === "source_id") {
+    return names.invoice.get(value) ?? names.entry.get(value);
+  }
   const kind = NAMED[field];
-  return (kind === undefined ? undefined : names[kind].get(value)) ?? value;
+  return kind === undefined ? undefined : names[kind].get(value);
 }
 
 /** How the cost of what is sold is worked out. */
@@ -173,7 +202,7 @@ export const COSTING: ReadonlyMap<string, string> = new Map([
 ]);
 
 /** Tables whose records have a name of their own. */
-const NAMED_TABLES: Readonly<Record<string, keyof Names>> = { opportunities: "opportunity", parties: "party", accounts: "account", products: "product" };
+const NAMED_TABLES: Readonly<Record<string, keyof Names>> = { opportunities: "opportunity", parties: "party", accounts: "account", products: "product", sales_orders: "order", purchase_orders: "order", invoices: "invoice", journal_entries: "entry" };
 
 const TABLES: Readonly<Record<string, string>> = {
   parties: "contact",
@@ -187,6 +216,8 @@ const TABLES: Readonly<Record<string, string>> = {
   opportunities: "opportunity",
   stage_events: "stage change",
   sales_orders: "sales order",
+  sales_order_lines: "sales order line",
+  settlements: "payment",
   stock_moves: "stock movement",
   purchase_orders: "purchase order",
   purchase_order_lines: "purchase order line",
@@ -199,10 +230,13 @@ export interface Block {
   readonly changes: readonly PreviewChangeDto[];
 }
 
+/** The key of the document a line belongs to, without what tells its lines apart. */
+const documentKey = ({ line_no: _no, line_id: _id, ...rest }: PreviewChangeDto["record"]) => rest;
+
 /** Keeps the recorded order and leaves nothing out. */
 export function blocksOf(changes: readonly PreviewChangeDto[]): readonly Block[] {
   const keyOf = (change: PreviewChangeDto) =>
-    change.operation === "insert" && "line_no" in change.record ? JSON.stringify([change.table, { ...change.record, line_no: null }]) : "";
+    change.operation === "insert" && ("line_no" in change.record || change.table === "purchase_order_lines") ? JSON.stringify([change.table, documentKey(change.record)]) : "";
   const blocks: { key: string; lines: boolean; changes: PreviewChangeDto[] }[] = [];
   for (const change of changes) {
     const key = keyOf(change);
@@ -222,7 +256,11 @@ export function recordName(change: PreviewChangeDto, names: Names, plural = fals
   const named = NAMED_TABLES[change.table];
   // A record that does not exist yet has its name among the new values.
   const own = (id: string) => (named === undefined ? undefined : (names[named].get(id) ?? change.fields.find(({ field }) => field === "name" || field === "title")?.after ?? undefined));
-  const ids = Object.entries(change.record).flatMap(([field, value]) => (value === null || (field === "line_no" && change.operation === "insert") ? [] : [(field === "id" ? own(value) : field === "line_id" && change.module === "purchase" ? names.purchaseLine.get(value) : undefined) ?? value]));
+  const ids = Object.entries(plural ? documentKey(change.record) : change.record).flatMap(([field, value]) =>
+    value === null || (field === "line_no" && change.operation === "insert")
+      ? []
+      : [(field === "id" ? own(value) : field === "line_id" && change.module === "purchase" ? names.purchaseLine.get(value) : nameOf(field, value, names)) ?? value],
+  );
   const verb = { insert: "New ", update: "", delete: "Removed " }[change.operation];
   return inWords([`${verb}${thing}${plural ? "s" : ""}`, ...ids].join(", "));
 }

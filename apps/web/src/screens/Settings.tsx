@@ -6,17 +6,20 @@ import { errorText, UNREACHABLE } from "../errors";
 import { bpsToPercent, percentToBps } from "../percent";
 import { inWords } from "../status";
 import { Button } from "../ui/Button";
+import { Facts } from "../ui/Facts";
 import { Field } from "../ui/Field";
 import { FormPage } from "../ui/FormPage";
 import { LedgerTable } from "../ui/LedgerTable";
 import { Notice } from "../ui/Notice";
+import { DefaultAccountsForm, OpeningInvoiceForm, OpeningStockForm } from "./OpeningForms";
 import { ActiveField, activeWord, changedFields, type ScreenProps } from "./shared";
 
 type Page =
   | { readonly kind: "account"; readonly account: AccountDto | null }
   | { readonly kind: "open-year"; readonly startDate: string }
   | { readonly kind: "close"; readonly period: FiscalPeriodDto }
-  | { readonly kind: "limits"; readonly limits: PurchasingLimitsDto };
+  | { readonly kind: "limits"; readonly limits: PurchasingLimitsDto }
+  | { readonly kind: "default-accounts" | "opening-invoice" | "opening-stock" };
 
 const ACCOUNT_TYPES = ["asset", "liability", "equity", "revenue", "expense"] as const;
 
@@ -67,9 +70,19 @@ export function Settings({ data, can, onSaved }: ScreenProps) {
     }
     case "limits":
       return <LimitsForm limits={page.limits} onSaved={onSaved} onClose={close} />;
+    case "default-accounts":
+      return <DefaultAccountsForm data={data} onSaved={onSaved} onClose={close} />;
+    case "opening-invoice":
+      return <OpeningInvoiceForm data={data} onSaved={onSaved} onClose={close} />;
+    case "opening-stock":
+      return <OpeningStockForm data={data} onSaved={onSaved} onClose={close} />;
   }
 
   const last = data.fiscalPeriods.at(-1);
+  const accountName = (id: string | undefined) => {
+    const account = data.accounts.find((candidate) => candidate.id === id);
+    return account === undefined ? "Not chosen yet" : `${account.code} ${account.name}`;
+  };
   const oldestOpen = data.fiscalPeriods.find((period) => period.status === "open");
   return (
     <>
@@ -105,6 +118,30 @@ export function Settings({ data, can, onSaved }: ScreenProps) {
           ]}
         />
       </section>
+      {data.settingAccounts !== undefined && (
+        <section>
+          <div className="oz-section-head">
+            <h2 className="oz-section">Default accounts</h2>
+            {can("accounting:write") && <Button onClick={() => setPage({ kind: "default-accounts" })}>Change default accounts</Button>}
+          </div>
+          <Facts
+            facts={[
+              ["Sales", accountName(data.settingAccounts.salesAccountId)],
+              ["Opening balance", accountName(data.settingAccounts.openingBalanceAccountId)],
+            ]}
+          />
+        </section>
+      )}
+      {can("accounting:write") && (
+        <section>
+          <h2 className="oz-section">Opening balances</h2>
+          <p className="oz-muted">What you had and owed before you started with Ozeno. Bring in bank and other balances as a journal entry, on the Accounting page.</p>
+          <div className="oz-actions oz-actions--wrap">
+            <Button onClick={() => setPage({ kind: "opening-invoice" })}>Bring in an invoice or bill</Button>
+            {can("inventory:write") && <Button onClick={() => setPage({ kind: "opening-stock" })}>Bring in stock</Button>}
+          </div>
+        </section>
+      )}
       <section>
         <div className="oz-section-head">
           <h2 className="oz-section">Periods</h2>
