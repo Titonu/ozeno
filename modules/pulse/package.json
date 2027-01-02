@@ -5,11 +5,13 @@
   "type": "module",
   "license": "AGPL-3.0-only",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./pg": "./src/pg/index.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "test:pg": "vitest run --config vitest.pg.config.ts"
   },
   "dependencies": {
     "@ozeno/accounting": "workspace:*",
@@ -18,6 +20,7 @@
     "@ozeno/kernel": "workspace:*",
     "@ozeno/purchase": "workspace:*",
     "decimal.js": "^10.5.0",
+    "drizzle-orm": "0.45.4",
     "zod": "^4.6.7"
   },
   "devDependencies": {

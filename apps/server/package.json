@@ -24,6 +24,7 @@
     "@ozeno/crm": "workspace:*",
     "@ozeno/inventory": "workspace:*",
     "@ozeno/kernel": "workspace:*",
+    "@ozeno/pulse": "workspace:*",
     "@ozeno/purchase": "workspace:*",
     "drizzle-orm": "0.45.4",
     "hono": "^4.7.0",

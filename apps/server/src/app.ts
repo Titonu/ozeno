@@ -35,6 +35,7 @@ import {
 import { acceptAsNewUser, acceptAsSignedIn, changeOwnPassword, createInvitation, createPasswordReset, inspectInvitation, listInvitations, listMembers, loginUser, logoutSession, permissionsOf, redeemPasswordReset, revokeInvitation, sessionUser, setMemberRole, type SessionMembership, type SessionUser } from "./auth.js";
 import { proposalEngine, runAction } from "./actions.js";
 import { AGENT_PERMISSIONS, agentByToken, createAgent, listAgents, revokeAgent, type AgentIdentity } from "./agents.js";
+import { BRIEF_PERMISSIONS, briefQuery, readBrief } from "./brief.js";
 import { savePurchasingSettings } from "./commands.js";
 import { DASHBOARD_READ_PERMISSIONS, readDashboard } from "./dashboard.js";
 import { answerMcp, SERVER_VERSION, submission } from "./mcp.js";
@@ -561,6 +562,20 @@ export function createOzenoApp(options: OzenoAppOptions): { readonly app: Hono<{
       );
       const role = c.get("session").memberships.find((m) => m.tenantId === ctx.tenantId && m.companyId === ctx.companyId)?.role;
       return c.json(toJsonSafe({ ...section, role }));
+    } catch (err) {
+      return failed(c, err);
+    }
+  });
+
+  /** The figures and what needs a look, holding only what the reader may see. */
+  app.get("/api/v1/brief", async (c) => {
+    try {
+      const ctx = companyContext(c);
+      if (ctx instanceof Response) {
+        return ctx;
+      }
+      const { today } = briefQuery.parse(c.req.query());
+      return c.json(toJsonSafe(await authorizedRead(pool, ctx, BRIEF_PERMISSIONS, "any", (db) => readBrief(db, ctx, today))));
     } catch (err) {
       return failed(c, err);
     }

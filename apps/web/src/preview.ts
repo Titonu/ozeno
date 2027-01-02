@@ -111,6 +111,7 @@ const FIELD_NAMES: Readonly<Record<string, string>> = {
   move_id: "Stock movement",
   scale: "Decimal places",
   is_active: "Active",
+  is_cash: "Bank or cash",
   sku: "Code",
   uom: "Unit",
   costing_method: "Costing",
@@ -180,7 +181,7 @@ export function fieldValue(table: string, field: string, value: string | null, n
     const document = field === "status" ? DOCUMENTS[table] : undefined;
     return value === "ai_predicted" ? "Estimated by an agent" : document === undefined ? inWords(value) : statusOf(document, value).word;
   }
-  if (field === "is_active") {
+  if (field === "is_active" || field === "is_cash") {
     return value === "true" ? "Yes" : "No";
   }
   if (field === "costing_method") {

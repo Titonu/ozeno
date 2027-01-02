@@ -21,6 +21,8 @@ export interface AccountDto {
   readonly name: string;
   readonly type: string;
   readonly isActive: boolean;
+  /** Marked as a bank or cash account. */
+  readonly isCash: boolean;
 }
 
 export interface FiscalPeriodDto {
@@ -379,6 +381,55 @@ export interface AgentDto {
   readonly status: "active" | "expired" | "revoked";
 }
 
+export type AmountsDto = readonly MoneyDto[];
+
+/** Why there is no figure. */
+export interface UnknownDto {
+  readonly unknown: string;
+}
+
+export interface MarginDto {
+  readonly currency: string;
+  /** Null without revenue. */
+  readonly bps: number | null;
+}
+
+interface NamedDto {
+  readonly id: string;
+  readonly name: string;
+}
+
+export type FindingDto = { readonly state: "stopped" | "attention" } & (
+  | { readonly check: "ledger_unbalanced"; readonly debits: MoneyDto; readonly credits: MoneyDto }
+  | { readonly check: "customers_late" | "suppliers_late"; readonly amount: MoneyDto; readonly oldestDays: number }
+  | { readonly check: "one_customer_owes_most"; readonly contact: NamedDto; readonly amount: MoneyDto; readonly shareBps: number }
+  | { readonly check: "margin_fell"; readonly currency: string; readonly beforeBps: number; readonly nowBps: number }
+  | { readonly check: "purchase_prices_drifted"; readonly variance: MoneyDto; readonly costOfGoodsSold: MoneyDto }
+  | { readonly check: "payment_account_unmarked"; readonly account: NamedDto }
+);
+
+/** The daily brief. A figure the role may not see is absent. */
+export interface BriefDto {
+  readonly today: string;
+  readonly period: { readonly from: string; readonly to: string };
+  readonly previous: { readonly from: string; readonly to: string };
+  readonly findings: readonly FindingDto[];
+  readonly notChecked: readonly { readonly check: FindingDto["check"]; readonly reason: string }[];
+  readonly figures: {
+    readonly cash?: AmountsDto | UnknownDto;
+    readonly customersOwe?: { readonly total: AmountsDto; readonly late: AmountsDto };
+    readonly suppliersAreOwed?: { readonly total: AmountsDto; readonly late: AmountsDto };
+    readonly cashAfterSettling?: AmountsDto | UnknownDto;
+    readonly revenue?: { readonly now: AmountsDto; readonly before: AmountsDto };
+    readonly costOfGoodsSold?: { readonly now: AmountsDto; readonly before: AmountsDto } | UnknownDto;
+    readonly grossMargin?: { readonly now: readonly MarginDto[]; readonly before: readonly MarginDto[] } | UnknownDto;
+    readonly goodsNotBilled?: AmountsDto | UnknownDto;
+    readonly stockValue?: AmountsDto;
+    readonly openDeals?: AmountsDto;
+    readonly openPurchaseOrders?: number;
+  };
+}
+
 export class ApiError extends Error {
   readonly status: number;
   /** The new preview, when an approval was refused because the result would differ. */
@@ -455,6 +506,11 @@ async function apiRequest<T>(path: string, init?: RequestInit): Promise<T> {
 
 export function fetchDashboard(): Promise<DashboardData> {
   return apiRequest<DashboardData>("/api/v1/dashboard");
+}
+
+/** `today` is the reader's own date, as on every form. */
+export function fetchBrief(today: string): Promise<BriefDto> {
+  return apiRequest<BriefDto>(`/api/v1/brief?today=${encodeURIComponent(today)}`);
 }
 
 export function login(email: string, password: string): Promise<unknown> {

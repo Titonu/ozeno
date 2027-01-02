@@ -9,7 +9,7 @@ const data = withDefaults({
   companyId: "c",
   currency: "USD",
   scale: 2,
-  accounts: [{ id: "1400", code: "1400", name: "Inventory Asset", type: "asset", isActive: true }],
+  accounts: [{ id: "1400", code: "1400", name: "Inventory Asset", type: "asset", isActive: true, isCash: false }],
 });
 const names = namesIn(data);
 const show = (field: string, value: string | null, scale = 2) => fieldValue("journal_lines", field, value, names, scale);

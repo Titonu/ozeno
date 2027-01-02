@@ -38,6 +38,9 @@ importers:
       '@ozeno/kernel':
         specifier: workspace:*
         version: link:../../packages/kernel
+      '@ozeno/pulse':
+        specifier: workspace:*
+        version: link:../../modules/pulse
       '@ozeno/purchase':
         specifier: workspace:*
         version: link:../../modules/purchase
@@ -250,6 +253,9 @@ importers:
       decimal.js:
         specifier: ^10.5.0
         version: 10.6.0
+      drizzle-orm:
+        specifier: 0.45.4
+        version: 0.45.4(@opentelemetry/api@1.9.1)(@types/pg@8.23.1)(pg@8.23.1)
       zod:
         specifier: ^4.6.7
         version: 4.6.7

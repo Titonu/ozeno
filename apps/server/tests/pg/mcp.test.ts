@@ -12,7 +12,7 @@ const PASSWORD = "correct horse battery";
 const HQ = { tenant: DEMO_TENANT_ID, company: DEMO_COMPANY_ID };
 const OTHER = { tenant: "tenant-other", company: "company-other" };
 const ctx: SecurityContext = { tenantId: HQ.tenant, companyId: HQ.company, actorType: "human", actorId: "fixture" };
-const CRM_READS = ["company.get", "contact.list", "crm.stage.list", "crm.opportunity.list", "crm.order.list", "crm.order.get"];
+const CRM_READS = ["company.get", "pulse.brief.get", "contact.list", "crm.stage.list", "crm.opportunity.list", "crm.order.list", "crm.order.get"];
 const STOCK_READS = ["inventory.product.list", "inventory.stock.list", "inventory.delivery.list"];
 const READ_NAMES = [
   ...CRM_READS,
@@ -116,15 +116,15 @@ afterAll(async () => {
 describe("I-MCPS-01: an agent sees exactly the tools it may use", () => {
   it("follows its own permissions and its creator's role, also right after a demotion", async () => {
     expect(await toolNames(agent.token)).toEqual([...READ_NAMES, ...(await actionNames(agent.token)), ...FOLLOW_UPS]);
-    expect((await toolNames(agent.token)).length).toBe(45);
+    expect((await toolNames(agent.token)).length).toBe(46);
     const narrow = await newAgent(["purchase:receive"]);
     expect(await toolNames(narrow.token)).toEqual(["purchase.order.receive_line", ...FOLLOW_UPS]);
     const reader = await newAgent(["crm:read"]);
     expect(await toolNames(reader.token)).toEqual([...CRM_READS, ...FOLLOW_UPS]);
     for (const [permission, reads] of [
-      ["purchase:read", ["company.get", "contact.list", "purchase.order.list", "purchase.order.get"]],
-      ["accounting:read", ["company.get", "contact.list", ...READ_NAMES.filter((name) => name.startsWith("accounting."))]],
-      ["inventory:read", ["company.get", ...STOCK_READS]],
+      ["purchase:read", ["company.get", "pulse.brief.get", "contact.list", "purchase.order.list", "purchase.order.get"]],
+      ["accounting:read", ["company.get", "pulse.brief.get", "contact.list", ...READ_NAMES.filter((name) => name.startsWith("accounting."))]],
+      ["inventory:read", ["company.get", "pulse.brief.get", ...STOCK_READS]],
     ] as const) {
       expect([permission, await toolNames((await newAgent([permission])).token)]).toEqual([permission, [...reads, ...FOLLOW_UPS]]);
     }
@@ -135,7 +135,7 @@ describe("I-MCPS-01: an agent sees exactly the tools it may use", () => {
     await test.owner.query("UPDATE ozeno_auth.memberships SET role = 'sales' WHERE user_id = (SELECT id FROM ozeno_auth.users WHERE email = 'second@hq.test')");
     const left = await toolNames(mine.token);
     expect(left).toEqual([...CRM_READS, ...STOCK_READS, ...(await actionNames(mine.token)), ...FOLLOW_UPS]);
-    expect(left).toHaveLength(19);
+    expect(left).toHaveLength(20);
     await expect(callTool(client, "accounting.account.create", { input: { code: "6991", name: "Rent", type: "expense" } })).rejects.toThrow("Unknown tool");
     await expect(callTool(client, "accounting.journal.list")).rejects.toThrow("Unknown tool");
   });
@@ -347,6 +347,7 @@ describe("I-MCPS-10: clients of both protocol versions", () => {
       ["proposal.get", { proposalId: id }],
       ["proposal.list", {}],
       ["company.get", {}],
+      ["pulse.brief.get", {}],
       ["accounting.journal.list", { limit: 1 }],
       ["contact.list", { limit: 1, cursor: "nonsense" }],
       ["proposal.get", { proposalId: "no-such-proposal" }],
@@ -366,7 +367,7 @@ describe("I-MCPS-10: clients of both protocol versions", () => {
     });
     for (const res of [legacy, await raw(bearer())]) {
       expect(res.headers.get("content-type")).toMatch(/^application\/json/);
-      expect(((await res.json()) as { result: { tools: unknown[] } }).result.tools).toHaveLength(45);
+      expect(((await res.json()) as { result: { tools: unknown[] } }).result.tools).toHaveLength(46);
     }
   });
 });

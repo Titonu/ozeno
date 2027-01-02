@@ -309,6 +309,7 @@ describe("I-SET-01: setup creates everything or nothing, once", () => {
     ).toEqual(["asset", "asset", "liability", "liability", "revenue", "equity"]);
     expect([stock!["inventory_asset_account_id"], stock!["stock_interim_account_id"], stock!["cogs_account_id"], stock!["inventory_loss_account_id"]].map(typeOf)).toEqual(["asset", "liability", "expense", "expense"]);
     expect(accounts.size).toBe(14);
+    expect([...accounts.values()].filter((row) => row["is_cash"]).map((row) => row["name"])).toEqual(["Bank", "Cash"]);
     expect((await rows("locations", scope)).map((row) => row["type"]).sort()).toEqual(["customer", "internal", "internal", "inventory_loss", "vendor"]);
     expect((await rows("pipeline_stages", scope)).length).toBe(6);
 

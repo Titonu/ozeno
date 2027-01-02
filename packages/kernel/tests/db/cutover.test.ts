@@ -104,7 +104,9 @@ describe("0006_hardening: a database with old audit events keeps them valid", ()
          VALUES ('t', 'c', 1, 'invoice', 'inv-1', 'user-1', 'create', 'sha256:aaa', $1, $2, '2026-12-31T00:00:00.000Z')`,
         [`sha256:${"0".repeat(64)}`, "sha256:42f9239cf5f6b7c5b4aef779bb87dd13908acf842001131fd558ad82e37f9004"],
       );
-      await pool.query(await readFile(new URL("0006_hardening.sql", dir), "utf8"));
+      for (const file of files.filter((candidate) => candidate >= "0006")) {
+        await pool.query(await readFile(new URL(file, dir), "utf8"));
+      }
 
       const ctx = { tenantId: "t", companyId: "c", actorType: "human", actorId: "user-1" } as const;
       await withCompanyTransaction(pool, ctx, (db) => createAccount(db, ctx, { id: "cash", code: "1000", name: "Cash", type: "asset" }));

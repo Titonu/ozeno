@@ -4,15 +4,15 @@
  * Contract source of truth: specs/pulse.spec.md
  */
 
-import { computeInvoiceTotals, type Account, type BankStatementLine, type Invoice } from "@ozeno/accounting";
+import { computeInvoiceTotals, type Account, type Invoice } from "@ozeno/accounting";
 import type { Opportunity, PipelineStageDefinition } from "@ozeno/crm";
-import type { InventoryState, ReorderRule, ValuationLayer } from "@ozeno/inventory";
+import type { InventoryState, ValuationLayer } from "@ozeno/inventory";
 import {
   assertTenantScope,
   createMoney,
-  type DecimalString,
   type JournalEntry,
   type Money,
+  type Party,
   type SecurityContext,
 } from "@ozeno/kernel";
 import type { PurchaseOrder } from "@ozeno/purchase";
@@ -28,31 +28,22 @@ export class PulseError extends Error {
   }
 }
 
-export interface PulseProposalRef {
-  readonly tenantId: string;
-  readonly companyId: string;
-  readonly status: "pending" | "committed" | "rejected";
-}
-
 export interface PulseSource {
   readonly accounts: readonly Account[];
+  readonly parties: readonly Party[];
   readonly journalEntries: readonly JournalEntry[];
   readonly invoices: readonly Invoice[];
   readonly opportunities: readonly Opportunity[];
   readonly pipelineStages: readonly PipelineStageDefinition[];
   readonly inventory: InventoryState;
   readonly purchaseOrders: readonly PurchaseOrder[];
-  readonly proposals: readonly PulseProposalRef[];
-  /** Absent means "not available": dependent KPIs are `null` and detectors are skipped. */
-  readonly reorderRules?: readonly ReorderRule[];
-  readonly incomingQtyByKey?: Readonly<Record<string, DecimalString>>;
-  readonly bankStatementLines?: readonly BankStatementLine[];
 }
 
 /** Fail closed: every input row must belong to the caller's `(tenantId, companyId)`. */
 export function assertSourceScope(ctx: SecurityContext, source: PulseSource): void {
   const collections: readonly (readonly { readonly tenantId: string; readonly companyId: string }[])[] = [
     source.accounts,
+    source.parties,
     source.journalEntries,
     source.invoices,
     source.opportunities,
@@ -63,9 +54,6 @@ export function assertSourceScope(ctx: SecurityContext, source: PulseSource): vo
     source.inventory.reservations,
     source.inventory.valuationLayers,
     source.purchaseOrders,
-    source.proposals,
-    source.reorderRules ?? [],
-    source.bankStatementLines ?? [],
   ];
   for (const rows of collections) {
     for (const row of rows) {
@@ -74,7 +62,7 @@ export function assertSourceScope(ctx: SecurityContext, source: PulseSource): vo
   }
 }
 
-/** Sums money strictly per `(currency, scale)`; output is sorted for determinism. */
+/** Sums money strictly per `(currency, scale)`, without what comes to zero; sorted for determinism. */
 export function sumByCurrency(amounts: readonly Money[]): readonly Money[] {
   const totals = new Map<string, Money>();
   for (const amount of amounts) {
@@ -82,7 +70,7 @@ export function sumByCurrency(amounts: readonly Money[]): readonly Money[] {
     const prev = totals.get(key)?.minorUnits ?? 0n;
     totals.set(key, createMoney(prev + amount.minorUnits, amount.currency, amount.scale));
   }
-  return [...totals.entries()].sort(([a], [b]) => compareText(a, b)).map(([, money]) => money);
+  return [...totals.entries()].sort(([a], [b]) => compareText(a, b)).map(([, money]) => money).filter((money) => money.minorUnits !== 0n);
 }
 
 export function currencyKey(money: Money): string {
