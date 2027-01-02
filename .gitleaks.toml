@@ -1,0 +1,8 @@
+# The secret scan of CI, with the default rules of gitleaks. Add an exception only for text that is public by design,
+# and as narrow as this one. A real secret in the history must be revoked, not listed here.
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Names of demo sandbox companies (specs/demo-site.spec.md), which tests pass beside a secret"
+regexes = ['''^kr-[a-z0-9]{16}$''']

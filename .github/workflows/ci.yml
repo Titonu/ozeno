@@ -15,6 +15,7 @@ jobs:
     runs-on: ubuntu-latest
     services:
       postgres:
+        # Stays a tag: Dependabot cannot update an image inside a workflow (PIP-04 in docs/assurance.md).
         image: pgvector/pgvector:pg17
         env:
           POSTGRES_USER: ozeno
@@ -28,7 +29,19 @@ jobs:
           --health-timeout=5s
           --health-retries=10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0 # the secret scan reads every commit
+
+      - name: Look for secrets in the whole history
+        run: |
+          set -o pipefail
+          docker compose -f .github/tools/compose.yml run --rm -T gitleaks git /repo --redact --no-banner --no-color 2>&1 | tee secrets.log
+          # gitleaks also succeeds when it could not read the repository.
+          if grep -q ' ERR ' secrets.log || ! grep -Eq '(^| )[1-9][0-9]* commits scanned' secrets.log; then
+            echo "ERROR: the secret scan did not read the history."
+            exit 1
+          fi
 
       - name: Reject committed secrets or private founder rules
         run: |
@@ -51,9 +64,9 @@ jobs:
             exit 1
           fi
 
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 24
           cache: pnpm
@@ -61,8 +74,33 @@ jobs:
       - name: Check the self-hosting guide against its smoke test
         run: node scripts/check-self-hosting-guide.mjs
 
+      - name: Check the control register, the specs and the vulnerability rule
+        run: |
+          node --test scripts/checks.test.mjs
+          node scripts/check-assurance.mjs
+          node scripts/check-specs.mjs
+
       - name: Install workspace dependencies
         run: pnpm install --frozen-lockfile
+
+      # pnpm fails on any finding, also one without a fix. The script applies the rule, and refuses an unfinished audit.
+      - name: Audit the dependencies
+        run: |
+          pnpm audit --prod --json > audit.json || true
+          node scripts/check-vulnerabilities.mjs audit audit.json
+
+      # With development packages, because the image ships some of them: the server runs with tsx.
+      - name: List the shipped components
+        run: >-
+          docker compose -f .github/tools/compose.yml run --rm -T trivy
+          fs --quiet --include-dev-deps --format cyclonedx pnpm-lock.yaml > sbom.cdx.json
+
+      - name: Keep the list of components
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: sbom
+          path: sbom.cdx.json
+          if-no-files-found: error
 
       - name: Run workspace verification
         env:
@@ -80,17 +118,25 @@ jobs:
     name: Docker image
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Build the image
         run: docker build --tag ozeno:ci .
+
+      # The scanner reads a file, so it needs no access to Docker.
+      - name: Scan the image
+        run: |
+          docker save ozeno:ci --output image.tar
+          docker compose -f .github/tools/compose.yml run --rm -T trivy \
+            image --quiet --scanners vuln --format json --input image.tar > image.json
+          node scripts/check-vulnerabilities.mjs image image.json
 
   self-hosting:
     name: Self-hosting guide
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       # Follows docs/self-hosting.md on this clean checkout: install, create a company, set it up,
       # back up, wipe, restore, and sign in again.

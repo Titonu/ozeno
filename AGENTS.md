@@ -12,7 +12,7 @@
    - Every tenant/company query — including `MCP` agent tool calls — MUST execute under PostgreSQL **Row-Level Security (`RLS`)**.
 4. **Postgres `SAVEPOINT` Sandbox for All AI Mutations:**
    - Never bypass the Kernel's `BEGIN + SAVEPOINT dry_run` diff engine for agentic writes.
-   - Default to `Shadow Mode` / `Co-Pilot` (`ROLLBACK TO SAVEPOINT` + persist `AgentProposal`). Only `COMMIT` directly when policy explicitly authorizes `Autopilot` or a human approves with optimistic version check.
+   - Default to `Shadow Mode` / `Co-Pilot` (`ROLLBACK TO SAVEPOINT` + persist `AgentProposal`). Only `COMMIT` directly when policy explicitly authorizes `Autopilot` (planned, not built: today every agent change waits for a person) or a human approves with optimistic version check.
 5. **2-Container Self-Hosting Budget:** Do not add Redis, Kafka, Elasticsearch, or external vector DB dependencies. Use PostgreSQL 17+ (`pgvector`, `tsvector`, `pg_trgm`, `PgBoss`/`DBOS`).
 6. **Keep the Root Kernel Lean (`~15k LOC`):** Business logic belongs in `modules/` (`Zenblocks`), never hardcoded in `packages/kernel/`.
 
@@ -33,3 +33,12 @@
 - `enterprise/` → **OEL** (source-available; `packages/kernel/` and `modules/` must NEVER import from `enterprise/`).
 - **Spec-First (`ISDLC`):** Do not write production module code without a frozen `specs/<module>.spec.md` and failing invariant tests (`Vitest` + `fast-check`) first.
 - **Security:** Never commit `.env`, API keys, private founder strategy, or credentials to this public repository.
+
+## 4. Security
+
+- **Baseline:** OWASP ASVS 5.0 level 2 for the application, OWASP Top 10 for LLM Applications 2025 for agents, NIST SSDF for the way of working.
+- **Register:** `docs/assurance.md` lists every control, where it is enforced and the invariant that proves it. Update it in the same change. A control is `met` only when a test fails without it; write a gap down as a gap. `docs/threat-model.md` says who may attack what.
+- **Every new spec has a section "Threats and controls":** what the slice adds that can be abused and by whom, the register rows it changes, what it logs, and what personal data it stores. CI refuses a spec without it.
+- **A new action or agent tool** declares which text fields a person typed, and what is at stake on approval: the amount and the other party, or that it moves no money (`specs/assurance.spec.md` sections 9 and 10; tests enforce this once that part is built).
+- **A new table** has forced row-level security with the company scope, or sits in `ozeno_auth` behind `SECURITY DEFINER` functions. A test fails otherwise.
+- **Pin** every action to a commit and every image to a digest. A vulnerability may be ignored only in `.github/vulnerability-ignores.json`, with a reason and an end date.
