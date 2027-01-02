@@ -103,7 +103,8 @@ describe("SITE-18: the sign-in page", () => {
 describe("SITE-19: the band", () => {
   const band = (props: Partial<Parameters<typeof BandView>[0]> = {}) =>
     renderToStaticMarkup(<BandView person="budi" left="5 h 12 min" full={false} busy={false} error={null} startsOpen onSwitch={nothing} onFresh={nothing} {...props} />);
-  const text = (html: string) => html.replace(/<[^>]+>/g, "");
+  /** What stands between the tags. */
+  const text = (html: string) => [...`>${html}<`.matchAll(/>([^<]*)</g)].map(([, words]) => words).join("");
 
   it("says what this is, who you are and when it resets, and lists the other four", () => {
     const html = band();
