@@ -372,7 +372,7 @@ export function validateAndPostEntry(
 
   if (debitTotal !== creditTotal) {
     throw new UnbalancedEntryError(
-      `Debits (${debitTotal}) do not equal credits (${creditTotal})`,
+      "Debits and credits are not equal",
     );
   }
 

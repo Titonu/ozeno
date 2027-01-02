@@ -277,7 +277,7 @@ export function App() {
   const waiting = proposals.proposals.filter((proposal) => proposal.status === "pending").length;
   const waitingCount = `${waiting}${proposals.more && waiting === proposals.proposals.length ? "+" : ""}`;
   const company = `${scope?.tenantId}|${scope?.companyId}`;
-  const screenProps = { can, busy, run: (done: string, action: () => Promise<unknown>, posts = false) => void runAction(done, action, posts), onSaved: (done: string) => showSaved(done, false) };
+  const screenProps = { can, busy, run: (done: string, action: () => Promise<unknown>, posts = false) => void runAction(done, action, posts), onSaved: (done: string, posts = false) => showSaved(done, posts) };
 
   return (
     <div className="oz-app">

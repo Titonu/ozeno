@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray } from "drizzle-orm";
+import { and, asc, desc, eq, inArray } from "drizzle-orm";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import { createMoney, type CurrencyCode, type DecimalString } from "@ozeno/kernel";
 import { toMinorUnits, type OzenoDb } from "@ozeno/kernel/db";
@@ -41,6 +41,7 @@ export async function loadPurchaseOrder(db: OzenoDb, ctx: Scope, id: string): Pr
   return {
     order: {
       id: header.id,
+      number: header.number.toString(),
       tenantId: ctx.tenantId,
       companyId: ctx.companyId,
       vendorPartyId: header.vendorPartyId,
@@ -52,6 +53,17 @@ export async function loadPurchaseOrder(db: OzenoDb, ctx: Scope, id: string): Pr
       status: header.status as PurchaseOrder["status"],
     },
   };
+}
+
+/** True when the bill was matched to a purchase order. Such a bill cannot be voided. */
+export async function isMatchedBill(db: OzenoDb, ctx: Scope, billId: string): Promise<boolean> {
+  return (await loadBillLines(db, ctx, [billId])).length > 0;
+}
+
+/** The ids of every bill that was matched to a purchase order. */
+export async function listMatchedBills(db: OzenoDb, ctx: Scope): Promise<ReadonlySet<string>> {
+  const rows = await db.selectDistinct({ id: purchaseBillLines.invoiceId }).from(purchaseBillLines).where(scoped(purchaseBillLines, ctx));
+  return new Set(rows.map((row) => row.id));
 }
 
 /** Bill lines linked to a bill id, in line order (what billed quantities are made of). */
@@ -66,12 +78,13 @@ export async function loadBillLines(db: OzenoDb, ctx: Scope, billIds: readonly s
     .orderBy(asc(purchaseBillLines.invoiceId), asc(purchaseBillLines.lineId));
 }
 
+/** Newest first. */
 export async function listPurchaseOrders(db: OzenoDb, ctx: Scope): Promise<readonly PurchaseOrder[]> {
   const rows = await db
     .select({ id: purchaseOrders.id })
     .from(purchaseOrders)
     .where(and(scoped(purchaseOrders, ctx)))
-    .orderBy(asc(purchaseOrders.id));
+    .orderBy(desc(purchaseOrders.number));
   // Sequential: one transaction client cannot run queries in parallel.
   const orders: PurchaseOrder[] = [];
   for (const row of rows) {

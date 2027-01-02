@@ -88,12 +88,13 @@ const html = (shown: ProposalDetailDto) => renderToStaticMarkup(<ProposalView pr
 
 it("puts the lines of one document together, and drops no change", () => {
   const line = (entry: string, no: string) => ({ ...change, record: { entry_id: entry, line_no: no } });
-  const all = [line("new #1", "1"), line("new #1", "2"), line("new #2", "1"), received, { ...received, operation: "insert" as const }];
+  const all = [line("new #1", "1"), line("new #1", "2"), line("new #2", "1"), received, { ...received, operation: "insert" as const }, { ...received, operation: "insert" as const, record: { order_id: "po-1", line_id: "line-2" } }];
   const blocks = blocksOf(all);
   expect(blocks.map((block) => [block.lines, block.changes.length])).toEqual([
     [true, 2],
     [true, 1],
-    [false, 2],
+    [false, 1],
+    [true, 2],
   ]);
   expect(blocks.flatMap((block) => block.changes)).toEqual(all);
 });
@@ -108,10 +109,27 @@ it("names a new record by its name, and an existing one by the name it has now",
 });
 
 it("names a purchase line by its words, unless two orders use the same id for different things", () => {
-  const order = (id: string, description: string) => ({ id, vendorPartyId: "v", status: "confirmed", lines: [{ lineId: "line-1", description, orderedQty: "1", receivedQty: "0", billedQty: "0" }] });
+  const order = (id: string, description: string) => ({ id, number: id.slice(3), vendorPartyId: "v", status: "confirmed", lines: [{ lineId: "line-1", description, orderedQty: "1", receivedQty: "0", billedQty: "0" }] });
   const named = (...orders: ReturnType<typeof order>[]) => recordName(received, namesIn({ ...data, purchaseOrders: orders as unknown as typeof data.purchaseOrders }));
-  expect(named(order("po-1", "Bolt"), order("po-2", "Bolt"))).toBe("Purchase order line, po-1, Bolt");
-  expect(named(order("po-1", "Bolt"), order("po-2", "Nut"))).toBe("Purchase order line, po-1, line-1");
+  expect(named(order("po-1", "Bolt"), order("po-2", "Bolt"))).toBe("Purchase order line, PO 1, Bolt");
+  expect(named(order("po-1", "Bolt"), order("po-2", "Nut"))).toBe("Purchase order line, PO 1, line-1");
+});
+
+it("calls documents and entries by their numbers, never by an id", () => {
+  const known = namesIn({
+    ...data,
+    salesOrders: [{ id: "s", number: "12", lines: [] }] as unknown as typeof data.salesOrders,
+    invoices: [{ id: "i", number: "4", direction: "vendor_bill" }] as unknown as typeof data.invoices,
+    journalEntries: [{ id: "e", number: "31" }] as unknown as typeof data.journalEntries,
+  });
+  const record = (table: string, key: Record<string, string>) => recordName({ module: "accounting", table, operation: "update", record: key, fields: [], hiddenFields: 0 }, known);
+  expect(record("sales_orders", { id: "s" })).toBe("Sales order, SO 12");
+  expect(record("settlements", { invoice_id: "i", entry_id: "e" })).toBe("Payment, Bill 4, Entry 31");
+  expect(fieldValue("journal_entries", "source_id", "i", known, 2)).toBe("Bill 4");
+  expect(fieldValue("journal_entries", "reversal_of_id", "e", known, 2)).toBe("Entry 31");
+  expect(fieldValue("settlements", "amount", "1200.000000", known, 2)).toBe("1,200.00");
+  const lines = [1, 2].map((n) => ({ ...received, operation: "insert" as const, record: { order_id: "new #1", line_id: `new #1-L${n}` } }));
+  expect(recordName(lines[0]!, known, true)).toBe("New purchase order lines, new #1");
 });
 
 describe("a proposal on screen", () => {

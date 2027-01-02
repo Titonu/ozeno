@@ -53,8 +53,22 @@ export interface InvoiceDto {
   readonly currency: string;
   readonly scale: number;
   readonly issueDate: string;
+  readonly dueDate?: string;
+  readonly postedOn?: string;
   readonly status: string;
+  readonly lines: readonly {
+    readonly description: string;
+    readonly quantity: string;
+    readonly unitPrice: MoneyDto;
+    readonly taxRateBps: number;
+    readonly revenueOrExpenseAccountId: string;
+  }[];
+  readonly settlements?: readonly { readonly entryId: string; readonly date: string; readonly amount: MoneyDto; readonly reversedOn?: string }[];
   readonly amountPaid: MoneyDto;
+  readonly total: MoneyDto;
+  readonly unpaid: MoneyDto;
+  /** Matched to a purchase order, which counts on it. It cannot be voided. */
+  readonly isMatched: boolean;
 }
 
 export interface LedgerLineDto {
@@ -66,7 +80,13 @@ export interface LedgerLineDto {
 
 export interface JournalEntryDto {
   readonly id: string;
+  readonly number: string;
+  readonly memo?: string;
+  readonly sourceType: string;
+  readonly sourceId: string;
+  readonly reversalOfId?: string;
   readonly currency: string;
+  readonly entryDate: string;
   readonly postedAt: string;
   readonly status: string;
   readonly lines: readonly LedgerLineDto[];
@@ -123,11 +143,22 @@ export interface StageEventDto {
 
 export interface SalesOrderDto {
   readonly id: string;
+  readonly number: string;
   readonly partyId: string;
+  readonly opportunityId?: string;
   readonly currency: string;
   readonly scale: number;
   readonly orderDate: string;
+  readonly validUntil?: string;
   readonly status: string;
+  readonly lines: readonly {
+    readonly description: string;
+    readonly quantity: string;
+    readonly unitPrice: MoneyDto;
+    readonly discountBps: number;
+    readonly taxRateBps: number;
+  }[];
+  readonly total: MoneyDto;
   readonly invoiceId?: string;
 }
 
@@ -168,12 +199,16 @@ export interface PurchaseOrderLineDto {
 
 export interface PurchaseOrderDto {
   readonly id: string;
+  readonly number: string;
   readonly vendorPartyId: string;
   readonly currency: string;
   readonly scale: number;
   readonly orderDate: string;
+  readonly expectedDate?: string;
   readonly status: string;
   readonly lines: readonly PurchaseOrderLineDto[];
+  /** Absent unless the role can read accounting. */
+  readonly total?: MoneyDto;
 }
 
 export interface AuditEventDto {
@@ -201,6 +236,16 @@ export interface DashboardData {
   readonly fiscalPeriods: readonly FiscalPeriodDto[];
   /** Absent unless the role can read accounting. */
   readonly stockInterimAccountId?: string;
+  /** The accounts that documents post to by themselves. Absent before setup, and unless the role can read accounting. */
+  readonly settingAccounts?: {
+    readonly arAccountId: string;
+    readonly apAccountId: string;
+    readonly taxReceivableAccountId: string;
+    readonly inventoryAssetAccountId?: string;
+    readonly stockInterimAccountId?: string;
+    readonly salesAccountId?: string;
+    readonly openingBalanceAccountId?: string;
+  };
   readonly invoices: readonly InvoiceDto[];
   readonly journalEntries: readonly JournalEntryDto[];
   readonly trialBalance: TrialBalanceDto;
@@ -390,7 +435,7 @@ async function apiRequest<T>(path: string, init?: RequestInit): Promise<T> {
     const fields: Record<string, string> = body.field === undefined ? {} : { [body.field]: errorMessage };
     for (const { code, path } of body.details ?? []) {
       // The checker's own words are for developers.
-      fields[String(path[0])] = code === "too_small" ? "Fill this in" : "Check this value";
+      fields[path.map(String).join(".")] = code === "too_small" ? "Fill this in" : "Check this value";
     }
     throw new ApiError(body.details === undefined ? errorMessage : "Some values are missing or not valid. Check them and save again.", res.status, body.proposal, fields);
   }

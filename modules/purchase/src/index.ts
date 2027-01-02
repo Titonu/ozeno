@@ -21,6 +21,7 @@ import {
   type ZenblockDefinition,
 } from "@ozeno/kernel";
 import type { FiscalPeriod, Invoice, InvoiceLine } from "@ozeno/accounting";
+import { lineAmounts } from "@ozeno/accounting/line-amounts";
 import {
   postStockMoveWithValuation,
   type InventoryState,
@@ -90,6 +91,8 @@ export interface PurchaseOrderLine {
 
 export interface PurchaseOrder {
   readonly id: string;
+  /** What people call it. Assigned by the database. */
+  readonly number?: string;
   readonly tenantId: string;
   readonly companyId: string;
   /** References `@ozeno/kernel` `Party.id`. */
@@ -165,7 +168,6 @@ export interface ThreeWayMatchResult {
 
 const HighPrecisionDecimal = Decimal.clone({ precision: 40 });
 const ISO_DATE_REGEX = /^\d{4}-\d{2}-\d{2}$/;
-const BPS_DENOMINATOR = new HighPrecisionDecimal(10_000);
 
 function isValidIsoDate(value: string): boolean {
   if (!ISO_DATE_REGEX.test(value)) {
@@ -262,7 +264,7 @@ function validatePoMetadata(order: PurchaseOrder): void {
     }
     if (order.expectedDate < order.orderDate) {
       throw new PurchaseOrderError(
-        `expectedDate (${order.expectedDate}) cannot precede orderDate (${order.orderDate})`,
+        `Delivery cannot be expected on ${order.expectedDate}, before the order date ${order.orderDate}`,
       );
     }
   }
@@ -329,19 +331,11 @@ export function computePurchaseOrderTotals(
 
     assertValidBps(line.taxRateBps, "taxRateBps");
 
-    const lineSubMinor = roundHalfUpToBigInt(
-      orderedDec.mul(new HighPrecisionDecimal(line.unitPrice.minorUnits.toString())),
-    );
-    const lineTaxMinor = roundHalfUpToBigInt(
-      new HighPrecisionDecimal(lineSubMinor.toString())
-        .mul(new HighPrecisionDecimal(line.taxRateBps))
-        .div(BPS_DENOMINATOR),
-    );
-
-    subtotalMinor += lineSubMinor;
-    taxMinor += lineTaxMinor;
-    lineSubtotals.push(createMoney(lineSubMinor, currency, scale));
-    lineTaxes.push(createMoney(lineTaxMinor, currency, scale));
+    const amounts = lineAmounts({ quantity: line.orderedQty, unitPriceMinor: line.unitPrice.minorUnits, taxRateBps: line.taxRateBps });
+    subtotalMinor += amounts.net;
+    taxMinor += amounts.tax;
+    lineSubtotals.push(createMoney(amounts.net, currency, scale));
+    lineTaxes.push(createMoney(amounts.tax, currency, scale));
   }
 
   const subtotal = createMoney(subtotalMinor, currency, scale);
@@ -372,6 +366,20 @@ function assertZeroProgressLines(order: PurchaseOrder): void {
   }
 }
 
+function requireFreshLines(order: PurchaseOrder): void {
+  const totals = computePurchaseOrderTotals(order.lines, order.currency, order.scale);
+  assertZeroProgressLines(order);
+  if (totals.grandTotal.minorUnits <= 0n) {
+    throw new PurchaseOrderError("The total of the order must be more than zero");
+  }
+}
+
+/** Every new order passes this. One that fails could never be confirmed. */
+export function validatePurchaseOrder(order: PurchaseOrder): void {
+  validatePoMetadata(order);
+  requireFreshLines(order);
+}
+
 export function sendRfq(order: PurchaseOrder): PurchaseOrder {
   validatePoMetadata(order);
   if (order.status !== "rfq") {
@@ -379,11 +387,7 @@ export function sendRfq(order: PurchaseOrder): PurchaseOrder {
       `Only rfq orders can be sent (current status: "${order.status}")`,
     );
   }
-  const totals = computePurchaseOrderTotals(order.lines, order.currency, order.scale);
-  assertZeroProgressLines(order);
-  if (totals.grandTotal.minorUnits <= 0n) {
-    throw new PurchaseOrderError(`Purchase order "${order.id}" grand total must be strictly positive`);
-  }
+  requireFreshLines(order);
   return Object.freeze({
     ...order,
     status: "sent",
@@ -405,26 +409,27 @@ export function confirmPurchaseOrder(
   }
   if (confirmedDate < order.orderDate) {
     throw new PurchaseOrderError(
-      `confirmedDate (${confirmedDate}) cannot precede orderDate (${order.orderDate})`,
+      `The order is dated ${order.orderDate}, so it cannot be confirmed on ${confirmedDate}`,
     );
   }
-  const totals = computePurchaseOrderTotals(order.lines, order.currency, order.scale);
-  assertZeroProgressLines(order);
-  if (totals.grandTotal.minorUnits <= 0n) {
-    throw new PurchaseOrderError(`Purchase order "${order.id}" grand total must be strictly positive`);
-  }
+  requireFreshLines(order);
   return Object.freeze({
     ...order,
     status: "confirmed",
   });
 }
 
+/** Possible until something is received or billed. */
 export function cancelPurchaseOrder(order: PurchaseOrder): PurchaseOrder {
   validatePoMetadata(order);
-  if (order.status !== "rfq" && order.status !== "sent") {
-    throw new InvalidPurchaseOrderStateError(
-      `Only rfq or sent orders can be cancelled (current status: "${order.status}")`,
-    );
+  if (order.status === "cancelled") {
+    throw new InvalidPurchaseOrderStateError("This order is already cancelled");
+  }
+  const untouched = order.lines.every(
+    (line) => parseNonNegativeQuantity(line.receivedQty, "receivedQty").eq(0) && parseNonNegativeQuantity(line.billedQty, "billedQty").eq(0),
+  );
+  if (!untouched || (order.status !== "rfq" && order.status !== "sent" && order.status !== "confirmed")) {
+    throw new InvalidPurchaseOrderStateError("An order cannot be cancelled once goods were received or billed");
   }
   return Object.freeze({
     ...order,
@@ -742,15 +747,8 @@ export function createMatchedVendorBill(
       return poLine;
     }
 
-    const lineSubMinor = roundHalfUpToBigInt(
-      billed.qty.mul(new HighPrecisionDecimal(billed.unitPrice.minorUnits.toString())),
-    );
-    const lineTaxMinor = roundHalfUpToBigInt(
-      new HighPrecisionDecimal(lineSubMinor.toString())
-        .mul(new HighPrecisionDecimal(poLine.taxRateBps))
-        .div(BPS_DENOMINATOR),
-    );
-    billGrandTotalMinor += lineSubMinor + lineTaxMinor;
+    const amounts = lineAmounts({ quantity: formatDecimalString(billed.qty), unitPriceMinor: billed.unitPrice.minorUnits, taxRateBps: poLine.taxRateBps });
+    billGrandTotalMinor += amounts.net + amounts.tax;
 
     invoiceLines.push(
       Object.freeze({

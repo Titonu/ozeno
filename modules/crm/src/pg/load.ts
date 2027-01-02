@@ -1,4 +1,4 @@
-import { and, asc, eq } from "drizzle-orm";
+import { and, asc, desc, eq } from "drizzle-orm";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import { createMoney, trimDecimalZeros, type CurrencyCode, type SecurityContext } from "@ozeno/kernel";
 import { toMinorUnits, type OzenoDb } from "@ozeno/kernel/db";
@@ -69,6 +69,7 @@ export async function loadSalesOrder(db: OzenoDb, ctx: Scope, id: string): Promi
   }));
   return {
     id: header.id,
+    number: header.number.toString(),
     tenantId: ctx.tenantId,
     companyId: ctx.companyId,
     partyId: header.partyId,
@@ -96,12 +97,13 @@ export async function listOpportunities(db: OzenoDb, ctx: Scope): Promise<readon
   return loaded;
 }
 
+/** Newest first. */
 export async function listSalesOrders(db: OzenoDb, ctx: Scope): Promise<readonly SalesOrder[]> {
   const rows = await db
     .select({ id: salesOrders.id })
     .from(salesOrders)
     .where(scoped(salesOrders, ctx))
-    .orderBy(asc(salesOrders.id));
+    .orderBy(desc(salesOrders.number));
   const orders: SalesOrder[] = [];
   for (const row of rows) {
     orders.push(await loadSalesOrder(db, ctx, row.id));

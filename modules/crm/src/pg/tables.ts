@@ -50,6 +50,7 @@ export const salesOrders = ozeno.table("sales_orders", {
   tenantId: text("tenant_id").notNull(),
   companyId: text("company_id").notNull(),
   id: text("id").notNull(),
+  number: bigint("number", { mode: "bigint" }).notNull(),
   partyId: text("party_id").notNull(),
   opportunityId: text("opportunity_id"),
   currency: text("currency").notNull(),

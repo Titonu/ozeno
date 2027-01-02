@@ -433,6 +433,25 @@ export async function listInvoices(db: OzenoDb, ctx: Scope): Promise<readonly In
   return loadInvoices(db, ctx, rows.map((row) => row.id));
 }
 
+/** The invoice or bill that one recorded payment settles. */
+export async function paidInvoiceId(db: OzenoDb, ctx: Scope, paymentId: string): Promise<string> {
+  const [row] = await db
+    .select({ invoiceId: settlements.invoiceId })
+    .from(settlements)
+    .innerJoin(
+      journalEntries,
+      and(eq(journalEntries.tenantId, settlements.tenantId), eq(journalEntries.companyId, settlements.companyId), eq(journalEntries.id, settlements.entryId)),
+    )
+    .where(
+      and(eq(settlements.tenantId, ctx.tenantId), eq(settlements.companyId, ctx.companyId), eq(settlements.entryId, paymentId), eq(journalEntries.sourceType, "payment")),
+    );
+  // One that was matched to a bank line is undone there, together with the match.
+  if (row === undefined) {
+    throw new RecordNotFoundError("Payment not found");
+  }
+  return row.invoiceId;
+}
+
 /** Assigned invoice numbers by invoice id (drafts have none). */
 export async function loadInvoiceNumbers(db: OzenoDb, ctx: Scope): Promise<ReadonlyMap<string, bigint>> {
   const rows = await db

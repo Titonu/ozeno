@@ -112,3 +112,62 @@ describe("0006_hardening: a database with old audit events keeps them valid", ()
     }
   }, 60_000);
 });
+
+describe("0009_orders: a database with old orders", () => {
+  it("numbers them in date order per company, as an owner that is not a superuser, and goes on from there", async () => {
+    const suffix = randomBytes(6).toString("hex");
+    const name = `ozeno_numbers_${suffix}`;
+    const role = `ozeno_numbers_${suffix}`;
+    const password = randomBytes(12).toString("hex");
+    await admin.query(`CREATE ROLE "${role}" LOGIN CREATEROLE NOSUPERUSER PASSWORD '${password}'`);
+    await admin.query(`CREATE DATABASE "${name}" OWNER "${role}"`);
+    const url = new URL(env["DATABASE_URL"] ?? "");
+    url.pathname = `/${name}`;
+    const root = new Pool({ connectionString: url.toString(), max: 1 });
+    url.username = role;
+    url.password = password;
+    const migrator = new Pool({ connectionString: url.toString(), max: 1 });
+    try {
+      const dir = new URL("../../migrations/", import.meta.url);
+      for (const file of (await readdir(dir)).filter((candidate) => candidate.endsWith(".sql") && candidate < "0009").sort()) {
+        // 0005 needs the table that the runner makes before it starts.
+        if (file.startsWith("0001")) {
+          await migrator.query("CREATE SCHEMA ozeno");
+          await migrator.query("CREATE TABLE ozeno.schema_migrations (name text PRIMARY KEY, checksum text NOT NULL, applied_at timestamptz NOT NULL DEFAULT now())");
+        }
+        await migrator.query(await readFile(new URL(file, dir), "utf8"));
+      }
+      const order = (company: string, id: string, date: string) =>
+        root.query(`INSERT INTO ozeno.sales_orders (tenant_id, company_id, id, party_id, currency, scale, order_date, status) VALUES ('t', $1, $2, 'p', 'USD', 2, $3, 'draft')`, [company, id, date]);
+      for (const company of ["a", "b"]) {
+        await root.query("INSERT INTO ozeno.companies (tenant_id, company_id, name, functional_currency, scale) VALUES ('t', $1, 'Old Co', 'USD', 2)", [company]);
+        await root.query("INSERT INTO ozeno.parties (tenant_id, company_id, id, kind, name) VALUES ('t', $1, 'p', 'person', 'P')", [company]);
+      }
+      await order("a", "x-late", "2026-05-01");
+      await order("a", "z-early", "2026-04-01");
+      await order("a", "a-late", "2026-05-01");
+      await order("b", "only", "2026-06-01");
+      await root.query("INSERT INTO ozeno.purchase_orders (tenant_id, company_id, id, vendor_party_id, currency, scale, order_date, status) VALUES ('t', 'a', 'po', 'p', 'USD', 2, '2026-04-01', 'rfq')");
+
+      await migrator.query("BEGIN");
+      await migrator.query(await readFile(new URL("0009_orders.sql", dir), "utf8"));
+      await migrator.query("COMMIT");
+
+      const numbers = async () => (await root.query<{ n: string }>("SELECT company_id || ' ' || id || ' ' || number AS n FROM ozeno.sales_orders ORDER BY company_id, number")).rows.map((row) => row.n);
+      expect(await numbers()).toEqual(["a z-early 1", "a a-late 2", "a x-late 3", "b only 1"]);
+      await root.query("SELECT set_config('app.tenant_id', 't', false), set_config('app.company_id', 'a', false)");
+      await order("a", "new", "2026-01-01");
+      expect(await numbers()).toContain("a new 4");
+      const forced = await root.query<{ relname: string }>(
+        "SELECT relname FROM pg_class WHERE relname IN ('sales_orders', 'purchase_orders', 'number_counters') AND relrowsecurity AND relforcerowsecurity ORDER BY 1",
+      );
+      expect(forced.rows.map((row) => row.relname)).toEqual(["number_counters", "purchase_orders", "sales_orders"]);
+      await expect(root.query("UPDATE ozeno.sales_orders SET number = 50 WHERE id = 'new'")).rejects.toThrow(/Only the status/);
+    } finally {
+      await migrator.end();
+      await root.end();
+      await admin.query(`DROP DATABASE IF EXISTS "${name}" WITH (FORCE)`);
+      await admin.query(`DROP ROLE IF EXISTS "${role}"`);
+    }
+  }, 60_000);
+});

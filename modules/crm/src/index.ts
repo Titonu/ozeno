@@ -17,6 +17,7 @@ import {
   type ZenblockDefinition,
 } from "@ozeno/kernel";
 import type { Invoice, InvoiceLine } from "@ozeno/accounting";
+import { lineAmounts } from "@ozeno/accounting/line-amounts";
 import { Decimal } from "decimal.js";
 import { z } from "zod";
 
@@ -131,6 +132,8 @@ export interface SalesOrderLine {
 
 export interface SalesOrder {
   readonly id: string;
+  /** What people call it. Assigned by the database. */
+  readonly number?: string;
   readonly tenantId: string;
   readonly companyId: string;
   /** References `@ozeno/kernel` `Party.id`. */
@@ -227,7 +230,7 @@ function validateOrderMetadata(order: SalesOrder): void {
     }
     if (order.validUntil < order.orderDate) {
       throw new SalesOrderError(
-        `validUntil (${order.validUntil}) cannot precede orderDate (${order.orderDate})`,
+        `The quote cannot end on ${order.validUntil}, before the order date ${order.orderDate}`,
       );
     }
   }
@@ -595,28 +598,19 @@ export function computeSalesOrderTotals(
     assertValidBps(line.discountBps, "discountBps", SalesOrderError);
     assertValidBps(line.taxRateBps, "taxRateBps", SalesOrderError);
 
-    const lineGrossMinor = roundHalfUpToBigInt(
-      qtyDec.mul(new HighPrecisionDecimal(line.unitPrice.minorUnits.toString())),
-    );
-    const lineDiscountMinor = roundHalfUpToBigInt(
-      new HighPrecisionDecimal(lineGrossMinor.toString())
-        .mul(new HighPrecisionDecimal(line.discountBps))
-        .div(BPS_DENOMINATOR),
-    );
-    const lineNetMinor = lineGrossMinor - lineDiscountMinor;
-    const lineTaxMinor = roundHalfUpToBigInt(
-      new HighPrecisionDecimal(lineNetMinor.toString())
-        .mul(new HighPrecisionDecimal(line.taxRateBps))
-        .div(BPS_DENOMINATOR),
-    );
+    const amounts = lineAmounts({
+      quantity: line.quantity,
+      unitPriceMinor: line.unitPrice.minorUnits,
+      discountBps: line.discountBps,
+      taxRateBps: line.taxRateBps,
+    });
+    grossMinor += amounts.gross;
+    discountMinor += amounts.discount;
+    taxMinor += amounts.tax;
 
-    grossMinor += lineGrossMinor;
-    discountMinor += lineDiscountMinor;
-    taxMinor += lineTaxMinor;
-
-    lineDiscounts.push(createMoney(lineDiscountMinor, currency, scale));
-    lineNetSubtotals.push(createMoney(lineNetMinor, currency, scale));
-    lineTaxes.push(createMoney(lineTaxMinor, currency, scale));
+    lineDiscounts.push(createMoney(amounts.discount, currency, scale));
+    lineNetSubtotals.push(createMoney(amounts.net, currency, scale));
+    lineTaxes.push(createMoney(amounts.tax, currency, scale));
   }
 
   const grossSubtotal = createMoney(grossMinor, currency, scale);
@@ -637,6 +631,20 @@ export function computeSalesOrderTotals(
   });
 }
 
+function requirePositiveTotal(order: SalesOrder): SalesOrderTotals {
+  const totals = computeSalesOrderTotals(order.lines, order.currency, order.scale);
+  if (totals.grandTotal.minorUnits <= 0n) {
+    throw new SalesOrderError("The total of the order must be more than zero");
+  }
+  return totals;
+}
+
+/** Every new order passes this. One that fails could never be confirmed. */
+export function validateSalesOrder(order: SalesOrder): void {
+  validateOrderMetadata(order);
+  requirePositiveTotal(order);
+}
+
 export function sendSalesOrder(order: SalesOrder): SalesOrder {
   validateOrderMetadata(order);
   if (order.status !== "draft") {
@@ -644,10 +652,7 @@ export function sendSalesOrder(order: SalesOrder): SalesOrder {
       `Only draft orders can be sent (current status: "${order.status}")`,
     );
   }
-  const totals = computeSalesOrderTotals(order.lines, order.currency, order.scale);
-  if (totals.grandTotal.minorUnits <= 0n) {
-    throw new SalesOrderError(`Sales order "${order.id}" grand total must be strictly positive`);
-  }
+  requirePositiveTotal(order);
   return Object.freeze({
     ...order,
     status: "sent",
@@ -669,29 +674,27 @@ export function confirmSalesOrder(
   }
   if (confirmedDate < order.orderDate) {
     throw new SalesOrderError(
-      `confirmedDate (${confirmedDate}) cannot precede orderDate (${order.orderDate})`,
+      `The order is dated ${order.orderDate}, so it cannot be confirmed on ${confirmedDate}`,
     );
   }
   if (order.validUntil !== undefined && confirmedDate > order.validUntil) {
     throw new SalesOrderError(
-      `Cannot confirm expired quote "${order.id}" (validUntil: ${order.validUntil}, confirmedDate: ${confirmedDate})`,
+      `The quote was valid until ${order.validUntil}, so it cannot be confirmed on ${confirmedDate}`,
     );
   }
-  const totals = computeSalesOrderTotals(order.lines, order.currency, order.scale);
-  if (totals.grandTotal.minorUnits <= 0n) {
-    throw new SalesOrderError(`Sales order "${order.id}" grand total must be strictly positive`);
-  }
+  requirePositiveTotal(order);
   return Object.freeze({
     ...order,
     status: "confirmed",
   });
 }
 
+/** Possible until the order is invoiced. */
 export function cancelSalesOrder(order: SalesOrder): SalesOrder {
   validateOrderMetadata(order);
-  if (order.status !== "draft" && order.status !== "sent") {
+  if (order.status !== "draft" && order.status !== "sent" && order.status !== "confirmed") {
     throw new InvalidSalesOrderStateError(
-      `Only draft or sent orders can be cancelled (current status: "${order.status}")`,
+      order.status === "cancelled" ? "This order is already cancelled" : "An invoiced order cannot be cancelled",
     );
   }
   return Object.freeze({
@@ -739,10 +742,7 @@ export function convertOrderToDraftInvoice(
     }
   }
 
-  const totals = computeSalesOrderTotals(order.lines, order.currency, order.scale);
-  if (totals.grandTotal.minorUnits <= 0n) {
-    throw new SalesOrderError(`Sales order "${order.id}" grand total must be strictly positive`);
-  }
+  const totals = requirePositiveTotal(order);
 
   const invoiceLines: InvoiceLine[] = order.lines.map((line, idx) => {
     const netSub = totals.lineNetSubtotals[idx]!;

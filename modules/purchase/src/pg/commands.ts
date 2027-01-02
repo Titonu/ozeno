@@ -11,6 +11,7 @@ import {
   receivePurchaseOrderLine,
   sendRfq,
   cancelPurchaseOrder,
+  validatePurchaseOrder,
   type PurchaseOrder,
   type PurchaseOrderLine,
   type ReceiveLineResult,
@@ -102,20 +103,25 @@ export async function createPurchaseOrder(
     lines,
     status: "rfq",
   };
+  validatePurchaseOrder(order);
   await requireActiveParty(db, ctx, input.vendorPartyId);
   await requireActiveProducts(db, ctx, lines.map((line) => line.productId));
   await requireActiveAccounts(db, ctx, lines.map((line) => line.expenseOrInterimAccountId));
-  await db.insert(purchaseOrders).values({
+  const [inserted] = await db.insert(purchaseOrders).values({
     tenantId: ctx.tenantId,
     companyId: ctx.companyId,
     id,
+    number: 0n,
     vendorPartyId: input.vendorPartyId,
     currency: input.currency,
     scale: input.scale,
     orderDate: input.orderDate,
     expectedDate: input.expectedDate ?? null,
     status: "rfq",
-  });
+  }).returning({ number: purchaseOrders.number });
+  if (inserted === undefined) {
+    throw new Error("Purchase order insert returned no row");
+  }
   await db.insert(purchaseOrderLines).values(
     lines.map((line, index) => ({
       tenantId: ctx.tenantId,
@@ -134,7 +140,7 @@ export async function createPurchaseOrder(
     })),
   );
   await appendAuditRow(db, ctx, { entity: "purchase_order", recordId: id, action: "create", payload: { vendorPartyId: input.vendorPartyId } });
-  return order;
+  return { ...order, number: inserted.number.toString() };
 }
 
 async function transition(

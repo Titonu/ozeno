@@ -121,6 +121,11 @@ export function mapDomainError(c: Context, err: unknown, report: (err: unknown) 
     return c.json({ error: isDuplicateId(err) ? DUPLICATE_MESSAGE : CONFLICT_MESSAGE }, 409);
   }
 
+  // Class 22: a figure or date that PostgreSQL cannot store, such as a total above 14 digits.
+  if (sqlstate !== undefined && sqlstate.startsWith("22")) {
+    return c.json({ error: "An amount, quantity or date is out of range" }, 400);
+  }
+
   if (
     err instanceof InvalidInvoiceStateError ||
     err instanceof InvalidSalesOrderStateError ||

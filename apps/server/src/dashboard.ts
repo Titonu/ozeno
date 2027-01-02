@@ -1,9 +1,11 @@
-import { computeTrialBalance } from "@ozeno/accounting";
-import { listInvoices, loadInvoiceNumbers } from "@ozeno/accounting/pg";
+import { subtractMoney } from "@ozeno/kernel";
+import { computeInvoiceTotals, computeTrialBalance } from "@ozeno/accounting";
+import { findPostingSettings, listInvoices, loadInvoiceNumbers } from "@ozeno/accounting/pg";
 import { computeStockAvailability } from "@ozeno/inventory";
-import { computeWeightedPipeline } from "@ozeno/crm";
+import { computeSalesOrderTotals, computeWeightedPipeline } from "@ozeno/crm";
 import { listOpportunities, listSalesOrders, listStageEvents, loadStages } from "@ozeno/crm/pg";
-import { listPurchaseOrders } from "@ozeno/purchase/pg";
+import { computePurchaseOrderTotals } from "@ozeno/purchase";
+import { listMatchedBills, listPurchaseOrders } from "@ozeno/purchase/pg";
 import { loadInventoryState, loadValuationAccounts } from "@ozeno/inventory/pg";
 import { verifyAuditChain } from "@ozeno/kernel";
 import { withoutInventoryCosts, withoutPurchaseCost } from "./costs.js";
@@ -13,6 +15,7 @@ import {
   listFiscalPeriods,
   loadAccounts,
   loadAuditChain,
+  loadEntryHeaders,
   loadJournalEntries,
   loadParties,
   type AuthorizedContext,
@@ -56,7 +59,10 @@ export async function readDashboard(
     out["opportunities"] = opportunities;
     out["weightedPipeline"] = opportunities.length > 0 ? computeWeightedPipeline(opportunities, pipelineStages) : null;
     out["stageEvents"] = await listStageEvents(db, ctx);
-    out["salesOrders"] = await listSalesOrders(db, ctx);
+    out["salesOrders"] = (await listSalesOrders(db, ctx)).map((order) => ({
+      ...order,
+      total: computeSalesOrderTotals(order.lines, order.currency, order.scale).grandTotal,
+    }));
   }
 
   if (can("accounting:read")) {
@@ -66,12 +72,34 @@ export async function readDashboard(
     const numbers = await loadInvoiceNumbers(db, ctx);
     out["accounts"] = await loadAccounts(db, ctx);
     out["fiscalPeriods"] = await listFiscalPeriods(db, ctx);
+    const matched = await listMatchedBills(db, ctx);
     out["invoices"] = invoices.map((invoice) => {
       const number = numbers.get(invoice.id);
-      return number === undefined ? invoice : { ...invoice, number: number.toString() };
+      const total = computeInvoiceTotals(invoice.lines, invoice.currency, invoice.scale).grandTotal;
+      return {
+        ...invoice,
+        ...(number === undefined ? {} : { number: number.toString() }),
+        total,
+        unpaid: subtractMoney(total, invoice.amountPaid),
+        /** Its purchase order counts on it, so it cannot be voided. */
+        isMatched: matched.has(invoice.id),
+      };
     });
-    out["journalEntries"] = journalEntries;
-    out["stockInterimAccountId"] = (await loadValuationAccounts(db, ctx))?.stockInterimAccountId;
+    const headers = await loadEntryHeaders(db, ctx);
+    out["journalEntries"] = journalEntries.map((entry) => ({ ...entry, ...headers.get(entry.id) }));
+    const posting = await findPostingSettings(db, ctx);
+    const stock = await loadValuationAccounts(db, ctx);
+    out["stockInterimAccountId"] = stock?.stockInterimAccountId;
+    out["settingAccounts"] =
+      posting === undefined
+        ? undefined
+        : {
+            ...posting.accounts,
+            inventoryAssetAccountId: stock?.inventoryAssetAccountId,
+            stockInterimAccountId: stock?.stockInterimAccountId,
+            salesAccountId: posting.salesAccountId,
+            openingBalanceAccountId: posting.openingBalanceAccountId,
+          };
     out["trialBalance"] = computeTrialBalance(journalEntries);
     out["auditChain"] = auditChain.map(({ payload: _payload, tenantId: _tenant, companyId: _company, ...event }) => event);
     out["auditChainValid"] = verifyAuditChain(auditChain);
@@ -101,7 +129,9 @@ export async function readDashboard(
 
   if (can("purchase:read")) {
     const orders = await listPurchaseOrders(db, ctx);
-    out["purchaseOrders"] = can("accounting:read") ? orders : orders.map(withoutPurchaseCost);
+    out["purchaseOrders"] = can("accounting:read")
+      ? orders.map((order) => ({ ...order, total: computePurchaseOrderTotals(order.lines, order.currency, order.scale).grandTotal }))
+      : orders.map(withoutPurchaseCost);
   }
 
   return out;

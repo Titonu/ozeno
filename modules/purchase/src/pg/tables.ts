@@ -1,4 +1,4 @@
-import { boolean, date, integer, numeric, smallint, text } from "drizzle-orm/pg-core";
+import { bigint, boolean, date, integer, numeric, smallint, text } from "drizzle-orm/pg-core";
 import { ozeno } from "@ozeno/kernel/db";
 
 /** Purchasing tables (migrations/0003_operations.sql, 0006_hardening.sql). */
@@ -17,6 +17,7 @@ export const purchaseOrders = ozeno.table("purchase_orders", {
   tenantId: text("tenant_id").notNull(),
   companyId: text("company_id").notNull(),
   id: text("id").notNull(),
+  number: bigint("number", { mode: "bigint" }).notNull(),
   vendorPartyId: text("vendor_party_id").notNull(),
   currency: text("currency").notNull(),
   scale: smallint("scale").notNull(),

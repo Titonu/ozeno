@@ -1092,7 +1092,7 @@ export function postStockMoveWithValuation(
       qtyDec.mul(new HighPrecisionDecimal(options.unitCost.minorUnits.toString())),
     );
     if (actualMinor <= 0n) {
-      throw new StockMoveError("Inbound valuation amount must be strictly positive");
+      throw new StockMoveError("This is worth less than the smallest amount of the currency, so there is nothing to post");
     }
 
     const currency = options.unitCost.currency;
@@ -1127,7 +1127,7 @@ export function postStockMoveWithValuation(
         qtyDec.mul(new HighPrecisionDecimal(product.standardCost.minorUnits.toString())),
       );
       if (standardMinor <= 0n) {
-        throw new StockMoveError("Inbound standard valuation amount must be strictly positive");
+        throw new StockMoveError("This is worth less than the smallest amount of the currency, so there is nothing to post");
       }
 
       const ppvMinor = actualMinor - standardMinor;
@@ -1144,13 +1144,13 @@ export function postStockMoveWithValuation(
           accountId: options.accounts.inventoryAssetAccountId,
           debit: standardAmount,
           credit: zero,
-          memo: `Standard Inventory Receipt ${frozenMove.id}`,
+          memo: "Goods received",
         },
         {
           accountId: options.accounts.stockInterimAccountId,
           debit: zero,
           credit: actualAmount,
-          memo: `Stock Interim ${frozenMove.id}`,
+          memo: "Goods received",
         },
       ];
       if (ppvMinor > 0n) {
@@ -1217,13 +1217,13 @@ export function postStockMoveWithValuation(
           accountId: options.accounts.inventoryAssetAccountId,
           debit: valuationAmount,
           credit: zero,
-          memo: `Inventory Receipt ${frozenMove.id}`,
+          memo: "Goods received",
         },
         {
           accountId: options.accounts.stockInterimAccountId,
           debit: zero,
           credit: valuationAmount,
-          memo: `Stock Interim ${frozenMove.id}`,
+          memo: "Goods received",
         },
       ],
       entryDate: move.moveDate,
@@ -1412,7 +1412,7 @@ export function postStockMoveWithValuation(
           accountId: options.accounts.inventoryAssetAccountId,
           debit: zero,
           credit: valuationAmount,
-          memo: `Inventory Issue ${frozenMove.id}`,
+          memo: "Goods issued",
         },
       ],
       entryDate: move.moveDate,
@@ -1590,7 +1590,7 @@ export function postStockMoveWithValuation(
         accountId: options.accounts.inventoryAssetAccountId,
         debit: zero,
         credit: valuationAmount,
-        memo: `Inventory Issue ${frozenMove.id}`,
+        memo: "Goods issued",
       },
     ],
     entryDate: move.moveDate,

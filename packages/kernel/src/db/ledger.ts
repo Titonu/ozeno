@@ -402,6 +402,24 @@ export async function loadJournalEntries(db: OzenoDb, ctx: Scope, range: LoadEnt
   return entryRows.map((row) => entryOf(row, linesByEntry.get(row.id) ?? [], reversed.has(row.id), ledger));
 }
 
+export interface EntryHeader {
+  readonly number: string;
+  readonly memo?: string;
+  readonly sourceType: string;
+  readonly sourceId: string;
+}
+
+/** What people call each entry, and what it came from, by entry id. */
+export async function loadEntryHeaders(db: OzenoDb, ctx: Scope): Promise<ReadonlyMap<string, EntryHeader>> {
+  const rows = await db
+    .select({ id: journalEntries.id, number: journalEntries.number, memo: journalEntries.memo, sourceType: journalEntries.sourceType, sourceId: journalEntries.sourceId })
+    .from(journalEntries)
+    .where(and(eq(journalEntries.tenantId, ctx.tenantId), eq(journalEntries.companyId, ctx.companyId)));
+  return new Map(
+    rows.map(({ id, number, memo, ...source }) => [id, { number: number.toString(), ...(memo === null ? {} : { memo }), ...source }]),
+  );
+}
+
 /** Loads one entry with its lines, or undefined when the scope has no such entry. */
 export async function loadJournalEntry(db: OzenoDb, ctx: Scope, entryId: string): Promise<JournalEntry | undefined> {
   const [row] = await db

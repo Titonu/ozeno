@@ -5,8 +5,8 @@ import { fileURLToPath } from "node:url";
 import { build } from "vite";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
-/** Names that appear as text in React and SVG. Nothing is loaded from them. */
-const NOT_REQUESTS = ["www.w3.org", "react.dev"];
+/** Names that appear as text in React, SVG and the licence notice of decimal.js. Nothing is loaded from them. */
+const NOT_REQUESTS = ["www.w3.org", "react.dev", "github.com"];
 
 describe("I-UI-09: the built app requests nothing from another host", () => {
   const outDir = mkdtempSync(path.join(tmpdir(), "ozeno-web-"));

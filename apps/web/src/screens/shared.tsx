@@ -7,8 +7,8 @@ export interface ScreenProps {
   readonly busy: boolean;
   /** Runs an action, reloads the data, then shows `done`. `posts` adds the Posted seal to that message. */
   readonly run: (done: string, action: () => Promise<unknown>, posts?: boolean) => void;
-  /** Reloads the data after a form was saved, then shows `done`. */
-  readonly onSaved: (done: string) => Promise<void>;
+  /** Reloads the data after a form was saved, then shows `done`. `posts` as in `run`. */
+  readonly onSaved: (done: string, posts?: boolean) => Promise<void>;
 }
 
 export interface Message {

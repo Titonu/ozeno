@@ -13,9 +13,8 @@ import { advanceStage, invoiceSalesOrder } from "@ozeno/crm/pg";
 import { findDefaultLocation } from "@ozeno/inventory/pg";
 import { billPurchaseOrderCommand, receiveLineCommand, savePurchaseSettings } from "@ozeno/purchase/pg";
 import { withoutPurchaseCost } from "./costs.js";
+import { isoDate, minorUnits, quantity } from "./inputs.js";
 
-const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
-const quantity = z.string().regex(/^(?!0+(?:\.0+)?$)\d{1,14}(?:\.\d{1,6})?$/);
 const nonEmpty = z.string().trim().min(1);
 
 /** The posted entry, only for callers who can read the ledger. */
@@ -28,7 +27,7 @@ async function entryOf(db: OzenoDb, ctx: AuthorizedContext, entryId: string | nu
 }
 
 /** True for an agent, and for a person approving what an agent proposed. */
-function proposedByAgent(ctx: AuthorizedContext): boolean {
+export function proposedByAgent(ctx: AuthorizedContext): boolean {
   return ctx.actorType === "agent" || ctx.agentId !== undefined;
 }
 
@@ -103,7 +102,7 @@ const receiveInput = z
   })
   .strict();
 
-async function defaultLocation(db: OzenoDb, ctx: AuthorizedContext, type: "vendor" | "internal"): Promise<string> {
+export async function defaultLocation(db: OzenoDb, ctx: AuthorizedContext, type: "vendor" | "internal"): Promise<string> {
   const id = await findDefaultLocation(db, ctx, type);
   if (id === undefined) {
     throw new SubledgerError(`No active ${type} location is configured`);
@@ -148,7 +147,7 @@ const billInput = z
           .object({
             lineId: nonEmpty,
             billedQty: quantity,
-            billedUnitPriceMinor: z.string().regex(/^\d+$/),
+            billedUnitPriceMinor: minorUnits,
           })
           .strict(),
       )

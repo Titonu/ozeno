@@ -9,7 +9,18 @@ import { StateMark } from "../ui/StateMark";
 import { moment } from "./shared";
 
 /** Actions that write to the ledger. Only these get the Posted seal once approved. */
-const POSTING: ReadonlySet<string> = new Set(["crm.order.invoice_and_post", "purchase.order.receive_line", "purchase.order.bill_and_post"]);
+const POSTING: ReadonlySet<string> = new Set([
+  "crm.order.invoice_and_post",
+  "purchase.order.receive_line",
+  "purchase.order.bill_and_post",
+  "accounting.bill.post",
+  "accounting.payment.record",
+  "accounting.payment.reverse",
+  "accounting.invoice.void",
+  "accounting.journal.post",
+  "accounting.opening_invoice.post",
+  "inventory.opening_stock.post",
+]);
 
 export function posts(proposal: ProposalDto): boolean {
   return POSTING.has(proposal.action);
