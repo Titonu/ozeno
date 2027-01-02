@@ -1,0 +1,282 @@
+# Self-host Ozeno
+
+Install Ozeno on one machine with Docker, create your company, and keep the install updated, backed up and served over HTTPS.
+
+## Before you start
+
+Ozeno is pre-alpha. Use it to try the product, not to keep a real company's books.
+
+It is also not ready to face the internet on its own. Sign-in has no two-factor step, no single sign-on and no password reset by email, and the only limit on guessing is a lockout per email address. If you put it on a public address, follow [Put it behind HTTPS](#put-it-behind-https) and review it first. The [architecture page](./ARCHITECTURE.md#0-status-built-vs-planned) lists what is built and what is planned.
+
+## What you need
+
+- Docker with Compose v2. `docker compose version` prints a version when you have it.
+- `git` and `openssl`. macOS and most Linux systems have both.
+- Port `4000` free on the machine.
+
+Two containers will run: `ozeno`, which serves the web app and the API, and `postgres`, which holds all data. Nothing else is needed.
+
+On a new install with one company and no records, measured on 2 January 2027 on a laptop, `ozeno` used about 210 MB of memory and `postgres` about 45 MB. The data took 60 MB on disk and the image 291 MB. Treat these as a floor, not as sizing for real use. Building the image needs more memory than running it; that has not been measured.
+
+## Install
+
+Get the code:
+
+```sh
+git clone https://github.com/Titonu/ozeno.git
+cd ozeno
+```
+
+Create your settings file:
+
+```sh
+cp .env.example .env
+```
+
+The file holds placeholders for two database passwords. Replace both with random ones:
+
+```sh
+sed -i.bak -e "s/REPLACE_WITH_OWNER_PASSWORD/$(openssl rand -hex 24)/" \
+  -e "s/REPLACE_WITH_APP_PASSWORD/$(openssl rand -hex 24)/" .env && rm .env.bak
+```
+
+Check that no placeholder is left. This should print `0`:
+
+```sh
+grep -c REPLACE_WITH .env
+```
+
+Do not skip this check: Ozeno also starts with the placeholders, which anyone can read on GitHub.
+
+The first password belongs to the database owner, which creates and updates the tables. The second belongs to the login the app uses, which can only work through the rules the owner set. You never type either one; they stay in `.env`. If you prefer to choose them yourself, use letters and digits only, because they are placed inside database addresses, where other characters break.
+
+Set them before the first start. The database keeps the passwords it first started with, so changing them in `.env` later locks Ozeno out.
+
+Start Ozeno:
+
+```sh
+docker compose up -d --build
+```
+
+The first run builds the image, which takes a few minutes. A one-time `migrate` step then creates the tables and exits, and after that the app starts. The app never receives the owner password.
+
+Check that it is running:
+
+```sh
+docker compose ps
+```
+
+You should see `postgres` and `ozeno`, both marked `healthy`. If `ozeno` says `health: starting`, wait a few seconds and run it again. The `migrate` step has finished, so it is not listed.
+
+## Create your company
+
+A company and its first owner are created from the terminal, not in the browser. Replace the name and the email with your own, then run:
+
+```sh
+docker compose run --rm migrate ./apps/server/node_modules/.bin/tsx apps/server/src/admin.ts \
+  create-company --tenant main --company hq --name "My Company" \
+  --currency USD --scale 2 --email owner@example.com
+```
+
+It asks for a password for the owner, who signs in with it. Choose at least 12 characters. Nothing appears while you type, not even dots; press Enter when you are done. If the password is refused, nothing was created, so run the command again. You should then see `Created company main/hq with owner owner@example.com`.
+
+| Flag | Meaning |
+|---|---|
+| `--tenant` | A short id for your organisation. One tenant can hold several companies. Any id works; it cannot be changed later. |
+| `--company` | A short id for this company inside the tenant. It cannot be changed later. |
+| `--name` | The company's name as people see it. |
+| `--currency` | The currency the books are kept in, as a three-letter code such as `USD` or `IDR`. |
+| `--scale` | How many decimal places that currency has, from 0 to 6. `2` for dollars and cents. |
+| `--email` | The email address the owner signs in with. |
+
+## Sign in and set up
+
+Open `http://localhost:4000` and sign in with the owner's email and password.
+
+A new company is empty, so Ozeno first shows **Set up your company**. It asks for:
+
+- **First month of your fiscal year.** You can record anything dated in the 12 months from there. Earlier months cannot be opened later.
+- **Warehouse name** and **Warehouse code.** The code is a short label for lists. It cannot be changed later.
+
+Setup opens 12 monthly periods and adds a short list of accounts, the usual deal stages and the stock locations, all at once. The accounts are a neutral starting list, not a statutory chart for any country. You can rename them and add your own.
+
+After setup you have an empty company that is ready to record sales, purchases and payments.
+
+If sign-in seems to work but you land back on the sign-in screen, see [Plain HTTP on your own machine](#plain-http-on-your-own-machine).
+
+## Try it with demo data
+
+To see Ozeno with records in it, load the demo data into a separate company. Records in Ozeno are never deleted, so do not load it into a company you intend to keep.
+
+Create a second company:
+
+```sh
+docker compose run --rm migrate ./apps/server/node_modules/.bin/tsx apps/server/src/admin.ts \
+  create-company --tenant main --company demo --name "Demo Company" \
+  --currency USD --scale 2 --email demo@example.com
+```
+
+Then fill it:
+
+```sh
+docker compose exec -T ozeno ./apps/server/node_modules/.bin/tsx apps/server/src/seed.ts \
+  --tenant main --company demo
+```
+
+You should see `Demo workspace main/demo: seeded`. Sign in as `demo@example.com` to look around.
+
+## Invite people
+
+An owner adds people under **Members**, with **Invite a member**. Ozeno creates a one-time link, and you send that link to the person yourself. Ozeno does not send email. The person opens the link and chooses their own password, so nobody ever sets a password for someone else.
+
+Each member has one role:
+
+| Role | Can do |
+|---|---|
+| Owner | Everything, including setup, members and agents. |
+| Accountant | Keep the books and close periods, enter and receive purchases, invoice sales orders, and read sales and stock. |
+| Sales | Work on contacts, deals and sales orders, invoice them, and read stock. |
+| Warehouse | Manage stock, receive purchases, and read purchase orders. |
+| Viewer | Read sales, accounting, purchasing and stock. Change nothing. |
+
+Roles are fixed. Custom roles and email delivery are planned; the [architecture page](./ARCHITECTURE.md#0-status-built-vs-planned) keeps the list.
+
+## Put it behind HTTPS
+
+Ozeno's session cookie is marked `Secure`, and browsers keep such a cookie only over HTTPS. To use Ozeno from another machine you need HTTPS in front of it. Ozeno does not handle certificates itself; a reverse proxy on the same machine does.
+
+The proxy has to do three things: accept HTTPS on your domain, hold a valid certificate, and pass every request to port `4000` on the same machine.
+
+This example uses [Caddy](https://caddyserver.com/docs/install), which gets and renews certificates by itself. It assumes a domain, here `ozeno.example.com`, that already points at your server, and that ports `80` and `443` are open.
+
+First tell Ozeno its public address, and make the app listen only on the machine itself, so that the proxy is the only way in. Add these two lines to `.env`:
+
+```sh
+OZENO_PUBLIC_ORIGIN=https://ozeno.example.com
+OZENO_PORT=127.0.0.1:4000
+```
+
+Apply them:
+
+```sh
+docker compose up -d
+```
+
+Then install Caddy on the server and put this in its `Caddyfile`:
+
+```
+ozeno.example.com {
+	reverse_proxy 127.0.0.1:4000
+}
+```
+
+Reload Caddy and open `https://ozeno.example.com`.
+
+Without the `OZENO_PORT` line, port `4000` stays open to the network over plain HTTP, and Docker publishes ports in a way that many host firewalls do not block.
+
+## Plain HTTP on your own machine
+
+On `http://localhost:4000`, Chrome and Firefox keep the session cookie even without HTTPS. Safari does not, so in Safari you are sent back to the sign-in screen.
+
+For use on your own machine only, you can turn the `Secure` mark off. Add this line to `.env`:
+
+```sh
+OZENO_INSECURE_COOKIES=true
+```
+
+Apply it:
+
+```sh
+docker compose up -d
+```
+
+Never use this setting on a network. It lets the session cookie travel unencrypted.
+
+## Update
+
+[Back up](#back-up-and-restore) first. Then:
+
+```sh
+git pull
+docker compose up -d --build
+```
+
+The `migrate` step runs again and updates the tables before the new app starts. If the tables are behind, the app refuses to start, so a half-updated install cannot run.
+
+## Back up and restore
+
+Everything Ozeno knows, including the ledger and its audit log, lives in one Docker volume, `ozeno_pg17_data`. If that volume is lost and you have no backup, the books are gone.
+
+Back up to a file on the host:
+
+```sh
+docker compose exec -T postgres pg_dump -U ozeno -d ozeno --format=custom > ozeno-backup.dump
+```
+
+Keep the file somewhere other than this machine. It contains all company data and the password digests.
+
+To restore, start from a working install of the same version the backup came from. This can be a new machine: follow [Install](#install) there, with any passwords in `.env`. You do not need to create a company. The restore replaces everything that install holds.
+
+```sh
+docker compose up -d --build
+docker compose stop ozeno
+docker compose exec -T postgres dropdb -U ozeno --maintenance-db=postgres ozeno
+docker compose exec -T postgres createdb -U ozeno --maintenance-db=postgres ozeno
+docker compose exec -T postgres pg_restore -U ozeno -d ozeno --exit-on-error < ozeno-backup.dump
+docker compose up -d
+```
+
+Sign in with the email and password from the time of the backup. Your companies, their records and the audit log are as they were.
+
+## Reset a password
+
+An owner can create a one-time reset link for any member under **Members**, and sends it to them.
+
+If the owner is the one locked out, reset from the terminal:
+
+```sh
+docker compose run --rm migrate ./apps/server/node_modules/.bin/tsx apps/server/src/admin.ts \
+  reset-password --email owner@example.com
+```
+
+It asks for the new password, again at least 12 characters. That person is signed out everywhere.
+
+## Stop or remove
+
+Stop Ozeno and keep everything:
+
+```sh
+docker compose down
+```
+
+Start it again with `docker compose up -d`. Your data is still there.
+
+Remove Ozeno and delete all data:
+
+```sh
+docker compose down --volumes
+```
+
+This deletes the books. There is no undo apart from a backup.
+
+## When something goes wrong
+
+Read the app's log first:
+
+```sh
+docker compose logs ozeno
+```
+
+**`docker compose ps` does not list `ozeno`.** The app starts only after the `migrate` step succeeds, and that step failed. Read its log with `docker compose logs migrate`. A common cause is a password in `.env` with a character other than a letter or a digit.
+
+**A log or command says `password authentication failed`.** The passwords in `.env` changed after the first start, and the database still has the old ones. Put the old passwords back. If you have recorded nothing yet, you can instead delete the empty database with `docker compose down --volumes` and start again with `docker compose up -d --build`. That command deletes all data, so never use it on an install you want to keep.
+
+**The app stops at once, and its log says the schema is missing or behind.** The tables are older than the code. Run `docker compose up -d --build` so that the `migrate` step runs again.
+
+**The app stops at once, and its log says `DATABASE_URL` logs in as a superuser.** `DATABASE_URL` must be the app's own login. With the files as shipped this cannot happen; check for changes to `docker-compose.yml`. The [architecture page](./ARCHITECTURE.md#5-deployment-and-roles) explains the two logins.
+
+**Sign-in works, then you are back at the sign-in screen.** The browser did not keep the session cookie, because the page is not on HTTPS. See [Put it behind HTTPS](#put-it-behind-https), or for your own machine, [Plain HTTP on your own machine](#plain-http-on-your-own-machine).
+
+**Saving fails with "Request origin or content type refused".** The address in your browser is not the one Ozeno expects. Set `OZENO_PUBLIC_ORIGIN` in `.env` to the exact address you open, including `https://`, then run `docker compose up -d`.
+
+**Port `4000` is taken.** Add `OZENO_PORT=4100` to `.env`, or any free port, run `docker compose up -d`, and open that port instead.
