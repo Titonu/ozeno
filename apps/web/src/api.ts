@@ -508,6 +508,40 @@ export function fetchDashboard(): Promise<DashboardData> {
   return apiRequest<DashboardData>("/api/v1/dashboard");
 }
 
+/** A report question. The names come from the fixed lists in `Reports.tsx`; the server refuses any other. */
+export interface ReportQuestion {
+  readonly dataset: "ledger_lines" | "invoices" | "opportunities" | "purchase_orders" | "inventory_valuation";
+  readonly dimensions: readonly string[];
+  readonly measures: readonly string[];
+  readonly filters: readonly (
+    | { readonly field: string; readonly op: "in"; readonly values: readonly string[] }
+    | { readonly field: string; readonly op: "between"; readonly from?: string; readonly to?: string }
+  )[];
+  readonly timeGrain?: "day" | "month" | "quarter" | "year";
+  readonly orderBy?: { readonly field: string; readonly direction: "asc" | "desc" };
+  readonly limit: number;
+}
+
+/** An amount, or a count. */
+export type ReportValuesDto = Readonly<Record<string, MoneyDto | number>>;
+
+export interface ReportDto {
+  readonly rows: readonly {
+    readonly keys: Readonly<Record<string, string>>;
+    /** What the ids among the keys are called. */
+    readonly names: Readonly<Record<string, string>>;
+    readonly values: ReportValuesDto;
+  }[];
+  /** Over every row that matched, one for each currency. */
+  readonly totals: readonly ReportValuesDto[];
+  readonly matched: number;
+  readonly truncated: boolean;
+}
+
+export function fetchReport(question: ReportQuestion): Promise<ReportDto> {
+  return apiRequest<ReportDto>("/api/v1/reports", { method: "POST", body: JSON.stringify(question) });
+}
+
 /** `today` is the reader's own date, as on every form. */
 export function fetchBrief(today: string): Promise<BriefDto> {
   return apiRequest<BriefDto>(`/api/v1/brief?today=${encodeURIComponent(today)}`);

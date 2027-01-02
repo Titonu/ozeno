@@ -34,6 +34,7 @@ import {
 import { FunctionalCurrencyOnlyError, SubledgerError } from "@ozeno/accounting/pg";
 import { InvalidSalesOrderStateError, OpportunityError, OverDeliveryError, SalesOrderError } from "@ozeno/crm";
 import { InsufficientStockError, LocationError, ProductError, StockMoveError } from "@ozeno/inventory";
+import { ReportTooSlowError } from "@ozeno/pulse/pg";
 import { InvalidPurchaseOrderStateError, OverReceiptError, PurchaseOrderError, ThreeWayMatchError } from "@ozeno/purchase";
 
 const CONFLICT_MESSAGE = "The request conflicts with existing data";
@@ -97,6 +98,10 @@ export function mapDomainError(c: Context, err: unknown, report: (err: unknown) 
   }
   if (err instanceof TooManyProposalsError) {
     return c.json({ error: err.message }, 429);
+  }
+  // The question is understood, and too large to answer. Asking again would only take as long again.
+  if (err instanceof ReportTooSlowError) {
+    return c.json({ error: err.message }, 422);
   }
   if (err instanceof PasswordPolicyError || err instanceof UnsupportedPasswordParamsError) {
     return c.json({ error: err.message }, 400);

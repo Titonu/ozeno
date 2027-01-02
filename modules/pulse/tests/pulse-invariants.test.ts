@@ -393,10 +393,10 @@ function nonZero(totals: Record<string, bigint>): Record<string, bigint> {
 
 function rowMoney(row: PulseRow, measure: string): { currency: string; scale: number; minorUnits: bigint } {
   const value = row.values[measure];
-  if (row.currency === undefined || row.scale === undefined || typeof value !== "bigint") {
+  if (typeof value !== "object") {
     throw new Error(`Expected a money row for measure ${measure}`);
   }
-  return { currency: row.currency, scale: row.scale, minorUnits: value };
+  return value;
 }
 
 const isOpenStatus = (status: InvoiceStatus): boolean => status === "posted" || status === "partially_paid";
@@ -544,7 +544,11 @@ describe("the brief: figures", () => {
     for (const figure of ["cash", "cashAfterSettling", "costOfGoodsSold", "grossMargin", "goodsNotBilled"] as const) {
       expect(brief.figures[figure]).toEqual({ unknown: expect.any(String) as unknown });
     }
-    expect(brief.notChecked).toEqual([{ check: "margin_fell", reason: "This company has no stock accounts yet" }]);
+    // A check that could not run is listed with its reason, never left out.
+    expect(brief.notChecked).toEqual([
+      { check: "margin_fell", reason: "This company has no stock accounts yet" },
+      { check: "payment_account_unmarked", reason: "Mark your bank and cash accounts in Settings" },
+    ]);
   });
 
   it("shows nothing owed and nothing sold as zero in the company's currency", () => {
@@ -634,13 +638,15 @@ describe("the brief: what needs a look (specs/pulse-slice2.spec.md §4)", () => 
     expect(briefOf({ journalEntries: [...LEDGER, corrupt] }).findings[0]).toEqual({ check: "ledger_unbalanced", state: "stopped", debits: usd(227701n), credits: usd(227691n) });
   });
 
-  it("names an unmarked payment account only when there is a cash figure it is missing from", () => {
+  it("names an unmarked payment account, or says that it could not check while no account is marked", () => {
     const totals = computeTotals(ctx, buildSource(), CONFIG, TODAY);
     const till = { id: "till", name: "1050 Till" };
     const ledger = { ...totals.ledger!, unmarkedPaymentAccounts: [till] };
     expect(buildBrief({ ...totals, ledger }).findings.at(-1)).toEqual({ check: "payment_account_unmarked", state: "attention", account: till });
     const { cash: _cash, ...noCash } = ledger;
-    expect(checksOf(buildBrief({ ...totals, ledger: noCash }))).not.toContain("payment_account_unmarked");
+    const unmarked = buildBrief({ ...totals, ledger: noCash });
+    expect(checksOf(unmarked)).not.toContain("payment_account_unmarked");
+    expect(unmarked.notChecked).toContainEqual({ check: "payment_account_unmarked", reason: "Mark your bank and cash accounts in Settings" });
   });
 });
 
@@ -654,14 +660,10 @@ describe("Pulse pivot executor: allowlisted queries (spec §3.3)", () => {
       limit: 1,
     });
     expect(result.truncated).toBe(true);
-    expect(result.epistemicState).toBe("ozeno_jade");
     expect(result.rows).toHaveLength(1);
-    expect(result.rows[0]).toMatchObject({
-      keys: { partyId: "p2" },
-      currency: USD,
-      scale: 2,
-      values: { open_amount: 59999n },
-    });
+    expect(result.rows[0]).toMatchObject({ keys: { partyId: "p2" }, values: { open_amount: usd(59999n) } });
+    // Everything that matched, not only the row that fits.
+    expect([result.matched, result.totals]).toEqual([3, [{ open_amount: usd(40001n + 59999n + 20000n) }]]);
   });
 
   it("groups ledger lines by accountType and month with exact nets and line counts", () => {
@@ -674,14 +676,14 @@ describe("Pulse pivot executor: allowlisted queries (spec §3.3)", () => {
     const find = (accountType: string, period: string): PulseRow | undefined =>
       result.rows.find((r) => r.keys["accountType"] === accountType && r.keys["period"] === period);
 
-    expect(find("asset", "2026-03")?.values).toEqual({ net: 60000n, line_count: 2 });
-    expect(find("revenue", "2026-03")?.values).toEqual({ net: -100000n, line_count: 1 });
-    expect(find("expense", "2026-03")?.values).toEqual({ net: 40000n, line_count: 1 });
-    expect(find("asset", "2026-04")?.values).toEqual({ net: 27000n, line_count: 3 });
-    expect(find("revenue", "2026-04")?.values).toEqual({ net: -50000n, line_count: 1 });
-    expect(find("expense", "2026-04")?.values).toEqual({ net: 30601n, line_count: 2 });
-    expect(find("liability", "2026-04")?.values).toEqual({ net: -7601n, line_count: 2 });
-    expect(find("asset", "2026-05")?.values).toEqual({ net: 999n, line_count: 1 });
+    expect(find("asset", "2026-03")?.values).toEqual({ net: usd(60000n), line_count: 2 });
+    expect(find("revenue", "2026-03")?.values).toEqual({ net: usd(-100000n), line_count: 1 });
+    expect(find("expense", "2026-03")?.values).toEqual({ net: usd(40000n), line_count: 1 });
+    expect(find("asset", "2026-04")?.values).toEqual({ net: usd(27000n), line_count: 3 });
+    expect(find("revenue", "2026-04")?.values).toEqual({ net: usd(-50000n), line_count: 1 });
+    expect(find("expense", "2026-04")?.values).toEqual({ net: usd(30601n), line_count: 2 });
+    expect(find("liability", "2026-04")?.values).toEqual({ net: usd(-7601n), line_count: 2 });
+    expect(find("asset", "2026-05")?.values).toEqual({ net: usd(999n), line_count: 1 });
   });
 
   it("keeps EUR, USD and same-currency different-scale groups partitioned", () => {
@@ -698,7 +700,7 @@ describe("Pulse pivot executor: allowlisted queries (spec §3.3)", () => {
       orderBy: { field: "open_amount", direction: "desc" },
     });
     expect(
-      result.rows.map((r) => [r.currency, r.scale, r.values["open_amount"]]),
+      result.rows.map((r) => rowMoney(r, "open_amount")).map((m) => [m.currency, m.scale, m.minorUnits]),
     ).toEqual([
       [EUR, 2, 700n],
       [USD, 0, 900n],
@@ -746,7 +748,7 @@ describe("Pulse as-of open items (accounting-settlements spec §4)", () => {
       dimensions: ["partyId"],
       measures: ["open_amount"],
     });
-    expect(result.rows[0]?.values["open_amount"]).toBe(0n);
+    expect(result.rows[0]?.values["open_amount"]).toEqual(usd(0n));
   });
 
 });
@@ -995,6 +997,16 @@ describe("I-PULSE-06: unknown names and random text are refused", () => {
       { dataset: "invoices", measures: ["count"], extra: 1 },
       { dataset: "invoices", measures: ["count"], filters: [{ field: "issueDate", op: "gt", value: "2026-01-01" }] },
       { dataset: "invoices", measures: ["count"], filters: [{ field: "partyId", op: "between", from: "a", to: "z" }] },
+      { dataset: "invoices", measures: ["count"], filters: [{ field: "issueDate", op: "between", from: "2026-02-30" }] },
+      { dataset: "invoices", measures: ["count"], filters: [{ field: "issueDate", op: "between", from: "2026-03-01", to: "2026-02-01" }] },
+      { dataset: "invoices", measures: ["count"], filters: [{ field: "issueDate", op: "between" }] },
+      { dataset: "invoices", measures: ["count"], filters: [{ field: "orderDate", op: "between", from: "2026-01-01" }] },
+      { dataset: "invoices", dimensions: ["partyId", "partyId"], measures: ["count"] },
+      { dataset: "invoices", dimensions: ["accountId"], measures: ["count"] },
+      { dataset: "invoices", measures: ["debit"] },
+      { dataset: "opportunities", dimensions: ["ownerId"], measures: ["count"] },
+      { dataset: "invoices", measures: ["count"], orderBy: { field: "period", direction: "asc" } },
+      { dataset: "invoices", measures: ["count"], limit: 1001 },
     ]) {
       expect(() => runPulseQuery(ctx, buildSource(), query)).toThrow();
     }

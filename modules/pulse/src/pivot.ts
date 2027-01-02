@@ -1,5 +1,8 @@
 /**
- * @ozeno/pulse/pivot — Allowlisted pivot AST & in-memory executor (specs/pulse.spec.md §3.3, AGPLv3)
+ * @ozeno/pulse/pivot — Report questions, and their answers over lists in memory (specs/pulse-slice2.spec.md §5, AGPLv3)
+ *
+ * The server answers them in PostgreSQL (`readReport`). `runPulseQuery` is the second opinion the tests
+ * compare it with, so the two share the question and the shape of the answer, and nothing else.
  */
 
 import { computeInvoiceTotals } from "@ozeno/accounting";
@@ -7,17 +10,19 @@ import { computeWeightedPipeline } from "@ozeno/crm";
 import { createMoney, isValidIsoCalendarDate, type Money, type SecurityContext } from "@ozeno/kernel";
 import { computePurchaseOrderTotals } from "@ozeno/purchase";
 import { z } from "zod";
-import { assertSourceScope, compareText, layerValue, openAmount, PulseError, type PulseSource } from "./source.js";
+import { assertSourceScope, compareText, currencyKey, layerValue, openAmount, PulseError, type PulseSource } from "./source.js";
 
-const NO_VALUE = "(none)";
+/** The period of a deal without an expected close date. */
+export const NO_DATE = "(none)";
 
 /** Documents that never counted; hidden unless the query filters on `status`. */
-const HIDDEN_STATUSES: Partial<Record<Dataset, readonly string[]>> = {
+export const HIDDEN_STATUSES: Partial<Record<Dataset, readonly string[]>> = {
   invoices: ["draft", "voided"],
   purchase_orders: ["cancelled"],
 };
 
-const DATASETS = {
+/** Everything a question can name. Anything else is refused. */
+export const DATASETS = {
   ledger_lines: {
     dimensions: ["accountId", "accountType"],
     time: "entryDate",
@@ -31,7 +36,7 @@ const DATASETS = {
     counts: ["count"],
   },
   opportunities: {
-    dimensions: ["stageId", "stageCategory", "partyId", "ownerId"],
+    dimensions: ["stageId", "stageCategory", "partyId"],
     time: "expectedCloseDate",
     money: ["expected_revenue", "weighted_revenue"],
     counts: ["count"],
@@ -50,62 +55,104 @@ const DATASETS = {
   },
 } as const;
 
-type Dataset = keyof typeof DATASETS;
+export type Dataset = keyof typeof DATASETS;
+
+const DIMENSIONS = ["accountId", "accountType", "direction", "status", "partyId", "stageId", "stageCategory", "productId", "vendorPartyId"] as const;
+const TIMES = ["entryDate", "issueDate", "expectedCloseDate", "receivedDate", "orderDate"] as const;
+const MEASURES = [
+  "debit",
+  "credit",
+  "net",
+  "line_count",
+  "grand_total",
+  "amount_paid",
+  "open_amount",
+  "expected_revenue",
+  "weighted_revenue",
+  "value",
+  "layer_count",
+  "count",
+] as const;
+export type Dimension = (typeof DIMENSIONS)[number];
+export type Measure = (typeof MEASURES)[number];
+
+const MAX_ROWS = 1000;
+const value = z.string().min(1).max(200);
+// PostgreSQL has no year 0000.
+const day = z.string().refine((text) => isValidIsoCalendarDate(text) && text >= "0001-01-01", "Give a date as YYYY-MM-DD");
+const filterField = z.enum([...DIMENSIONS, "currency"]).describe("A field this report can be grouped by, or currency.");
+const WHERE_IDS = "An id comes from the tool that lists such records, for example accounting.account.list for accountId.";
 
 const filterSchema = z.discriminatedUnion("op", [
-  z.object({ field: z.string(), op: z.literal("eq"), value: z.string() }).strict(),
-  z.object({ field: z.string(), op: z.literal("in"), values: z.array(z.string()).min(1) }).strict(),
-  z.object({ field: z.string(), op: z.literal("between"), from: z.string(), to: z.string() }).strict(),
+  z.object({ field: filterField, op: z.literal("eq").describe("The field has exactly this value."), value: value.describe(`The id or word the field must have. ${WHERE_IDS}`) }).strict(),
+  z.object({ field: filterField, op: z.literal("in").describe("The field has one of these values."), values: z.array(value).min(1).max(100).describe(`The ids or words the field may have. ${WHERE_IDS}`) }).strict(),
+  z
+    .object({
+      field: z.enum(TIMES).describe("The date of what the report is about."),
+      op: z.literal("between").describe("The date is from the first day to the last, both included."),
+      from: day.describe("First day to include, as YYYY-MM-DD. Left out, from the start.").optional(),
+      to: day.describe("Last day to include, as YYYY-MM-DD. Left out, with no end.").optional(),
+    })
+    .strict(),
 ]);
 
 export const PulseQuerySpec = z
   .object({
-    dataset: z.enum(["ledger_lines", "invoices", "opportunities", "inventory_valuation", "purchase_orders"]),
-    dimensions: z.array(z.string()).default([]),
-    measures: z.array(z.string()).min(1),
-    filters: z.array(filterSchema).default([]),
-    timeGrain: z.enum(["day", "month", "quarter", "year"]).optional(),
-    orderBy: z.object({ field: z.string(), direction: z.enum(["asc", "desc"]) }).strict().optional(),
-    limit: z.number().int().min(1).max(1000).default(1000),
+    dataset: z.enum(["ledger_lines", "invoices", "opportunities", "inventory_valuation", "purchase_orders"]).describe("What the report is about."),
+    dimensions: z.array(z.enum(DIMENSIONS)).max(3).default([]).describe("What to group by. Left out, one row per currency, or per period."),
+    measures: z.array(z.enum(MEASURES)).min(1).max(4).describe("The figures to show."),
+    filters: z.array(filterSchema).max(20).default([]).describe("Only records that match all of these."),
+    timeGrain: z.enum(["day", "month", "quarter", "year"]).describe("Also group by the date, in periods of this length.").optional(),
+    orderBy: z
+      .object({
+        field: z.enum([...DIMENSIONS, ...MEASURES, "period"]).describe("A field or figure of this report, or period with timeGrain."),
+        direction: z.enum(["asc", "desc"]).describe("desc puts the largest or latest first."),
+      })
+      .strict()
+      .describe("Left out, rows come by period and then by name.")
+      .optional(),
+    limit: z.number().int().min(1).max(MAX_ROWS).default(100).describe("Rows in the answer, 1000 at most. Left out, 100. The totals always cover every row."),
   })
   .strict()
   .superRefine((spec, refine) => {
     const def = DATASETS[spec.dataset];
     const dimensions: readonly string[] = def.dimensions;
     const measures: readonly string[] = [...def.money, ...def.counts];
-    const reject = (message: string): void => refine.addIssue({ code: z.ZodIssueCode.custom, message });
-    for (const d of spec.dimensions) {
-      if (!dimensions.includes(d)) reject(`Unknown dimension "${d}" for ${spec.dataset}`);
-    }
-    for (const m of spec.measures) {
-      if (!measures.includes(m)) reject(`Unknown measure "${m}" for ${spec.dataset}`);
-    }
-    for (const f of spec.filters) {
-      if (f.field !== "currency" && f.field !== def.time && !dimensions.includes(f.field)) {
-        reject(`Unknown filter field "${f.field}" for ${spec.dataset}`);
+    const reject = (message: string, ...path: (string | number)[]): void => refine.addIssue({ code: "custom", message, path });
+    spec.dimensions.forEach((name, index) => {
+      if (!dimensions.includes(name)) reject(`Unknown dimension "${name}" for ${spec.dataset}`, "dimensions", index);
+    });
+    spec.measures.forEach((name, index) => {
+      if (!measures.includes(name)) reject(`Unknown measure "${name}" for ${spec.dataset}`, "measures", index);
+    });
+    spec.filters.forEach((filter, index) => {
+      if (filter.op === "between") {
+        if (filter.field !== def.time) reject(`The date of ${spec.dataset} is "${def.time}"`, "filters", index, "field");
+        if (filter.from === undefined && filter.to === undefined) reject("Give the first day, the last day or both", "filters", index, "from");
+        if (filter.from !== undefined && filter.to !== undefined && filter.from > filter.to) reject("The last day is before the first", "filters", index, "to");
+      } else if (filter.field !== "currency" && !dimensions.includes(filter.field)) {
+        reject(`Unknown filter field "${filter.field}" for ${spec.dataset}`, "filters", index, "field");
       }
-      if (f.op === "between" && (f.field !== def.time || ![f.from, f.to].every(isValidIsoCalendarDate))) {
-        reject(`"between" requires ISO dates on "${def.time}"`);
-      }
-    }
-    if (new Set(spec.measures).size !== spec.measures.length) reject("Duplicate measures");
-    const order = spec.orderBy?.field;
-    if (
-      order !== undefined &&
-      !spec.dimensions.includes(order) &&
-      !spec.measures.includes(order) &&
-      !(order === "period" && spec.timeGrain !== undefined)
-    ) {
-      reject(`orderBy field "${order}" is not part of the query`);
-    }
+    });
+    if (new Set(spec.dimensions).size !== spec.dimensions.length) reject("Duplicate dimensions", "dimensions");
+    if (new Set(spec.measures).size !== spec.measures.length) reject("Duplicate measures", "measures");
+    const order: string | undefined = spec.orderBy?.field;
+    const sortable: readonly string[] = [...spec.dimensions, ...spec.measures, ...(spec.timeGrain === undefined ? [] : ["period"])];
+    if (order !== undefined && !sortable.includes(order)) reject(`orderBy field "${order}" is not part of the query`, "orderBy", "field");
   });
 
 export type PulseQuerySpec = z.infer<typeof PulseQuerySpec>;
 
+interface Name {
+  readonly name: string;
+  /** What its rows are sorted by, when that is not the name. */
+  readonly sort?: string;
+}
+
 interface Fact {
-  readonly fields: Readonly<Record<string, string>>;
+  readonly fields: Readonly<Partial<Record<Dimension, string>>>;
   readonly date: string | undefined;
-  readonly money: Readonly<Record<string, Money>>;
+  readonly money: Readonly<Partial<Record<Measure, Money>>>;
 }
 
 function collectFacts(dataset: Dataset, source: PulseSource): readonly Fact[] {
@@ -114,7 +161,7 @@ function collectFacts(dataset: Dataset, source: PulseSource): readonly Fact[] {
       const types = new Map(source.accounts.map((a) => [a.id, a.type]));
       return source.journalEntries.flatMap((entry) =>
         entry.lines.map((line) => ({
-          fields: { accountId: line.accountId, accountType: types.get(line.accountId) ?? NO_VALUE },
+          fields: { accountId: line.accountId, accountType: types.get(line.accountId) ?? "" },
           date: entry.entryDate,
           money: {
             debit: line.debit,
@@ -138,9 +185,8 @@ function collectFacts(dataset: Dataset, source: PulseSource): readonly Fact[] {
       return source.opportunities.map((o) => ({
         fields: {
           stageId: o.stageId,
-          stageCategory: source.pipelineStages.find((s) => s.id === o.stageId)?.category ?? NO_VALUE,
+          stageCategory: source.pipelineStages.find((s) => s.id === o.stageId)?.category ?? "",
           partyId: o.partyId,
-          ownerId: o.ownerId,
         },
         date: o.expectedCloseDate,
         money: {
@@ -164,25 +210,44 @@ function collectFacts(dataset: Dataset, source: PulseSource): readonly Fact[] {
 }
 
 function toPeriod(date: string | undefined, grain: NonNullable<PulseQuerySpec["timeGrain"]>): string {
-  if (date === undefined) return NO_VALUE;
+  if (date === undefined) return NO_DATE;
   if (grain === "day") return date;
   if (grain === "month") return date.slice(0, 7);
   if (grain === "year") return date.slice(0, 4);
   return `${date.slice(0, 4)}-Q${Math.ceil(Number(date.slice(5, 7)) / 3)}`;
 }
 
+/** What each id is called. */
+function namesOf(source: PulseSource): Partial<Record<Dimension, ReadonlyMap<string, Name>>> {
+  const contacts = new Map(source.parties.map((party) => [party.id, { name: party.name }]));
+  return {
+    accountId: new Map(source.accounts.map((account) => [account.id, { name: `${account.code} ${account.name}` }])),
+    partyId: contacts,
+    vendorPartyId: contacts,
+    // Stages are read in the order a deal goes through them.
+    stageId: new Map(source.pipelineStages.map((stage) => [stage.id, { name: stage.name, sort: String(stage.sequence).padStart(10, "0") }])),
+    productId: new Map(source.inventory.products.map((product) => [product.id, { name: `${product.sku} ${product.name}` }])),
+  };
+}
+
+/** An amount, or a count as a number. */
+export type PulseValues = Readonly<Record<string, Money | number>>;
+
 export interface PulseRow {
+  /** The period and the id or word of each field the question groups by. */
   readonly keys: Readonly<Record<string, string>>;
-  /** Present whenever a money measure is requested; money values are minor units in this currency. */
-  readonly currency?: string;
-  readonly scale?: number;
-  readonly values: Readonly<Record<string, bigint | number>>;
+  /** What the ids among them are called. */
+  readonly names: Readonly<Record<string, string>>;
+  readonly values: PulseValues;
 }
 
 export interface PulseResult {
   readonly rows: readonly PulseRow[];
+  /** Over every row that matched, one for each currency, also when the list is cut short. */
+  readonly totals: readonly PulseValues[];
+  /** How many rows matched. */
+  readonly matched: number;
   readonly truncated: boolean;
-  readonly epistemicState: "ozeno_jade";
 }
 
 export function runPulseQuery(ctx: SecurityContext, source: PulseSource, input: unknown): PulseResult {
@@ -190,61 +255,83 @@ export function runPulseQuery(ctx: SecurityContext, source: PulseSource, input: 
   const spec = PulseQuerySpec.parse(input);
   const def = DATASETS[spec.dataset];
   const moneyNames: readonly string[] = def.money;
-  const moneyMeasures = spec.measures.filter((m) => moneyNames.includes(m));
-  const groups = new Map<string, PulseRow>();
+  const hasMoney = spec.measures.some((measure) => moneyNames.includes(measure));
+  const names = namesOf(source);
   const hidden = spec.filters.some((f) => f.field === "status") ? [] : (HIDDEN_STATUSES[spec.dataset] ?? []);
 
+  /** Adds one record, or one group, to what was added up before. */
+  const plus = (before: PulseValues | undefined, of: (measure: Measure) => Money | number): PulseValues =>
+    Object.fromEntries(
+      spec.measures.map((measure): readonly [Measure, Money | number] => {
+        const sum = before?.[measure];
+        const more = of(measure);
+        if (typeof more === "number") return [measure, (typeof sum === "number" ? sum : 0) + more];
+        return [measure, typeof sum === "object" ? createMoney(sum.minorUnits + more.minorUnits, more.currency, more.scale) : more];
+      }),
+    );
+
+  const groups = new Map<string, { readonly row: PulseRow; readonly unit: string }>();
   for (const fact of collectFacts(spec.dataset, source)) {
-    const amounts = Object.values(fact.money);
-    const unit = amounts[0];
-    if (unit === undefined) throw new PulseError(`No money basis for ${spec.dataset}`);
-    const fieldValue = (field: string): string | undefined =>
-      field === "currency" ? unit.currency : field === def.time ? fact.date : fact.fields[field];
+    const basis = Object.values(fact.money)[0];
+    if (basis === undefined) throw new PulseError(`No money basis for ${spec.dataset}`);
     const matches = spec.filters.every((f) => {
-      const value = fieldValue(f.field);
-      if (value === undefined) return false;
-      if (f.op === "eq") return value === f.value;
-      if (f.op === "in") return f.values.includes(value);
-      return value >= f.from && value <= f.to;
+      if (f.op === "between") {
+        return fact.date !== undefined && (f.from === undefined || fact.date >= f.from) && (f.to === undefined || fact.date <= f.to);
+      }
+      const found = f.field === "currency" ? basis.currency : fact.fields[f.field];
+      return found !== undefined && (f.op === "eq" ? found === f.value : f.values.includes(found));
     });
-    if (!matches || hidden.includes(fact.fields["status"] ?? "")) continue;
+    if (!matches || hidden.includes(fact.fields.status ?? "")) continue;
 
-    const keys: Record<string, string> = {};
-    for (const d of spec.dimensions) keys[d] = fact.fields[d] ?? NO_VALUE;
-    if (spec.timeGrain !== undefined) keys["period"] = toPeriod(fact.date, spec.timeGrain);
-    const currency = moneyMeasures.length > 0 ? { currency: unit.currency, scale: unit.scale } : {};
-    const id = JSON.stringify([keys, currency]);
-    const values: Record<string, bigint | number> = { ...groups.get(id)?.values };
-    for (const m of spec.measures) {
-      values[m] = moneyNames.includes(m)
-        ? ((values[m] as bigint | undefined) ?? 0n) + fact.money[m]!.minorUnits
-        : ((values[m] as number | undefined) ?? 0) + 1;
+    const keys: Record<string, string> = spec.timeGrain === undefined ? {} : { period: toPeriod(fact.date, spec.timeGrain) };
+    const called: Record<string, string> = {};
+    for (const dimension of spec.dimensions) {
+      const id = fact.fields[dimension] ?? "";
+      keys[dimension] = id;
+      const name = names[dimension]?.get(id)?.name;
+      if (name !== undefined) called[dimension] = name;
     }
-    groups.set(id, { keys, ...currency, values });
+    const unit = hasMoney ? currencyKey(basis) : "";
+    const id = JSON.stringify([keys, unit]);
+    const values = plus(groups.get(id)?.row.values, (measure) => fact.money[measure] ?? 1);
+    groups.set(id, { row: { keys, names: called, values }, unit });
   }
 
-  const unitOf = (row: PulseRow): string => `${row.currency ?? ""}:${row.scale ?? ""}`;
-  const rows = [...groups.entries()]
-    .sort(([a], [b]) => compareText(a, b))
-    .map(([, row]) => row);
+  type Group = { readonly row: PulseRow; readonly unit: string };
+  const byField = (field: Dimension | "period", a: Group, b: Group): number => {
+    const sortOf = ({ row }: Group) => {
+      const name = field === "period" ? undefined : names[field]?.get(row.keys[field] ?? "");
+      return name?.sort ?? name?.name ?? "";
+    };
+    return compareText(sortOf(a), sortOf(b)) || compareText(a.row.keys[field] ?? "", b.row.keys[field] ?? "");
+  };
+  const usual = (a: Group, b: Group): number => {
+    for (const field of ["period", ...spec.dimensions] as const) {
+      const order = byField(field, a, b);
+      if (order !== 0) return order;
+    }
+    return compareText(a.unit, b.unit);
+  };
   const order = spec.orderBy;
-  if (order !== undefined) {
+  const asked = (a: Group, b: Group): number => {
+    if (order === undefined) return 0;
     const sign = order.direction === "asc" ? 1 : -1;
-    const isMeasure = spec.measures.includes(order.field);
-    rows.sort((a, b) => {
-      if (!isMeasure) return sign * compareText(a.keys[order.field] ?? "", b.keys[order.field] ?? "");
-      // Money is never compared across currencies: partition by currency first.
-      const byUnit = moneyNames.includes(order.field) ? compareText(unitOf(a), unitOf(b)) : 0;
-      if (byUnit !== 0) return byUnit;
-      const x = a.values[order.field]!;
-      const y = b.values[order.field]!;
-      return sign * (x < y ? -1 : x > y ? 1 : 0);
-    });
-  }
+    const [x, y] = [a.row.values[order.field], b.row.values[order.field]];
+    if (x === undefined || y === undefined) return sign * byField(order.field as Dimension | "period", a, b);
+    if (typeof x === "number" || typeof y === "number") return sign * (Number(x) - Number(y));
+    // Amounts in different currencies are never compared.
+    return compareText(a.unit, b.unit) || sign * (x.minorUnits < y.minorUnits ? -1 : x.minorUnits > y.minorUnits ? 1 : 0);
+  };
+  const sorted = [...groups.values()].sort((a, b) => asked(a, b) || usual(a, b));
 
+  const totals = new Map<string, PulseValues>();
+  for (const { row, unit } of sorted) {
+    totals.set(unit, plus(totals.get(unit), (measure) => row.values[measure] ?? 0));
+  }
   return Object.freeze({
-    rows: rows.slice(0, spec.limit),
-    truncated: rows.length > spec.limit,
-    epistemicState: "ozeno_jade",
+    rows: sorted.slice(0, spec.limit).map(({ row }) => row),
+    totals: [...totals].sort(([a], [b]) => compareText(a, b)).map(([, values]) => values),
+    matched: sorted.length,
+    truncated: sorted.length > spec.limit,
   });
 }

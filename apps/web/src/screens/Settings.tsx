@@ -179,7 +179,7 @@ export function Settings({ data, can, onSaved }: ScreenProps) {
   );
 }
 
-function AccountForm({ account, data, onSaved, onClose }: { readonly account: AccountDto | null; readonly onClose: () => void } & Pick<ScreenProps, "data" | "onSaved">) {
+export function AccountForm({ account, data, onSaved, onClose }: { readonly account: AccountDto | null; readonly onClose: () => void } & Pick<ScreenProps, "data" | "onSaved">) {
   const [id] = useState(newId);
   const [code, setCode] = useState(account?.code ?? "");
   const [name, setName] = useState(account?.name ?? "");

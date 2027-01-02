@@ -1,6 +1,6 @@
 import { Fragment } from "react";
 
-export type WorkspaceId = "today" | "approvals" | "accounting" | "sales" | "inventory" | "purchasing" | "contacts" | "settings" | "agents" | "members";
+export type WorkspaceId = "today" | "approvals" | "accounting" | "sales" | "inventory" | "purchasing" | "contacts" | "reports" | "settings" | "agents" | "members";
 export type GroupId = "work" | "setup" | "people";
 
 export interface Workspace {
@@ -28,6 +28,8 @@ export const WORKSPACES: readonly Workspace[] = [
   { id: "inventory", label: "Inventory", group: "work", permissions: ["inventory:read"] },
   { id: "purchasing", label: "Purchasing", group: "work", permissions: ["purchase:read"] },
   { id: "contacts", label: "Contacts", group: "work", permissions: ["crm:read", "purchase:read", "accounting:read"] },
+  // Every report needs at least one of these.
+  { id: "reports", label: "Reports", group: "work", permissions: ["accounting:read", "crm:read"] },
   { id: "settings", label: "Settings", group: "setup", permissions: ["accounting:write"] },
   { id: "agents", label: "Agents", group: "people", permissions: ["members:manage"] },
   { id: "members", label: "Members", group: "people", permissions: ["members:manage"] },

@@ -104,6 +104,7 @@ it("names a new record by its name, and an existing one by the name it has now",
   const account = { ...party, module: "accounting", table: "accounts", operation: "update" as const, record: { id: "1400" }, fields: [{ field: "name", before: "Inventory Asset", after: "Stock" }] };
   expect(recordName(account, names)).toBe("Account, 1400 Inventory Asset");
   expect(fieldValue("accounts", "is_active", "false", names, 2)).toBe("No");
+  expect([fieldName("is_cash"), fieldValue("accounts", "is_cash", "true", names, 2), fieldValue("accounts", "is_cash", "false", names, 2)]).toEqual(["Bank or cash", "Yes", "No"]);
   expect(fieldValue("products", "costing_method", "avco", names, 2)).toBe("Average cost");
 });
 

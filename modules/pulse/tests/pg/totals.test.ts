@@ -1,17 +1,17 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { randomBytes } from "node:crypto";
 import fc from "fast-check";
-import type { Account } from "@ozeno/accounting";
-import type { CurrencyCode, SecurityContext } from "@ozeno/kernel";
-import { createMoney } from "@ozeno/kernel";
-import { createAccount, createCompany, createFiscalPeriod, createParty, loadAccounts, loadJournalEntries, loadParties, type AuthorizedContext, type OzenoDb, type Permission } from "@ozeno/kernel/db";
-import { createTestDatabase, disposeTestDatabase, ownerQuery, scopeOf, tx, type TestDatabase } from "@ozeno/kernel/db/testing";
-import { applyPaymentCommand, createDraftInvoice, findPostingSettings, listInvoices, postInvoiceCommand, postJournalCommand, reversePaymentCommand, savePostingSettings, voidInvoiceCommand } from "@ozeno/accounting/pg";
-import { createOpportunity, listOpportunities, loadStages, seedDefaultPipeline } from "@ozeno/crm/pg";
-import { createLocation, createProduct, loadInventoryState, loadValuationAccounts, postStockMove, saveInventorySettings } from "@ozeno/inventory/pg";
-import { confirmPurchaseOrderCommand, createPurchaseOrder, listPurchaseOrders, receiveLineCommand, sendRfqCommand } from "@ozeno/purchase/pg";
-import { buildBrief, computeTotals, type PulseConfig, type PulseSource } from "../../src/index.js";
+import { sql } from "drizzle-orm";
+import { computeInvoiceTotals, computeTrialBalance } from "@ozeno/accounting";
+import { createMoney, type CurrencyCode, type SecurityContext } from "@ozeno/kernel";
+import type { Permission } from "@ozeno/kernel/db";
+import { createTestDatabase, disposeTestDatabase, ownerQuery, tx, type TestDatabase } from "@ozeno/kernel/db/testing";
+import { createDraftInvoice, postForeignInvoiceCommand, postJournalCommand, saveExchangeRate } from "@ozeno/accounting/pg";
+import { createOpportunity } from "@ozeno/crm/pg";
+import { createLocation, createProduct, postStockMove } from "@ozeno/inventory/pg";
+import { confirmPurchaseOrderCommand, createPurchaseOrder, receiveLineCommand, sendRfqCommand } from "@ozeno/purchase/pg";
+import { buildBrief, computeTotals } from "../../src/index.js";
 import { readBriefTotals } from "../../src/pg/index.js";
+import { addDocument, dayOf, dealArb, docArb, entryArb, freshCompany, loadSource, MARKED, reader, TODAY, usd, type Doc } from "./fixtures.js";
 
 /** I-PULSE-08: PostgreSQL and the lists in memory add up to the same totals (specs/pulse-slice2.spec.md). */
 
@@ -25,78 +25,6 @@ afterAll(async () => {
   await disposeTestDatabase(test);
 }, 120_000);
 
-const TODAY = "2026-04-30";
-const usd = (minor: bigint) => createMoney(minor, "USD", 2);
-const dayOf = (offset: number) => new Date(Date.parse(TODAY) + offset * 86_400_000).toISOString().slice(0, 10);
-const READS: readonly Permission[] = ["accounting:read", "crm:read", "inventory:read", "purchase:read"];
-const reader = (ctx: SecurityContext, permissions = READS): AuthorizedContext => ({ ...ctx, permissions: new Set(permissions) });
-
-const ACCOUNTS = [
-  ["bank", "1000", "asset"],
-  ["till", "1050", "asset"],
-  ["ar", "1100", "asset"],
-  ["tax-in", "1200", "asset"],
-  ["inv", "1300", "asset"],
-  ["ap", "2100", "liability"],
-  ["tax-out", "2200", "liability"],
-  ["interim", "2300", "liability"],
-  ["equity", "3000", "equity"],
-  ["sales", "4000", "revenue"],
-  ["service", "4100", "revenue"],
-  ["cogs", "5100", "expense"],
-  ["loss", "5200", "expense"],
-  ["ppv", "5300", "expense"],
-  ["rent", "6000", "expense"],
-] as const;
-
-async function freshCompany(options: { readonly cash?: boolean; readonly stock?: boolean } = {}): Promise<SecurityContext> {
-  const hex = randomBytes(6).toString("hex");
-  const ctx: SecurityContext = { tenantId: `t-${hex}`, companyId: `c-${hex}`, actorType: "human", actorId: `actor-${hex}` };
-  await tx(test, ctx, async (db) => {
-    await createCompany(db, ctx, { name: "Pulse Co", functionalCurrency: "USD", scale: 2 });
-    for (const [id, code, type] of ACCOUNTS) {
-      await createAccount(db, ctx, { id, code, name: `Account ${id}`, type, ...(id === "bank" && options.cash !== false ? { isCash: true } : {}) });
-    }
-    await createFiscalPeriod(db, ctx, { id: "FY2026", startDate: "2026-01-01", endDate: "2026-12-31" });
-    await savePostingSettings(db, ctx, { arAccountId: "ar", apAccountId: "ap", taxPayableAccountId: "tax-out", taxReceivableAccountId: "tax-in" });
-    if (options.stock !== false) {
-      await saveInventorySettings(db, ctx, { inventoryAssetAccountId: "inv", stockInterimAccountId: "interim", cogsAccountId: "cogs", inventoryLossAccountId: "loss", purchasePriceVarianceAccountId: "ppv" });
-    }
-    for (const id of ["p1", "p2", "p3", "P4"]) {
-      await createParty(db, ctx, { id, kind: "organization", name: `Contact ${id}` });
-    }
-    await seedDefaultPipeline(db, ctx);
-  });
-  return ctx;
-}
-
-/** The whole company as lists, which the server never loads. */
-async function loadSource(db: OzenoDb, ctx: SecurityContext): Promise<{ readonly source: PulseSource; readonly config: PulseConfig }> {
-  const posting = await findPostingSettings(db, ctx);
-  const stock = await loadValuationAccounts(db, ctx);
-  const accounts = await loadAccounts(db, ctx);
-  return {
-    source: {
-      accounts: accounts.map((account) => ({ ...scopeOf(ctx), id: account.id, code: account.code, name: account.name, type: account.type as Account["type"], isActive: account.isActive })),
-      parties: await loadParties(db, ctx),
-      journalEntries: await loadJournalEntries(db, ctx),
-      invoices: await listInvoices(db, ctx),
-      opportunities: await listOpportunities(db, ctx),
-      pipelineStages: await loadStages(db, ctx),
-      inventory: await loadInventoryState(db, ctx),
-      purchaseOrders: await listPurchaseOrders(db, ctx),
-    },
-    config: {
-      currency: "USD" as CurrencyCode,
-      scale: 2,
-      cashAccountIds: accounts.filter((account) => account.isCash).map((account) => account.id),
-      documentAccountIds: [posting?.accounts.arAccountId, posting?.accounts.taxReceivableAccountId, stock?.inventoryAssetAccountId].filter((id) => id !== undefined),
-      ...(stock === undefined ? {} : { cogsAccountId: stock.cogsAccountId, stockInterimAccountId: stock.stockInterimAccountId }),
-      ...(stock?.purchasePriceVarianceAccountId === undefined ? {} : { purchasePriceVarianceAccountId: stock.purchasePriceVarianceAccountId }),
-    },
-  };
-}
-
 /** Both answers for one day, after checking that they are equal. */
 async function bothAgree(ctx: SecurityContext, today = TODAY) {
   return tx(test, ctx, async (db) => {
@@ -107,79 +35,11 @@ async function bothAgree(ctx: SecurityContext, today = TODAY) {
   });
 }
 
-interface Doc {
-  readonly direction: "customer_invoice" | "vendor_bill";
-  readonly partyId: string;
-  readonly minor: bigint;
-  readonly tax: number;
-  readonly issued: number;
-  readonly due?: number;
-  readonly end: "draft" | "open" | "voided" | "part" | "paid" | "reversed";
-  readonly via: "bank" | "till";
-  readonly later: number;
-}
-
-async function addDocument(db: OzenoDb, ctx: SecurityContext, id: string, doc: Doc): Promise<void> {
-  const issueDate = dayOf(doc.issued);
-  const invoice = await createDraftInvoice(db, ctx, {
-    id,
-    direction: doc.direction,
-    partyId: doc.partyId,
-    currency: "USD" as CurrencyCode,
-    scale: 2,
-    issueDate,
-    ...(doc.due === undefined ? {} : { dueDate: dayOf(doc.issued + doc.due) }),
-    lines: [{ description: "Work", quantity: "1", unitPrice: usd(doc.minor), taxRateBps: doc.tax, revenueOrExpenseAccountId: doc.direction === "customer_invoice" ? "sales" : "rent" }],
-  });
-  if (doc.end === "draft") {
-    return;
-  }
-  await postInvoiceCommand(db, ctx, { invoiceId: invoice.id, postingDate: issueDate });
-  const laterDate = dayOf(doc.issued + doc.later);
-  if (doc.end === "voided") {
-    await voidInvoiceCommand(db, ctx, { invoiceId: id, reversalDate: laterDate });
-  } else if (doc.end !== "open") {
-    const total = doc.minor + (doc.minor * BigInt(doc.tax) + 5000n) / 10_000n;
-    await applyPaymentCommand(db, ctx, { invoiceId: id, paymentId: `${id}-pay`, amount: usd(doc.end === "part" ? total / 2n : total), paymentDate: laterDate, cashAccountId: doc.via });
-    if (doc.end === "reversed") {
-      await reversePaymentCommand(db, ctx, { paymentId: `${id}-pay`, reversalDate: dayOf(doc.issued + doc.later * 2) });
-    }
-  }
-}
-
-const docArb: fc.Arbitrary<Doc> = fc.record(
-  {
-    direction: fc.constantFrom("customer_invoice" as const, "vendor_bill" as const),
-    partyId: fc.constantFrom("p1", "p2", "p3", "P4"),
-    minor: fc.oneof(fc.constantFrom(100n, 1000n), fc.bigInt({ min: 2n, max: 10n ** 12n })),
-    tax: fc.constantFrom(0, 1000, 1100),
-    issued: fc.integer({ min: -90, max: 3 }),
-    due: fc.integer({ min: 0, max: 45 }),
-    end: fc.constantFrom("draft" as const, "open" as const, "voided" as const, "part" as const, "paid" as const, "reversed" as const),
-    via: fc.constantFrom("bank" as const, "till" as const),
-    later: fc.integer({ min: 0, max: 40 }),
-  },
-  { requiredKeys: ["direction", "partyId", "minor", "tax", "issued", "end", "via", "later"] },
-);
-
-const entryArb = fc.record({
-  debit: fc.constantFrom("bank", "till", "cogs", "ppv", "interim", "rent", "sales"),
-  credit: fc.constantFrom("sales", "service", "equity", "interim", "bank", "ppv", "cogs"),
-  minor: fc.bigInt({ min: 1n, max: 10n ** 12n }),
-  day: fc.constantFrom(-61, -60, -59, -31, -30, -29, -1, 0, 1),
-});
-
-const dealArb = fc.record({
-  minor: fc.bigInt({ min: 0n, max: 10n ** 10n }),
-  probabilityBps: fc.integer({ min: 1, max: 9999 }),
-  currency: fc.constantFrom("USD", "EUR"),
-});
-
 describe("I-PULSE-08: the SQL totals equal the totals over lists", () => {
   it("for random invoices, payments, entries and deals, on days around today", async () => {
     await fc.assert(
       fc.asyncProperty(fc.array(docArb, { minLength: 1, maxLength: 12 }), fc.array(entryArb, { maxLength: 10 }), fc.array(dealArb, { maxLength: 4 }), fc.boolean(), fc.boolean(), async (docs, entries, deals, cash, stock) => {
-        const ctx = await freshCompany({ cash, stock });
+        const ctx = await freshCompany(test, { cash, stock });
         await tx(test, ctx, async (db) => {
           for (const [index, doc] of docs.entries()) {
             await addDocument(db, ctx, `doc-${index}`, doc);
@@ -194,8 +54,21 @@ describe("I-PULSE-08: the SQL totals equal the totals over lists", () => {
             await createOpportunity(db, ctx, { id: `deal-${index}`, partyId: "p1", ownerId: "someone", title: "Deal", stageId: "lead", expectedRevenue: createMoney(deal.minor, deal.currency, 2), probabilityBps: deal.probabilityBps, probabilitySource: "manual" });
           }
         });
+        const { source } = await tx(test, ctx, (db) => loadSource(db, ctx));
         for (const today of [dayOf(-30), TODAY, dayOf(20)]) {
-          await bothAgree(ctx, today);
+          const { ledger } = await bothAgree(ctx, today);
+          // I-PULSE-13, worked out apart from Pulse: cash is what the trial balance gives every marked account.
+          const balances = computeTrialBalance(source.journalEntries.filter((entry) => entry.entryDate <= today)).accounts;
+          const inHand = balances.filter((balance) => MARKED.includes(balance.accountId)).reduce((sum, balance) => sum + balance.netDebitMinusCredit, 0n);
+          expect(ledger!.cash?.reduce((sum, amount) => sum + amount.minorUnits, 0n)).toBe(cash ? inHand : undefined);
+        }
+        // Once every date has passed, what is owed is what the documents say is unpaid.
+        const { ledger } = await bothAgree(ctx, dayOf(200));
+        for (const [direction, owed] of [["customer_invoice", ledger!.customers], ["vendor_bill", ledger!.suppliers]] as const) {
+          const unpaid = source.invoices
+            .filter((invoice) => invoice.direction === direction && invoice.status !== "draft" && invoice.status !== "voided")
+            .reduce((sum, invoice) => sum + computeInvoiceTotals(invoice.lines, invoice.currency, invoice.scale).grandTotal.minorUnits - invoice.amountPaid.minorUnits, 0n);
+          expect(owed.open.reduce((sum, amount) => sum + amount.minorUnits, 0n)).toBe(unpaid);
         }
       }),
       { numRuns: 40 },
@@ -203,7 +76,7 @@ describe("I-PULSE-08: the SQL totals equal the totals over lists", () => {
   }, 240_000);
 
   it("for stock and purchase orders", async () => {
-    const ctx = await freshCompany();
+    const ctx = await freshCompany(test);
     await tx(test, ctx, async (db) => {
       await createLocation(db, ctx, { id: "vendor", code: "VEN", name: "Vendor", type: "vendor" });
       await createLocation(db, ctx, { id: "stock", code: "STK", name: "Stock", type: "internal" });
@@ -228,7 +101,7 @@ describe("I-PULSE-08: the SQL totals equal the totals over lists", () => {
   });
 
   it("for customers who owe the same amount", async () => {
-    const ctx = await freshCompany();
+    const ctx = await freshCompany(test);
     await tx(test, ctx, async (db) => {
       for (const partyId of ["p1", "p2", "P4"]) {
         await addDocument(db, ctx, `doc-${partyId}`, { direction: "customer_invoice", partyId, minor: 500n, tax: 0, issued: -5, end: "open", via: "bank", later: 0 });
@@ -237,16 +110,43 @@ describe("I-PULSE-08: the SQL totals equal the totals over lists", () => {
     expect((await bothAgree(ctx)).ledger!.largestDebtors.map(({ contact }) => contact.id)).toEqual(["P4", "p1"]);
   });
 
+  it("for invoices in two currencies, which are never added together", async () => {
+    const ctx = await freshCompany(test);
+    await tx(test, ctx, async (db) => {
+      await saveExchangeRate(db, ctx, { id: "eur", baseCurrency: "EUR", quoteCurrency: "USD", rate: "1.1", effectiveDate: dayOf(-20), source: "test" });
+      for (const [index, partyId] of ["p1", "p2"].entries()) {
+        const id = `eur-${index}`;
+        await createDraftInvoice(db, ctx, { id, direction: "customer_invoice", partyId, currency: "EUR" as CurrencyCode, scale: 2, issueDate: dayOf(-20), lines: [{ description: "Work", quantity: "1", unitPrice: createMoney(700n, "EUR", 2), taxRateBps: 0, revenueOrExpenseAccountId: "sales" }] });
+        await postForeignInvoiceCommand(db, ctx, { invoiceId: id, bookingRateId: "eur" });
+      }
+      await addDocument(db, ctx, "usd", { direction: "customer_invoice", partyId: "p1", minor: 500n, tax: 0, issued: -5, end: "open", via: "bank", later: 0 });
+    });
+    const { ledger } = await bothAgree(ctx);
+    expect(ledger!.customers.open).toEqual([createMoney(1400n, "EUR", 2), usd(500n)]);
+    expect(ledger!.largestDebtors.map(({ amount, customers }) => [amount.currency, amount.minorUnits, customers])).toEqual([["EUR", 700n, 2], ["EUR", 700n, 2], ["USD", 500n, 1]]);
+  });
+
   it("for a company with nothing in it", async () => {
-    const totals = await bothAgree(await freshCompany());
+    const totals = await bothAgree(await freshCompany(test));
     expect(buildBrief(totals).findings).toEqual([]);
     expect(buildBrief(totals).figures.cash).toEqual([usd(0n)]);
   });
 });
 
 describe("what the SQL reads", () => {
+  it("joins whole lists by hash, also before PostgreSQL has statistics on a company", async () => {
+    const ctx = await freshCompany(test);
+    const joins = await tx(test, ctx, async (db) => {
+      const setting = async () => (await db.execute<{ enable_nestloop: string }>(sql`SHOW enable_nestloop`)).rows[0]?.enable_nestloop;
+      const before = await setting();
+      await readBriefTotals(db, reader(ctx), TODAY);
+      return [before, await setting()];
+    });
+    expect(joins).toEqual(["on", "off"]);
+  });
+
   it("leaves out each part the reader may not see", async () => {
-    const ctx = await freshCompany();
+    const ctx = await freshCompany(test);
     const parts = (...permissions: Permission[]) =>
       tx(test, ctx, async (db) => Object.keys(await readBriefTotals(db, reader(ctx, permissions), TODAY)).filter((key) => !["days", "currency", "scale"].includes(key)).sort());
     expect(await parts("accounting:read")).toEqual(["ledger"]);
@@ -257,11 +157,18 @@ describe("what the SQL reads", () => {
   });
 
   it("adds up one company only, also for a role that row-level security does not stop", async () => {
-    const [mine, other] = [await freshCompany(), await freshCompany()];
+    const [mine, other] = [await freshCompany(test), await freshCompany(test)];
     const sale: Doc = { direction: "customer_invoice", partyId: "p1", minor: 5000n, tax: 0, issued: -20, end: "part", via: "till", later: 1 };
     await tx(test, mine, (db) => addDocument(db, mine, "same-id", sale));
     await tx(test, other, async (db) => {
       await addDocument(db, other, "same-id", { ...sale, minor: 70000n });
+      await createLocation(db, other, { id: "vendor", code: "VEN", name: "Vendor", type: "vendor" });
+      await createLocation(db, other, { id: "stock", code: "STK", name: "Stock", type: "internal" });
+      await createProduct(db, other, { id: "widget", sku: "W-1", name: "Widget", uom: "ea", tracking: "none", costingMethod: "fifo" });
+      await createPurchaseOrder(db, other, { id: "po", vendorPartyId: "p1", currency: "USD" as CurrencyCode, scale: 2, orderDate: dayOf(-10), lines: [{ lineId: "po-L1", productId: "widget", description: "Widget", orderedQty: "10", unitPrice: usd(333n), taxRateBps: 0, accountId: "rent" }] });
+      await sendRfqCommand(db, other, "po");
+      await confirmPurchaseOrderCommand(db, other, { orderId: "po", confirmedDate: dayOf(-9) });
+      await receiveLineCommand(db, other, { orderId: "po", lineId: "po-L1", quantity: "4", receiveDate: dayOf(-5), vendorLocationId: "vendor", destLocationId: "stock", moveId: "in" });
       await createOpportunity(db, other, { id: "deal", partyId: "p1", ownerId: "someone", title: "Deal", stageId: "lead", expectedRevenue: usd(900n), probabilityBps: 5000, probabilitySource: "manual" });
     });
     const expected = await bothAgree(mine);

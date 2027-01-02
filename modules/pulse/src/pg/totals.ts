@@ -3,24 +3,17 @@ import { findPostingSettings, invoices, settlements } from "@ozeno/accounting/pg
 import { opportunities, pipelineStages } from "@ozeno/crm/pg";
 import { loadValuationAccounts, valuationLayers } from "@ozeno/inventory/pg";
 import { createMoney, type CurrencyCode, type Money } from "@ozeno/kernel";
-import { accounts, getCompany, journalEntries, journalLines, parties, toMinorUnits, type AuthorizedContext, type OzenoDb } from "@ozeno/kernel/db";
+import { accounts, getCompany, journalEntries, journalLines, parties, type AuthorizedContext, type OzenoDb } from "@ozeno/kernel/db";
 import { purchaseOrders } from "@ozeno/purchase/pg";
 import { sumByCurrency } from "../source.js";
 import { briefDays, type BriefDays, type BriefTotals, type LedgerTotals, type Owed } from "../totals.js";
+import { companyOf, moneyOf, readWholeCompany, signed, type Unit } from "./sql.js";
 
 /**
  * The totals of the daily brief, added up by PostgreSQL (specs/pulse-slice2.spec.md §2). `computeTotals` is
  * the same over lists in memory; a test gives both the same records and compares them.
  * Each part needs the permissions of section 3, and is absent without them.
  */
-
-interface Unit {
-  readonly currency: string;
-  readonly scale: number;
-}
-
-const signed = (text: string, scale: number): bigint => (text.startsWith("-") ? -toMinorUnits(text.slice(1), scale) : toMinorUnits(text, scale));
-const moneyOf = (text: string | null, { currency, scale }: Unit): Money => createMoney(signed(text ?? "0", scale), currency, scale);
 
 /** One row for each account with anything posted to it up to today. This is the only pass over the whole ledger. */
 async function accountTotals(db: OzenoDb, company: SQL, { today, period, previous }: BriefDays) {
@@ -155,7 +148,7 @@ async function ledgerTotals(db: OzenoDb, ctx: AuthorizedContext, company: SQL, u
 /** Each deal is weighted and rounded first, then added, as on the Sales page. */
 async function openDeals(db: OzenoDb, company: SQL): Promise<readonly Money[]> {
   const { rows } = await db.execute<{ currency: string; scale: number; weighted: string }>(sql`
-    SELECT o.currency, o.scale, sum(round(o.expected_revenue * o.probability_bps / 10000, o.scale))::text AS weighted
+    SELECT o.currency, o.scale, sum(round(o.expected_revenue * o.probability_bps * 0.0001, o.scale))::text AS weighted
       FROM ${opportunities} o
       JOIN ${pipelineStages} s ON s.tenant_id = o.tenant_id AND s.company_id = o.company_id AND s.id = o.stage_id
      WHERE (o.tenant_id, o.company_id) = ${company} AND s.category = 'open'
@@ -167,7 +160,8 @@ export async function readBriefTotals(db: OzenoDb, ctx: AuthorizedContext, today
   const days = briefDays(today);
   const { functionalCurrency: currency, scale } = await getCompany(db, ctx);
   const unit = { currency, scale };
-  const company = sql`(${ctx.tenantId}::text, ${ctx.companyId}::text)`;
+  const company = companyOf(ctx);
+  await readWholeCompany(db);
   const can = (permission: Parameters<AuthorizedContext["permissions"]["has"]>[0]) => ctx.permissions.has(permission);
 
   // One after another: a transaction client cannot run queries in parallel.
