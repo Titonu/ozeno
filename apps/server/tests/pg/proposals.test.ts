@@ -371,7 +371,6 @@ describe("I-PROP-05: a token reaches exactly the agent routes", () => {
     const own = await proposed("purchase.order.receive_line", receiptOf("po-token"));
     const allowed = new Set([
       "GET /api/v1/actions",
-      "GET /api/v1/dashboard",
       "GET /api/v1/proposals",
       "GET /api/v1/proposals/:id",
       "POST /api/v1/proposals",
@@ -479,7 +478,6 @@ describe("I-PROP-06: an agent never has more than its creator", () => {
     expect((await role("sales")).status).toBe(200);
     expect((await propose({ action: "purchase.order.receive_line", input }, mine.token)).status).toBe(403);
     expect(await actions()).toBe(7);
-    expect(await (await request("/api/v1/dashboard", { token: mine.token })).json()).not.toHaveProperty("journalEntries");
     expect((await role("viewer")).status).toBe(200);
     expect(await actions()).toBe(0);
     expect((await role(null)).status).toBe(200);

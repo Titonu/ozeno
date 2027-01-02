@@ -24,7 +24,7 @@ import { listDeliveries } from "@ozeno/crm/pg";
 import { INVENTORY_ZENBLOCK } from "@ozeno/inventory";
 import { PURCHASE_ZENBLOCK } from "@ozeno/purchase";
 import { loadPurchaseSettings } from "@ozeno/purchase/pg";
-import { compileZenblockMcpTools, type CompiledMcpTool, type ZenblockDefinition } from "@ozeno/kernel";
+import { type ZenblockDefinition } from "@ozeno/kernel";
 import {
   assertPermitted,
   authorizedRead,
@@ -78,10 +78,9 @@ const PUBLIC_ROUTES = new Set([
 ]);
 const INVALID_LINK = "This link is invalid or has expired";
 
-/** Everything an agent's token can do (specs/proposals.spec.md §3). Any other request is refused. */
+/** Everything an agent's token opens besides /mcp, where it reads (specs/proposals.spec.md §3). Any other request is refused. */
 const AGENT_ROUTES: readonly (readonly [method: string, path: RegExp])[] = [
   ["GET", /^\/api\/v1\/actions$/],
-  ["GET", /^\/api\/v1\/dashboard$/],
   ["GET", /^\/api\/v1\/proposals(\/[^/]+)?$/],
   ["POST", /^\/api\/v1\/proposals$/],
   ["POST", /^\/api\/v1\/proposals\/[^/]+\/withdraw$/],
@@ -188,7 +187,6 @@ function sessionCookieOptions(secure: boolean) {
 
 export function createOzenoApp(options: OzenoAppOptions): { readonly app: Hono<{ Variables: Variables }> } {
   const app = new Hono<{ Variables: Variables }>();
-  const mcpTools: readonly CompiledMcpTool[] = P1_ZENBLOCKS.flatMap((zb) => compileZenblockMcpTools(zb));
   const secure = options.secureCookies !== false;
   const { pool } = options;
   const log: Log = options.log ?? console.error;
@@ -345,7 +343,6 @@ export function createOzenoApp(options: OzenoAppOptions): { readonly app: Hono<{
         persistence: "postgres",
         postgres,
         zenblocks: P1_ZENBLOCKS.map((zb) => zb.name),
-        mcpToolCount: mcpTools.length,
       },
       postgres === "ok" ? 200 : 503,
     );
@@ -553,13 +550,6 @@ export function createOzenoApp(options: OzenoAppOptions): { readonly app: Hono<{
   });
 
   /* ---- Reads ---- */
-  app.get("/api/v1/mcp/tools", (c) =>
-    c.json({
-      count: mcpTools.length,
-      tools: mcpTools.map((t) => ({ name: t.name, resource: t.resource, requiredAction: t.requiredAction })),
-    }),
-  );
-
   app.get("/api/v1/dashboard", async (c) => {
     try {
       const ctx = companyContext(c);
@@ -567,10 +557,9 @@ export function createOzenoApp(options: OzenoAppOptions): { readonly app: Hono<{
         return ctx;
       }
       const section = await authorizedRead(pool, ctx, DASHBOARD_READ_PERMISSIONS, "any", (db) =>
-        readDashboard(db, ctx, mcpTools.length),
+        readDashboard(db, ctx),
       );
-      const memberships = c.get("agent") === undefined ? c.get("session").memberships : [];
-      const role = memberships.find((m) => m.tenantId === ctx.tenantId && m.companyId === ctx.companyId)?.role;
+      const role = c.get("session").memberships.find((m) => m.tenantId === ctx.tenantId && m.companyId === ctx.companyId)?.role;
       return c.json(toJsonSafe({ ...section, role }));
     } catch (err) {
       return failed(c, err);

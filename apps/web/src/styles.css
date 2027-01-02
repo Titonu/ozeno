@@ -41,6 +41,13 @@ code,
   font-size: var(--oz-text-dense);
 }
 
+/* Scrolls on its own, so a long line never widens the page. */
+.oz-example {
+  max-width: 100%;
+  margin: 0;
+  overflow-x: auto;
+}
+
 :focus-visible {
   outline: 2px solid var(--oz-ink);
   outline-offset: 3px;

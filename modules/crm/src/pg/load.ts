@@ -31,6 +31,10 @@ export async function loadOpportunity(db: OzenoDb, ctx: Scope, id: string): Prom
   if (row === undefined) {
     throw new RecordNotFoundError(`Opportunity "${id}" not found`);
   }
+  return opportunityOf(row, ctx);
+}
+
+export function opportunityOf(row: typeof opportunities.$inferSelect, ctx: Scope): Opportunity {
   const currency = row.currency as CurrencyCode;
   return {
     id: row.id,
@@ -49,17 +53,31 @@ export async function loadOpportunity(db: OzenoDb, ctx: Scope, id: string): Prom
 }
 
 export async function loadSalesOrder(db: OzenoDb, ctx: Scope, id: string): Promise<SalesOrder> {
-  const [header] = await db.select().from(salesOrders).where(and(scoped(salesOrders, ctx), eq(salesOrders.id, id)));
-  if (header === undefined) {
+  const [order] = await loadSalesOrders(db, ctx, [id]);
+  if (order === undefined) {
     throw new RecordNotFoundError(`Sales order "${id}" not found`);
   }
-  const currency = header.currency as CurrencyCode;
-  const scale = header.scale;
+  return order;
+}
+
+/** The orders with these ids and their lines, newest first. Ids not found are left out. */
+export async function loadSalesOrders(db: OzenoDb, ctx: Scope, ids: readonly string[]): Promise<readonly SalesOrder[]> {
+  const headers = await db
+    .select()
+    .from(salesOrders)
+    .where(and(scoped(salesOrders, ctx), inArray(salesOrders.id, [...ids])))
+    .orderBy(desc(salesOrders.number));
   const lines = await db
     .select()
     .from(salesOrderLines)
-    .where(and(scoped(salesOrderLines, ctx), eq(salesOrderLines.orderId, id)))
-    .orderBy(asc(salesOrderLines.lineNo));
+    .where(and(scoped(salesOrderLines, ctx), inArray(salesOrderLines.orderId, [...ids])))
+    .orderBy(asc(salesOrderLines.orderId), asc(salesOrderLines.lineNo));
+  return headers.map((header) => salesOrderOf(header, lines.filter((line) => line.orderId === header.id), ctx));
+}
+
+function salesOrderOf(header: typeof salesOrders.$inferSelect, lines: readonly (typeof salesOrderLines.$inferSelect)[], ctx: Scope): SalesOrder {
+  const currency = header.currency as CurrencyCode;
+  const scale = header.scale;
   const mapped: SalesOrderLine[] = lines.map((line) => ({
     description: line.description,
     quantity: trimDecimalZeros(line.quantity),

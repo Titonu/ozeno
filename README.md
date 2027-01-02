@@ -23,15 +23,15 @@
 - **CRM and sales:** pipeline stages, opportunities with an audit trail of stage changes, sales orders that are delivered from stock, in full or in parts, and convert to posted invoices. A delivery posts the cost of what was sold.
 - **Inventory and purchasing:** FIFO, average-cost and standard-cost valuation with purchase price variance, transfers, stock reservations, reorder rules, purchase orders, goods receipts, and three-way matched vendor bills, stock write-offs, and a delivery list without prices for warehouse staff.
 - **AI proposals.** An owner gives an external agent a token with chosen permissions. The agent can read and propose, never write or approve. The server runs the proposed action and rolls it back to record its exact changes, a person approves them, and the server runs it again and commits only if the changes are the same.
-- **MCP server:** AI apps that speak the Model Context Protocol connect to `/mcp` with an agent's token. Every action the agent may propose is a tool, and nothing is saved until a person approves it. There is no tool to approve. Reading records over MCP is not built yet; agents still read through the HTTP API.
-- **HTTP API:** a dashboard snapshot, one route that runs every action (`POST /api/v1/actions/:name`: company setup, contacts, products, accounts, periods, deals, orders, receipts, deliveries, write-offs, invoices and bills, payments, corrections, journal entries and opening balances), the same actions for agents to propose, and a health check that reports PostgreSQL status.
-- **Web app:** screens for sales, inventory, purchasing, contacts, accounting and settings, with the same actions, an Approvals screen that shows every change a proposal would make, and an Agents screen where owners create and revoke agents and see what agents can do. The menu groups the pages as work, setup and people, and on a phone it is one bar that opens on request. Only a button that saves or decides is filled.
+- **MCP server:** AI apps that speak the Model Context Protocol connect to `/mcp` with an agent's token. Small paged reads give an agent the ids and figures it needs, and every action it may propose is a tool. Nothing is saved until a person approves it, and there is no tool to approve. Purchase prices and costs need the accounting read permission, and contacts' email addresses and phone numbers are never given.
+- **HTTP API:** a dashboard snapshot for people, one route that runs every action (`POST /api/v1/actions/:name`: company setup, contacts, products, accounts, periods, deals, orders, receipts, deliveries, write-offs, invoices and bills, payments, corrections, journal entries and opening balances), the same actions for agents to propose, and a health check that reports PostgreSQL status.
+- **Web app:** screens for sales, inventory, purchasing, contacts, accounting and settings, with the same actions, an Approvals screen that shows every change a proposal would make, and an Agents screen where owners create and revoke agents and see how to connect one. The menu groups the pages as work, setup and people, and on a phone it is one bar that opens on request. Only a button that saves or decides is filled.
 - **Demo data:** `seed` loads a small company through the same commands the API uses.
 
 ## What is planned, not built
 
 - Typed RPC and OpenAPI (`oRPC`). The API is plain JSON over `Hono`.
-- MCP tools that read records, and OAuth sign-in for AI apps that cannot send a token. The Agents screen still lists 24 older definitions that nothing serves; they will be removed.
+- OAuth sign-in for AI apps that cannot send a token.
 - Background job queues (`PgBoss`), full-text and vector search (`tsvector`, `pgvector`).
 - Two-factor sign-in, SSO, email password reset, custom roles, and autopilot governance.
 - HTTP routes for bank reconciliation and FX (the modules exist).
@@ -79,7 +79,7 @@ Passwords go inside URLs, so use letters and digits only. The API refuses to sta
 
 **Plain HTTP and Safari.** Session cookies are `Secure` by default, so Safari does not keep them over plain HTTP, even on localhost. The guide covers the [local setting](./docs/self-hosting.md#plain-http-on-your-own-machine) for that.
 
-**Connecting an AI app.** An owner creates an agent on the Agents screen and copies its token, which is shown once. Any MCP client that can send a header can use it. With Claude Code, and the token in `OZENO_AGENT_TOKEN`, put this in `.mcp.json`:
+**Connecting an AI app.** An owner creates an agent on the Agents screen and copies its token, which is shown once together with the address to use. What the agent reads goes to the AI service it runs on. Any MCP client that can send a header can use it. With Claude Code, and the token in `OZENO_AGENT_TOKEN`, put this in `.mcp.json`:
 
 ```json
 {

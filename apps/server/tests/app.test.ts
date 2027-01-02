@@ -22,7 +22,6 @@ describe("I-AUTH-01 (no database): routes refuse anonymous callers before any wo
 
   it("answers 401 to every protected route without a session cookie, including unknown ones", async () => {
     expect((await app.request("/api/v1/dashboard", { headers: scope })).status).toBe(401);
-    expect((await app.request("/api/v1/mcp/tools")).status).toBe(401);
     expect((await app.request("/api/v1/auth/me")).status).toBe(401);
     expect((await app.request("/api/v1/members", { headers: scope })).status).toBe(401);
     expect((await app.request("/api/v1/nonexistent")).status).toBe(401);

@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import fc from "fast-check";
 import {
-  compileZenblockMcpTools,
   createMoney,
   toDecimalString,
   type CurrencyCode,
@@ -580,16 +579,8 @@ describe("I-PUR-04: 3-Way Matched Vendor Bill Bridge (@ozeno/accounting) & Stock
   });
 });
 
-describe("I-PUR-06: Declarative MCP Zenblock Compilation", () => {
-  it("compiles PURCHASE_ZENBLOCK into scoped MCP tools and rejects invalid payloads", () => {
-    const tools = compileZenblockMcpTools(PURCHASE_ZENBLOCK);
-    expect(tools.map((t) => t.name)).toEqual([
-      "purchase.query",
-      "purchase.simulate",
-      "purchase.propose",
-      "purchase.audit",
-    ]);
-
+describe("I-PUR-06: Declarative Zenblock", () => {
+  it("PURCHASE_ZENBLOCK rejects invalid payloads", () => {
     expect(
       PURCHASE_ZENBLOCK.schema.safeParse({
         poId: "po-1",

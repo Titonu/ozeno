@@ -72,7 +72,6 @@ describe("I-API-02: dashboard snapshot, balanced trial balance and verified audi
     expect(body["role"]).toBe("owner");
     expect(body["proposals"]).toBeUndefined();
     expect(body["auditChainValid"]).toBe(true);
-    expect(body["mcpToolCount"]).toBe(24);
 
     const trial = body["trialBalance"] as Trial;
     expect(trial.totalDebits).toBe("3140000");
@@ -141,13 +140,13 @@ describe("I-API-04: purchase receipt, three-way match and stock interim clearing
   });
 });
 
-describe("I-API-06: health and compiled MCP tools", () => {
-  it("reports postgres health without a session, and the 24 MCP tools only with one", async () => {
-    const health = await json<{ status: string; postgres: string; persistence: string; mcpToolCount: number }>(await call(app, "/api/v1/health"));
-    expect(health).toMatchObject({ status: "ok", postgres: "ok", persistence: "postgres", mcpToolCount: 24 });
-    expect((await call(app, "/api/v1/mcp/tools")).status).toBe(401);
-    const tools = await json<{ count: number }>(await call(app, "/api/v1/mcp/tools", { cookie: owner }));
-    expect(tools.count).toBe(24);
+describe("I-API-06: health", () => {
+  it("reports postgres health without a session", async () => {
+    const health = await json<Record<string, unknown>>(await call(app, "/api/v1/health"));
+    expect(health).toMatchObject({ status: "ok", postgres: "ok", persistence: "postgres" });
+    // The old tool list is gone (specs/mcp-server.spec.md §7).
+    expect(health).not.toHaveProperty("mcpToolCount");
+    expect((await call(app, "/api/v1/mcp/tools", { cookie: owner })).status).toBe(404);
   });
 });
 

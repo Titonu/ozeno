@@ -16,15 +16,29 @@ function scoped(table: { readonly tenantId: AnyPgColumn; readonly companyId: Any
 }
 
 export async function loadPurchaseOrder(db: OzenoDb, ctx: Scope, id: string): Promise<LoadedPurchase> {
-  const [header] = await db.select().from(purchaseOrders).where(and(scoped(purchaseOrders, ctx), eq(purchaseOrders.id, id)));
-  if (header === undefined) {
+  const [order] = await loadPurchaseOrders(db, ctx, [id]);
+  if (order === undefined) {
     throw new RecordNotFoundError(`Purchase order "${id}" not found`);
   }
+  return { order };
+}
+
+/** The orders with these ids and their lines, newest first. Ids not found are left out. */
+export async function loadPurchaseOrders(db: OzenoDb, ctx: Scope, ids: readonly string[]): Promise<readonly PurchaseOrder[]> {
+  const headers = await db
+    .select()
+    .from(purchaseOrders)
+    .where(and(scoped(purchaseOrders, ctx), inArray(purchaseOrders.id, [...ids])))
+    .orderBy(desc(purchaseOrders.number));
   const lines = await db
     .select()
     .from(purchaseOrderLines)
-    .where(and(scoped(purchaseOrderLines, ctx), eq(purchaseOrderLines.orderId, id)))
-    .orderBy(asc(purchaseOrderLines.lineNo));
+    .where(and(scoped(purchaseOrderLines, ctx), inArray(purchaseOrderLines.orderId, [...ids])))
+    .orderBy(asc(purchaseOrderLines.orderId), asc(purchaseOrderLines.lineNo));
+  return headers.map((header) => purchaseOrderOf(header, lines.filter((line) => line.orderId === header.id), ctx));
+}
+
+function purchaseOrderOf(header: typeof purchaseOrders.$inferSelect, lines: readonly (typeof purchaseOrderLines.$inferSelect)[], ctx: Scope): PurchaseOrder {
   const currency = header.currency as CurrencyCode;
   const scale = header.scale;
   const mapped: PurchaseOrderLine[] = lines.map((line) => ({
@@ -39,19 +53,17 @@ export async function loadPurchaseOrder(db: OzenoDb, ctx: Scope, id: string): Pr
     expenseOrInterimAccountId: line.accountId,
   }));
   return {
-    order: {
-      id: header.id,
-      number: header.number.toString(),
-      tenantId: ctx.tenantId,
-      companyId: ctx.companyId,
-      vendorPartyId: header.vendorPartyId,
-      currency,
-      scale,
-      orderDate: header.orderDate,
-      ...(header.expectedDate === null ? {} : { expectedDate: header.expectedDate }),
-      lines: mapped,
-      status: header.status as PurchaseOrder["status"],
-    },
+    id: header.id,
+    number: header.number.toString(),
+    tenantId: ctx.tenantId,
+    companyId: ctx.companyId,
+    vendorPartyId: header.vendorPartyId,
+    currency,
+    scale,
+    orderDate: header.orderDate,
+    ...(header.expectedDate === null ? {} : { expectedDate: header.expectedDate }),
+    lines: mapped,
+    status: header.status as PurchaseOrder["status"],
   };
 }
 

@@ -1,12 +1,10 @@
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
-import { z } from "zod";
 import {
   addMoney,
   allocateMoney,
   appendAuditEvent,
   assertTenantScope,
-  compileZenblockMcpTools,
   createMoney,
   CurrencyMismatchError,
   filterMessagesForAudience,
@@ -434,30 +432,6 @@ describe("2.3 Layer 0 ACL / RLS & agent_principal (I-ACL-*)", () => {
     expect(() =>
       assertTenantScope(blankCtx, { tenantId: "", companyId: "co-1" }),
     ).toThrow(TenantIsolationError);
-  });
-});
-
-describe("2.5 Declarative Zenblock Registry & MCP Compiler (I-MCP-*)", () => {
-  it("I-MCP-01 & I-MCP-02: compiles scoped MCP tools validated by Zod schema", () => {
-    const tools = compileZenblockMcpTools({
-      name: "invoice",
-      version: "1.0.0",
-      schema: z.object({ customerId: z.string().min(1), totalMinor: z.string().regex(/^\d+$/) }),
-      permissions: ["read", "simulate", "propose", "audit"],
-    });
-
-    expect(tools.map((t) => t.name).sort()).toEqual([
-      "invoice.audit",
-      "invoice.propose",
-      "invoice.query",
-      "invoice.simulate",
-    ]);
-
-    const proposeTool = tools.find((t) => t.name === "invoice.propose")!;
-    expect(proposeTool.requiredAction).toBe("propose");
-    expect(proposeTool.inputSchema.safeParse({ customerId: "", totalMinor: "12.5" }).success).toBe(
-      false,
-    );
   });
 });
 

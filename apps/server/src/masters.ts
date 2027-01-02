@@ -61,7 +61,7 @@ function contactCommands(area: "crm" | "purchase", permission: Permission) {
     name: `${area}.contact.update`,
     permissions: [permission],
     input: z
-      .object({ contactId: idOf("the contact"), name: name.optional(), email: email.nullable().optional(), phone: phone.nullable().optional(), isActive: isActive.optional() })
+      .object({ contactId: idOf("the contact", "contact.list"), name: name.optional(), email: email.nullable().optional(), phone: phone.nullable().optional(), isActive: isActive.optional() })
       .strict()
       .refine(changesSomething, CHANGES_NOTHING)
       .describe(ONE_CHANGE),
@@ -102,7 +102,7 @@ export const changeProduct = defineCommand({
   name: "inventory.product.update",
   permissions: ["inventory:write"],
   input: z
-    .object({ productId: idOf("the product"), name: name.optional(), barcode: text(64).nullable().describe("Barcode printed on the product. Null removes it.").optional(), isActive: isActive.optional() })
+    .object({ productId: idOf("the product", "inventory.product.list"), name: name.optional(), barcode: text(64).nullable().describe("Barcode printed on the product. Null removes it.").optional(), isActive: isActive.optional() })
     .strict()
     .refine(changesSomething, CHANGES_NOTHING)
       .describe(ONE_CHANGE),
@@ -142,7 +142,7 @@ export const changeAccount = defineCommand({
   name: "accounting.account.update",
   permissions: ["accounting:write"],
   input: z
-    .object({ accountId: idOf("the account"), code: code.optional(), name: name.optional(), isActive: isActive.optional() })
+    .object({ accountId: idOf("the account", "accounting.account.list"), code: code.optional(), name: name.optional(), isActive: isActive.optional() })
     .strict()
     .refine(changesSomething, CHANGES_NOTHING)
       .describe(ONE_CHANGE),
@@ -170,7 +170,7 @@ export const openYear = defineCommand({
 export const closePeriod = defineCommand({
   name: "accounting.period.close",
   permissions: ["accounting:close_period"],
-  input: z.object({ periodId: idOf("the fiscal period") }).strict(),
+  input: z.object({ periodId: idOf("the fiscal period", "accounting.period.list") }).strict(),
   async run(db, ctx, input) {
     await closeOldestPeriod(db, ctx, input.periodId);
     return { ok: true };

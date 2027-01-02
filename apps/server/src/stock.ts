@@ -18,11 +18,11 @@ export const deliverSalesLine = defineCommand({
   input: z
     .object({
       id: newId,
-      orderId: idOf("the confirmed sales order"),
-      lineNo: z.number().int().min(1).max(200).describe("The line's place in the order, counted from 1. The line must name a product."),
+      orderId: idOf("the confirmed sales order", "inventory.delivery.list"),
+      lineNo: z.number().int().min(1).max(200).describe("The line's place in the order, counted from 1, from inventory.delivery.list."),
       quantity,
       deliveryDate: dateOf("The day the goods left"),
-      sourceLocationId: idOf("the place the goods leave from", "Left out, they leave from the warehouse's stock room.").optional(),
+      sourceLocationId: idOf("the place the goods leave from", "inventory.stock.list", "Left out, they leave from the warehouse's stock room.").optional(),
     })
     .strict(),
   async run(db, ctx, input) {
@@ -51,11 +51,11 @@ export const writeOffStock = defineCommand({
   input: z
     .object({
       id: newId,
-      productId: idOf("the product"),
+      productId: idOf("the product", "inventory.product.list"),
       quantity,
       writeOffDate: dateOf("The day the stock was lost"),
       reason: text(200).describe("What happened to it, such as broken in transport."),
-      sourceLocationId: idOf("the place the goods leave from", "Left out, they leave from the warehouse's stock room.").optional(),
+      sourceLocationId: idOf("the place the goods leave from", "inventory.stock.list", "Left out, they leave from the warehouse's stock room.").optional(),
     })
     .strict(),
   async run(db, ctx, input) {

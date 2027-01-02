@@ -9,11 +9,11 @@ import { z } from "zod";
 /** Chosen by the caller, so sending the same request twice cannot create the record twice. */
 export const newId = z.uuid().toLowerCase().optional().describe("Leave out. Only for callers that choose the new record's id themselves, as a UUID.");
 export const recordId = z.string().min(1).max(200);
-// PR B of specs/mcp-server.spec.md adds which tool gives each id. Those tools do not exist yet.
 const withMore = (words: string, more?: string): string => (more === undefined ? words : `${words} ${more}`);
-export const idWords = (what: string, more?: string): string => withMore(`Id of ${what}, as Ozeno gave it.`, more);
-/** The id of an existing record, such as `idOf("the sales order")`. */
-export const idOf = (what: string, more?: string) => recordId.describe(idWords(what, more));
+/** `from` is the MCP tool that gives the id. */
+export const idWords = (what: string, from: string, more?: string): string => withMore(`Id of ${what}, from ${from}.`, more);
+/** The id of an existing record, such as `idOf("the sales order", "crm.order.list")`. */
+export const idOf = (what: string, from: string, more?: string) => recordId.describe(idWords(what, from, more));
 export const text = (max: number) => z.string().trim().min(1).max(max);
 export const isoDate = z.iso.date().describe("A date as YYYY-MM-DD.");
 export const dateOf = (what: string) => z.iso.date().describe(`${what}, as YYYY-MM-DD.`);

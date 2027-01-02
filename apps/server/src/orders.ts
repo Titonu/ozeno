@@ -29,10 +29,10 @@ export const addOpportunity = defineCommand({
   input: z
     .object({
       id: newId,
-      partyId: idOf("the contact the deal is with"),
+      partyId: idOf("the contact the deal is with", "contact.list"),
       title: text(200).describe("A short name for the deal."),
       expectedRevenueMinor: amountOf(minorUnits, "What the deal is expected to bring in"),
-      stageId: idOf("the open stage it starts in", "Left out, it starts in the first one.").optional(),
+      stageId: idOf("the open stage it starts in", "crm.stage.list", "Left out, it starts in the first one.").optional(),
       probabilityBps: percentOf("Chance of winning", "Left out, the stage's own chance is used.").optional(),
       expectedCloseDate: dateOf("When a decision is expected").optional(),
     })
@@ -62,9 +62,9 @@ export const addOpportunity = defineCommand({
 
 /* ---- Sales orders ---- */
 
-const orderId = idOf("the order");
-const orderIdInput = z.object({ orderId }).strict();
-const confirmInput = z.object({ orderId, confirmedDate: dateOf("The day the order was agreed") }).strict();
+const confirmedDate = dateOf("The day the order was agreed");
+const salesOrderId = idOf("the sales order", "crm.order.list");
+const purchaseOrderId = idOf("the purchase order", "purchase.order.list");
 
 export const addSalesOrder = defineCommand({
   name: "crm.order.create",
@@ -72,14 +72,14 @@ export const addSalesOrder = defineCommand({
   input: z
     .object({
       id: newId,
-      partyId: idOf("the customer"),
-      opportunityId: idOf("the deal it comes from", "The deal must be with the same customer.").optional(),
+      partyId: idOf("the customer", "contact.list"),
+      opportunityId: idOf("the deal it comes from", "crm.opportunity.list", "The deal must be with the same customer.").optional(),
       orderDate: dateOf("Date of the order"),
       validUntil: dateOf("Last day the offer stands").optional(),
       lines: linesOf(
         z
           .object({
-            productId: idOf("the product", "Needed for goods that will be delivered from stock. Leave out for a service.").optional(),
+            productId: idOf("the product", "inventory.product.list", "Needed for goods that will be delivered from stock. Leave out for a service.").optional(),
             description: text(500).describe("What is sold, in words for the customer."),
             quantity,
             unitPriceMinor: amountOf(minorUnits, "Price of one unit before discount and tax"),
@@ -124,14 +124,14 @@ export const addSalesOrder = defineCommand({
 export const confirmSale = defineCommand({
   name: "crm.order.confirm",
   permissions: ["crm:write"],
-  input: confirmInput,
+  input: z.object({ orderId: salesOrderId, confirmedDate }).strict(),
   run: async (db, ctx, input) => ({ order: await confirmSalesOrderCommand(db, ctx, input) }),
 });
 
 export const cancelSale = defineCommand({
   name: "crm.order.cancel",
   permissions: ["crm:write"],
-  input: orderIdInput,
+  input: z.object({ orderId: salesOrderId }).strict(),
   run: async (db, ctx, input) => ({ order: await cancelSalesOrderCommand(db, ctx, input.orderId) }),
 });
 
@@ -145,14 +145,14 @@ export const addPurchaseOrder = defineCommand({
   input: z
     .object({
       id: newId,
-      vendorPartyId: idOf("the supplier"),
+      vendorPartyId: idOf("the supplier", "contact.list"),
       orderDate: dateOf("Date of the order"),
       expectedDate: dateOf("When the goods are expected").optional(),
       /** The product's name is used when a line has no description of its own. */
       lines: linesOf(
         z
           .object({
-            productId: idOf("the product"),
+            productId: idOf("the product", "inventory.product.list"),
             description: text(500).describe("What is bought. Left out, the product's name.").optional(),
             quantity,
             unitPriceMinor: amountOf(minorUnits, "Price of one unit before tax"),
@@ -192,13 +192,13 @@ export const addPurchaseOrder = defineCommand({
 export const confirmPurchase = defineCommand({
   name: "purchase.order.confirm",
   permissions: ["purchase:write"],
-  input: confirmInput,
+  input: z.object({ orderId: purchaseOrderId, confirmedDate }).strict(),
   run: async (db, ctx, input) => visiblePurchase(ctx, await confirmPurchaseOrderCommand(db, ctx, input)),
 });
 
 export const cancelPurchase = defineCommand({
   name: "purchase.order.cancel",
   permissions: ["purchase:write"],
-  input: orderIdInput,
+  input: z.object({ orderId: purchaseOrderId }).strict(),
   run: async (db, ctx, input) => visiblePurchase(ctx, await cancelPurchaseOrderCommand(db, ctx, input.orderId)),
 });
