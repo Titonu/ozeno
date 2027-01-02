@@ -2,6 +2,8 @@
 
 > **Status:** Frozen (Human Gate #1 — 2027-01-02) • **Packages:** `apps/server`, `apps/web`, `packages/kernel`, read functions in `modules/*` (`AGPLv3`)
 > **Depends On:** [identity](./identity.spec.md), [hardening](./hardening.spec.md), [proposals](./proposals.spec.md), [setup](./setup.spec.md)
+>
+> **Amended by [reorder-rules](./reorder-rules.spec.md)** (2027-01-02): one more read, `inventory.reorder.list`.
 
 ## 1. Problem
 

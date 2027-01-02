@@ -170,3 +170,14 @@ describe("a proposal on screen", () => {
     expect(html(proposal("pending"))).not.toContain("hidden from");
   });
 });
+
+describe("a stock level in a preview (I-REORD-11)", () => {
+  it("shows no id of the rule, and names the product and place", () => {
+    const named = namesIn(withDefaults({ tenantId: "t", companyId: "c", currency: "USD", scale: 2, inventory: { products: [{ id: "p-1", sku: "S-1", name: "Sensor", uom: "unit", costingMethod: "fifo", isActive: true }], locations: [{ id: "l-1", name: "Main" }] } }));
+    const change = { module: "inventory", table: "reorder_rules", operation: "update" as const, record: { id: "rule-uuid" }, fields: [], hiddenFields: 0 };
+    expect(recordName(change, named)).toBe("Stock level");
+    expect(fieldValue("reorder_rules", "product_id", "p-1", named, 2)).toBe("Sensor");
+    expect([fieldName("min_qty"), fieldName("max_qty"), fieldName("multiple_qty")]).toEqual(["Minimum", "Target", "Order multiple"]);
+    expect(fieldValue("reorder_rules", "location_id", "l-1", named, 2)).toBe("Main");
+  });
+});

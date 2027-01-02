@@ -10,9 +10,11 @@ import {
   releaseReservationCommand,
   reserveCommand,
   revalueStandardCostCommand,
-  saveReorderRule,
+  setReorderRule,
+  removeReorderRule,
 } from "../../src/pg/index.js";
-import { ACCOUNTS, addProduct, freshInventory, issue, LOCATIONS, receipt, tx, usd, createTestDatabase, disposeTestDatabase, type TestDatabase } from "./helpers.js";
+import { ACCOUNTS, addProduct, freshInventory, issue, LOCATIONS, receipt, tx, usd, createTestDatabase, disposeTestDatabase, type TestDatabase, ownerQuery,
+} from "./helpers.js";
 import { postStockMoveWithValuation, type InventoryState } from "../../src/index.js";
 import type { DecimalString } from "@ozeno/kernel";
 
@@ -155,13 +157,24 @@ describe("inventory commands: round trip equals the pure function's result", () 
     expect(state.reservations).toContainEqual(released);
   });
 
-  it("saves a reorder rule that loads back equal to the returned object", async () => {
+  it("keeps one reorder rule per product, which can be changed, removed and brought back", async () => {
     const ctx = await freshInventory(test);
     await addProduct(test, ctx, "p-rule", "fifo");
-    const rule = await tx(test, ctx, (db) =>
-      saveReorderRule(db, ctx, { id: "rule-1", productId: "p-rule", locationId: LOCATIONS.stock, minQty: "5", maxQty: "20", multipleQty: "5" }),
-    );
-    expect(await tx(test, ctx, (db) => loadReorderRules(db, ctx))).toEqual([rule]);
+    const set = (minQty: string, targetQty: string, multipleQty?: string) =>
+      tx(test, ctx, (db) => setReorderRule(db, ctx, { productId: "p-rule", minQty, targetQty, ...(multipleQty === undefined ? {} : { multipleQty }) }));
+    const rules = () => tx(test, ctx, (db) => loadReorderRules(db, ctx));
+    const first = await set("5", "20", "5");
+    expect(await rules()).toEqual([first]);
+    const changed = await set("6", "30");
+    expect(changed).toMatchObject({ id: first.id, locationId: LOCATIONS.stock, minQty: "6", maxQty: "30" });
+    expect(await rules()).toEqual([changed]);
+    await tx(test, ctx, (db) => removeReorderRule(db, ctx, "p-rule"));
+    expect(await rules()).toEqual([{ ...changed, isActive: false }]);
+    await expect(tx(test, ctx, (db) => removeReorderRule(db, ctx, "p-rule"))).rejects.toThrow("no stock level to remove");
+    expect(await set("6", "30")).toEqual(changed);
+    await expect(
+      ownerQuery(test, "INSERT INTO ozeno.reorder_rules (tenant_id, company_id, id, product_id, location_id, min_qty, max_qty) VALUES ($1, $2, 'second', 'p-rule', $3, 1, 2)", [ctx.tenantId, ctx.companyId, LOCATIONS.stock]),
+    ).rejects.toThrow("reorder_rules_one_per_place");
   });
 });
 

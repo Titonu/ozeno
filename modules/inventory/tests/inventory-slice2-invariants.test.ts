@@ -685,6 +685,14 @@ describe("I-INV2-03: Lean 1-Step Warehouse Provisioning", () => {
   });
 });
 
+/** Nothing sold, and `incoming` on a confirmed purchase order. */
+const onOrderRecords = (productId: string, incoming = 0) => ({
+  sales: [],
+  purchases: incoming === 0 ? [] : [{ productId, orderedQty: toDecimalString(String(incoming)), receivedQty: toDecimalString("0"), orderStatus: "confirmed" as const, orderDate: "2026-04-01" }],
+  locationId: "loc-wh",
+  today: "2026-04-02",
+});
+
 describe("I-INV2-04: Min/Max Reorder Rules & SAVEPOINT Replenishment Staging", () => {
   it("computes exact multipleQty ceil replenishment across 1,000 randomized scenarios", () => {
     const baseState: InventoryState = {
@@ -726,21 +734,19 @@ describe("I-INV2-04: Min/Max Reorder Rules & SAVEPOINT Replenishment Staging", (
             isActive: true,
           });
 
-          const suggestions = evaluateReorderRules(baseState, rules, TENANT, COMPANY, {
-            "p-rr::loc-wh": toDecimalString(String(incomingQty)),
-          });
+          const [level] = evaluateReorderRules(baseState, rules, onOrderRecords("p-rr", incomingQty), TENANT, COMPANY);
 
           if (incomingQty >= minQty) {
-            expect(suggestions).toHaveLength(0);
+            expect(level?.state).toBe("waiting");
+            expect(level?.orderQty).toBeUndefined();
           } else {
-            expect(suggestions).toHaveLength(1);
+            expect(level?.state).toBe("low");
             const expectedShortfall = new Decimal(maxQty - incomingQty);
             const expectedQty = expectedShortfall
               .div(multipleQty)
               .ceil()
               .mul(multipleQty);
-            expect(suggestions[0]?.suggestedQty).toBe(expectedQty.toString());
-            expect(suggestions[0]?.preferredVendorPartyId).toBe("party-vendor-1");
+            expect(level?.orderQty).toBe(expectedQty.toString());
           }
         },
       ),
@@ -791,8 +797,8 @@ describe("I-INV2-04: Min/Max Reorder Rules & SAVEPOINT Replenishment Staging", (
       isActive: true,
     });
 
-    const [suggestion] = evaluateReorderRules(baseState, rules, TENANT, COMPANY);
-    expect(suggestion?.suggestedQty).toBe("30");
+    const [level] = evaluateReorderRules(baseState, rules, onOrderRecords("p-rr"), TENANT, COMPANY);
+    expect(level?.orderQty).toBe("30");
   });
 });
 
@@ -1194,14 +1200,14 @@ describe("Adversarial Hardening Regressions", () => {
     expect(rules[0]?.id).toBe("rr-trim");
 
     // Different tenant gets zero suggestions
-    expect(evaluateReorderRules(activeState, rules, "tenant-other", "company-other")).toHaveLength(0);
+    expect(evaluateReorderRules(activeState, rules, onOrderRecords("p-active"), "tenant-other", "company-other")).toHaveLength(0);
 
     // Deactivated product produces zero suggestions
     const inactiveProdState: InventoryState = {
       ...activeState,
       products: [{ ...activeState.products[0]!, isActive: false }],
     };
-    expect(evaluateReorderRules(inactiveProdState, rules, TENANT, COMPANY)).toHaveLength(0);
+    expect(evaluateReorderRules(inactiveProdState, rules, onOrderRecords("p-active"), TENANT, COMPANY)).toHaveLength(0);
 
     // Deactivated location produces zero suggestions
     const inactiveLocState: InventoryState = {
@@ -1210,6 +1216,86 @@ describe("Adversarial Hardening Regressions", () => {
         l.id === "loc-wh" ? { ...l, isActive: false } : l,
       ),
     };
-    expect(evaluateReorderRules(inactiveLocState, rules, TENANT, COMPANY)).toHaveLength(0);
+    expect(evaluateReorderRules(inactiveLocState, rules, onOrderRecords("p-active"), TENANT, COMPANY)).toHaveLength(0);
+  });
+});
+
+describe("reorder-rules §4: what counts, what is late and how much to order (I-REORD-02)", () => {
+  const q = (n: number | string) => toDecimalString(String(n));
+  const state: InventoryState = {
+    products: registerProduct([], { id: "p", tenantId: TENANT, companyId: COMPANY, sku: "P", name: "Part", uom: "unit", tracking: "none", costingMethod: "fifo", isActive: true }),
+    locations: [{ id: "loc-wh", tenantId: TENANT, companyId: COMPANY, code: "STOCK", name: "Stock", type: "internal", isActive: true }],
+    moves: [],
+    reservations: [],
+    valuationLayers: [],
+  };
+  type Records = Parameters<typeof evaluateReorderRules>[2];
+  type Sale = Records["sales"][number];
+  type Purchase = Records["purchases"][number];
+  const sale = (quantity: number, over: Partial<Sale> = {}): Sale => ({ productId: "p", quantity: q(quantity), deliveredQty: q(0), orderStatus: "confirmed", invoiceVoided: false, ...over });
+  const bought = (quantity: number, over: Partial<Purchase> = {}): Purchase => ({ productId: "p", orderedQty: q(quantity), receivedQty: q(0), orderStatus: "confirmed", orderDate: "2026-04-30", ...over });
+  const level = (min: number, target: number, sales: Sale[], purchases: Purchase[], multiple?: number) => {
+    const rules = registerReorderRule(state, [], { id: "r", tenantId: TENANT, companyId: COMPANY, productId: "p", locationId: "loc-wh", minQty: q(min), maxQty: q(target), ...(multiple === undefined ? {} : { multipleQty: q(multiple) }), isActive: true });
+    return evaluateReorderRules(state, rules, { sales, purchases, locationId: "loc-wh", today: "2026-04-30" }, TENANT, COMPANY)[0]!;
+  };
+
+  it("subtracts what confirmed and invoiced orders still have to deliver, and nothing else", () => {
+    const sales = [
+      sale(5, { deliveredQty: q(2) }),
+      sale(4, { orderStatus: "invoiced" }),
+      sale(100, { orderStatus: "invoiced", invoiceVoided: true }),
+      sale(100, { orderStatus: "draft" }),
+      sale(100, { orderStatus: "sent" }),
+      sale(100, { orderStatus: "cancelled" }),
+    ];
+    expect(level(0, 10, sales, [])).toMatchObject({ toDeliverQty: "7", expectedQty: "-7", state: "low", orderQty: "17" });
+  });
+
+  it("adds what confirmed and partly received purchase orders still owe, and nothing else", () => {
+    const purchases = [
+      bought(10, { receivedQty: q(4), orderStatus: "partially_received" }),
+      bought(3),
+      bought(100, { orderStatus: "rfq" }),
+      bought(100, { orderStatus: "sent" }),
+      bought(100, { orderStatus: "received" }),
+      bought(100, { orderStatus: "billed" }),
+      bought(100, { orderStatus: "cancelled" }),
+    ];
+    expect(level(0, 10, [], purchases)).toMatchObject({ onOrderQty: "9", expectedQty: "9" });
+  });
+
+  it("is low below the minimum, waiting while only the order holds it there, else enough", () => {
+    expect(level(5, 10, [], [bought(4)]).state).toBe("low");
+    expect(level(5, 10, [], [bought(5)]).state).toBe("waiting");
+    expect(level(0, 10, [], []).state).toBe("enough");
+    expect(level(5, 10, [sale(1)], [bought(5)]).state).toBe("low");
+  });
+
+  it("is late from the day after it was due, 30 days after an order that names none", () => {
+    const since = (over: Partial<Purchase>) => level(5, 10, [], [bought(5, over)]).lateSince;
+    expect(since({ expectedDate: "2026-04-30" })).toBeUndefined();
+    expect(since({ expectedDate: "2026-04-29" })).toBe("2026-04-29");
+    // 30 days before today is not yet "more than 30 days ago"; 31 is.
+    expect(since({ orderDate: "2026-03-31" })).toBeUndefined();
+    expect(since({ orderDate: "2026-03-30" })).toBe("2026-04-29");
+    // A date that is kept wins over the age of the order.
+    expect(since({ orderDate: "2026-01-01", expectedDate: "2026-05-02" })).toBeUndefined();
+    expect(level(5, 10, [], [bought(3, { orderDate: "2026-03-01" }), bought(3, { expectedDate: "2026-04-10" })]).lateSince).toBe("2026-03-31");
+  });
+
+  it("orders the smallest multiple that reaches the target", () => {
+    const small = fc.integer({ min: 0, max: 40 });
+    fc.assert(
+      fc.property(small, small, small, small, fc.integer({ min: 1, max: 12 }), (min, extra, sold, coming, multiple) => {
+        const result = level(min, min + extra, sold === 0 ? [] : [sale(sold)], coming === 0 ? [] : [bought(coming)], multiple);
+        if (result.state !== "low") {
+          return result.orderQty === undefined;
+        }
+        const ordered = Number(result.orderQty);
+        const needed = min + extra - (coming - sold);
+        return ordered % multiple === 0 && ordered >= needed && ordered - multiple < needed;
+      }),
+      { numRuns: 500 },
+    );
   });
 });

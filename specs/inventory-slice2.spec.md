@@ -2,6 +2,8 @@
 
 > **Status:** Frozen (Human Gate #1 — 2027-01-01) • **Package:** `modules/inventory` (`@ozeno/inventory`, `AGPLv3`)
 > **Architecture Canon:** [docs/ARCHITECTURE.md](../docs/ARCHITECTURE.md) • **Extends:** [specs/inventory.spec.md](./inventory.spec.md) • **Depends On:** [specs/kernel.spec.md](./kernel.spec.md), [specs/accounting.spec.md](./accounting.spec.md)
+>
+> **Amended by [reorder-rules](./reorder-rules.spec.md)** (2027-01-02): the reorder calculation takes open order lines and subtracts what is sold but not delivered, its expected quantity may be negative, and there is one rule for each product and location (`I-INV2-04`).
 
 ---
 

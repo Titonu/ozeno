@@ -5,6 +5,7 @@ import { computeStockAvailability } from "@ozeno/inventory";
 import { computeSalesOrderTotals, computeWeightedPipeline } from "@ozeno/crm";
 import { listDeliveries, listOpportunities, listSalesOrders, listStageEvents, loadStages } from "@ozeno/crm/pg";
 import { computePurchaseOrderTotals } from "@ozeno/purchase";
+import { readStockLevels } from "@ozeno/pulse/pg";
 import { listMatchedBills, listPurchaseOrders } from "@ozeno/purchase/pg";
 import { loadInventoryState, loadValuationAccounts } from "@ozeno/inventory/pg";
 import { verifyAuditChain } from "@ozeno/kernel";
@@ -106,6 +107,7 @@ export async function readDashboard(db: OzenoDb, ctx: AuthorizedContext): Promis
     const activeInternalLocations = inventory.locations.filter((loc) => loc.type === "internal" && loc.isActive);
     out["inventory"] = can("accounting:read") ? inventory : withoutInventoryCosts(inventory);
     out["deliveries"] = await listDeliveries(db, ctx);
+    out["stockLevels"] = (await readStockLevels(db, ctx, { today: new Date().toISOString().slice(0, 10) })).rows;
     out["inventoryAvailability"] = inventory.products
       .flatMap((product) =>
         activeInternalLocations.map((loc) => ({

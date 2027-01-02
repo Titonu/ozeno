@@ -39,6 +39,8 @@ const NAMED: Readonly<Record<string, keyof Names>> = {
   product_id: "product",
   source_location_id: "location",
   dest_location_id: "location",
+  location_id: "location",
+  preferred_vendor_party_id: "party",
   stage_id: "stage",
   from_stage_id: "stage",
   to_stage_id: "stage",
@@ -67,7 +69,7 @@ const AMOUNTS: ReadonlySet<string> = new Set([
   "functional_total",
 ]);
 
-const NUMBERS: ReadonlySet<string> = new Set(["quantity", "ordered_qty", "received_qty", "billed_qty", "delivered_qty", "remaining_qty", "fx_rate", "booking_rate"]);
+const NUMBERS: ReadonlySet<string> = new Set(["quantity", "ordered_qty", "received_qty", "billed_qty", "delivered_qty", "remaining_qty", "min_qty", "max_qty", "multiple_qty", "fx_rate", "booking_rate"]);
 
 const CODES: ReadonlySet<string> = new Set(["status", "direction", "probability_source", "source_type", "from_category", "to_category", "kind", "type"]);
 
@@ -99,6 +101,11 @@ const FIELD_NAMES: Readonly<Record<string, string>> = {
   billed_qty: "Billed quantity",
   delivered_qty: "Delivered quantity",
   sales_line_no: "Order line",
+  min_qty: "Minimum",
+  max_qty: "Target",
+  multiple_qty: "Order multiple",
+  preferred_vendor_party_id: "Preferred vendor",
+  location_id: "Place",
   remaining_qty: "Remaining quantity",
   amount_currency: "Amount in its currency",
   functional_total: "Total in the company's currency",
@@ -227,6 +234,7 @@ const TABLES: Readonly<Record<string, string>> = {
   purchase_orders: "purchase order",
   purchase_order_lines: "purchase order line",
   purchase_bill_lines: "billed line",
+  reorder_rules: "stock level",
 };
 
 export interface Block {
@@ -255,13 +263,16 @@ export function blocksOf(changes: readonly PreviewChangeDto[]): readonly Block[]
   return blocks;
 }
 
+/** Tables whose id says nothing to a reader; what the proposal is about names the record. */
+const NAMELESS: ReadonlySet<string> = new Set(["reorder_rules"]);
+
 /** Which record a change is about: "New journal entry, new #1", "Purchase order, po-1" or, for a table, "New journal lines, new #1". */
 export function recordName(change: PreviewChangeDto, names: Names, plural = false): string {
   const thing = TABLES[change.table] ?? inWords(change.table).toLowerCase();
   const named = NAMED_TABLES[change.table];
   // A record that does not exist yet has its name among the new values.
   const own = (id: string) => (named === undefined ? undefined : (names[named].get(id) ?? change.fields.find(({ field }) => field === "name" || field === "title")?.after ?? undefined));
-  const ids = Object.entries(plural ? documentKey(change.record) : change.record).flatMap(([field, value]) =>
+  const ids = Object.entries(NAMELESS.has(change.table) ? {} : plural ? documentKey(change.record) : change.record).flatMap(([field, value]) =>
     value === null || (field === "line_no" && change.operation === "insert")
       ? []
       : [(field === "id" ? own(value) : field === "line_id" && change.module === "purchase" ? names.purchaseLine.get(value) : nameOf(field, value, names)) ?? value],

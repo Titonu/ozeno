@@ -78,6 +78,9 @@ beforeAll(async () => {
   }
   await seedDemoWorkspace(test.app, actor(HQ));
   await ok("company.setup", { firstMonth: "2026-01", warehouseCode: "MAIN", warehouseName: "Main" }, OTHER);
+  for (const productId of ["prod-bolt", "prod-sensor"]) {
+    await ok("inventory.reorder_rule.set", { productId, minQty: "1000", targetQty: "2000" });
+  }
   await ok("crm.contact.create", { kind: "person", name: "Theirs" }, OTHER);
 
   // Same names, different cases and other scripts: what ties and sorting get wrong.
@@ -352,6 +355,7 @@ describe("I-MCPS-06: pages", () => {
       "inventory.product.list": await count("ozeno.products WHERE company_id = $1"),
       // Three products in the one place that holds no other. The warehouse around it holds sensors.
       "inventory.stock.list": 4,
+      "inventory.reorder.list": 2,
       "inventory.delivery.list": await count("ozeno.sales_order_lines l JOIN ozeno.sales_orders o ON o.id = l.order_id AND o.company_id = l.company_id WHERE l.company_id = $1 AND product_id IS NOT NULL AND delivered_qty < quantity AND o.status IN ('confirmed', 'invoiced')"),
       "purchase.order.list": await count("ozeno.purchase_orders WHERE company_id = $1"),
       "accounting.invoice.list": await count("ozeno.invoices WHERE company_id = $1"),
@@ -447,6 +451,8 @@ describe("I-MCPS-07: the tools are enough to propose every action", () => {
       ["accounting.account.create", async () => ({ code: "6100", name: "Travel", type: "expense" })],
       ["accounting.account.update", async () => ({ accountId: await account("Travel"), name: "Travel and hotels" })],
       ["inventory.opening_stock.post", async () => ({ productId: await product("Steel hinge"), quantity: "20", unitCostMinor: "500", postingDate: "2026-01-01" })],
+      ["inventory.reorder_rule.set", async () => ({ productId: await product("Steel hinge"), minQty: "5", targetQty: "40" })],
+      ["inventory.reorder_rule.remove", async () => ({ productId: (await find("inventory.reorder.list", { search: "HNG-1" }))["productId"] })],
       ["inventory.stock.write_off", async () => ({ productId: await product("Steel hinge"), quantity: "1", writeOffDate: day.entry, reason: "Bent", sourceLocationId: (await find("inventory.stock.list", { search: "Steel hinge" }, (row) => row["onHand"] === "20"))["placeId"] })],
       ["crm.opportunity.create", async () => ({ partyId: await contact("Nusantara"), title: "Doors", expectedRevenueMinor: "900000", stageId: (await find("crm.stage.list", {}, (row) => row["category"] === "open"))["id"] })],
       ["crm.opportunity.advance", async () => ({ opportunityId: (await find("crm.opportunity.list", { search: "Doors" }))["id"], targetStageId: (await find("crm.stage.list", {}, (row) => row["name"] === "Qualified"))["id"] })],

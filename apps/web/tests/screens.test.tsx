@@ -8,6 +8,8 @@ import { BillForm, EntryPage, InvoicePage, JournalForm } from "../src/screens/Ac
 import { Agents, NewAgent } from "../src/screens/Agents";
 import { Contacts } from "../src/screens/Contacts";
 import { Inventory } from "../src/screens/Inventory";
+import { StockLevels } from "../src/screens/StockLevels";
+import { typedLevel } from "../src/typed";
 import { Login } from "../src/screens/Login";
 import { Members } from "../src/screens/Members";
 import { PurchaseOrderForm, PurchaseOrderPage } from "../src/screens/PurchaseForms";
@@ -578,5 +580,34 @@ describe("buttons (specs/zenui-v2-1.spec.md, section 3)", () => {
   it("only a destructive row action that first asks is a red link", () => {
     expect(html(<Settings {...props} data={full} can={all} />)).toMatch(/<button[^>]*class="oz-act oz-act--stop"[^>]*>Close<\/button>/);
     expect(html(<Members onError={close} onDone={close} />)).not.toContain("oz-act--stop");
+  });
+});
+
+describe("stock levels (I-REORD-11)", () => {
+  const level = { productId: "secret-id", unit: "unit", minQty: "5", maxQty: "20", onHandQty: "2", onOrderQty: "0", toDeliverQty: "0", expectedQty: "2" };
+  const rows = [
+    { ...level, productId: "id-a", sku: "A-1", name: "Enough", state: "enough" as const },
+    { ...level, productId: "id-b", sku: "B-1", name: "Overdue", state: "waiting" as const, lateSince: "2026-04-01" },
+    { ...level, productId: "id-c", sku: "C-1", name: "Short", state: "low" as const, orderQty: "18" },
+  ];
+  const section = (...permissions: string[]) => html(<StockLevels rows={rows} can={only(...permissions)} busy={false} run={() => undefined} onSet={() => undefined} />);
+
+  it("puts low and late first, each with a mark and a word, and shows no id", () => {
+    const shown = section("inventory:write");
+    expect(shown.indexOf("Short")).toBeLessThan(shown.indexOf("Overdue"));
+    expect(shown.indexOf("Overdue")).toBeLessThan(shown.indexOf("Enough"));
+    expect(shown.match(/oz-state--attention/g)).toHaveLength(2);
+    expect(shown).toMatch(/<svg.*>Low</s);
+    expect(shown).toContain("Late since");
+    expect(shown.replaceAll(/<[^>]*>/g, " ")).not.toMatch(/id-[abc]/);
+    expect(shown).toContain("Set stock level");
+  });
+
+  it("offers no change without inventory:write", () => {
+    expect(section("inventory:read")).not.toMatch(/Set stock level|Remove|Edit/);
+  });
+
+  it("reads zero as a level and nothing else odd", () => {
+    expect([typedLevel("0"), typedLevel("1,200.5"), typedLevel("-1"), typedLevel("")]).toEqual(["0", "1200.5", null, null]);
   });
 });

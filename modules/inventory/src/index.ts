@@ -218,16 +218,60 @@ export interface ReorderRule {
   readonly isActive: boolean;
 }
 
-export interface ReplenishmentSuggestion {
+/** A sales line that names a product, with the state of its order. */
+export interface SaleLineToDeliver {
+  readonly productId: string;
+  readonly quantity: DecimalString;
+  readonly deliveredQty: DecimalString;
+  readonly orderStatus: "draft" | "sent" | "confirmed" | "invoiced" | "cancelled";
+  /** The order's invoice was voided, so another order replaces it. */
+  readonly invoiceVoided: boolean;
+}
+
+export interface PurchaseLineToReceive {
+  readonly productId: string;
+  readonly orderedQty: DecimalString;
+  readonly receivedQty: DecimalString;
+  readonly orderStatus: "rfq" | "sent" | "confirmed" | "partially_received" | "received" | "billed" | "cancelled";
+  readonly orderDate: string;
+  readonly expectedDate?: string;
+}
+
+/** What the stock rules are measured against. */
+export interface ReorderRecords {
+  readonly sales: readonly SaleLineToDeliver[];
+  readonly purchases: readonly PurchaseLineToReceive[];
+  /** The default stock location. Orders name no location, so they all count here, as do the rules. */
+  readonly locationId: string;
+  /** Decides only whether a wait is late. */
+  readonly today: string;
+}
+
+/** low: order more. waiting: enough is on order but has not arrived. */
+export type StockLevelState = "low" | "waiting" | "enough";
+
+export interface StockLevel {
   readonly ruleId: string;
   readonly productId: string;
   readonly locationId: string;
-  readonly availableQty: DecimalString;
-  readonly incomingQty: DecimalString;
-  readonly projectedQty: DecimalString;
-  readonly suggestedQty: DecimalString;
-  readonly preferredVendorPartyId?: string;
+  readonly minQty: DecimalString;
+  readonly maxQty: DecimalString;
+  readonly multipleQty?: DecimalString;
+  readonly onHandQty: DecimalString;
+  readonly reservedQty: DecimalString;
+  readonly onOrderQty: DecimalString;
+  readonly toDeliverQty: DecimalString;
+  /** On hand, less reserved and to deliver, plus on order. Can be below zero. */
+  readonly expectedQty: DecimalString;
+  readonly state: StockLevelState;
+  /** Since when a waiting product has been late. */
+  readonly lateSince?: string;
+  /** Only when low. */
+  readonly orderQty?: DecimalString;
 }
+
+/** An order without an expected date is late after this many days. */
+export const LATE_AFTER_DAYS = 30;
 
 export interface InventoryState {
   readonly products: readonly Product[];
@@ -1984,106 +2028,93 @@ export function registerReorderRule(
   return Object.freeze([...rules, frozenRule]);
 }
 
+/** What is left of the open lines, and since when one of them has been late. */
+function onOrder(records: ReorderRecords, productId: string): { readonly qty: Decimal; readonly lateSince: string | undefined } {
+  let qty = new HighPrecisionDecimal(0);
+  let lateSince: string | undefined;
+  for (const line of records.purchases) {
+    if (line.productId !== productId || (line.orderStatus !== "confirmed" && line.orderStatus !== "partially_received")) {
+      continue;
+    }
+    const left = new HighPrecisionDecimal(line.orderedQty).minus(line.receivedQty);
+    if (left.lte(0)) {
+      continue;
+    }
+    qty = qty.plus(left);
+    // The day it was due: the expected date, or 30 days after an order that names none.
+    const due = line.expectedDate ?? new Date(Date.parse(line.orderDate) + LATE_AFTER_DAYS * 86_400_000).toISOString().slice(0, 10);
+    if (due < records.today && (lateSince === undefined || due < lateSince)) {
+      lateSince = due;
+    }
+  }
+  return { qty, lateSince };
+}
+
+function toDeliver(records: ReorderRecords, productId: string): Decimal {
+  let qty = new HighPrecisionDecimal(0);
+  for (const line of records.sales) {
+    if (line.productId === productId && (line.orderStatus === "confirmed" || line.orderStatus === "invoiced") && !line.invoiceVoided) {
+      qty = qty.plus(new HighPrecisionDecimal(line.quantity).minus(line.deliveredQty));
+    }
+  }
+  return qty;
+}
+
+/** Where every active rule of an active product stands (specs/reorder-rules.spec.md §4). */
 export function evaluateReorderRules(
   state: InventoryState,
   rules: readonly ReorderRule[],
+  records: ReorderRecords,
   tenantId: string,
   companyId: string,
-  incomingQtyByKey?: Readonly<Record<string, DecimalString>>,
-): readonly ReplenishmentSuggestion[] {
+): readonly StockLevel[] {
   if (tenantId.trim().length === 0 || companyId.trim().length === 0) {
     throw new ReorderRuleError("tenantId and companyId must be non-empty");
   }
-
-  const suggestions: ReplenishmentSuggestion[] = [];
+  const levels: StockLevel[] = [];
   for (const rule of rules) {
-    if (
-      !rule.isActive ||
-      rule.tenantId !== tenantId ||
-      rule.companyId !== companyId
-    ) {
+    if (!rule.isActive || rule.tenantId !== tenantId || rule.companyId !== companyId || rule.locationId !== records.locationId) {
       continue;
     }
-
-    const product = state.products.find(
-      (p) =>
-        p.tenantId === tenantId &&
-        p.companyId === companyId &&
-        p.id === rule.productId,
-    );
-    if (!product || !product.isActive) {
+    const product = state.products.find((p) => p.tenantId === tenantId && p.companyId === companyId && p.id === rule.productId);
+    const location = state.locations.find((l) => l.tenantId === tenantId && l.companyId === companyId && l.id === rule.locationId);
+    if (!product || !product.isActive || !location || !location.isActive || location.type !== "internal") {
       continue;
     }
+    const stock = computeStockAvailability(state.moves, state.reservations, tenantId, companyId, rule.productId, rule.locationId);
+    const ordered = onOrder(records, rule.productId);
+    const sold = toDeliver(records, rule.productId);
+    const held = new HighPrecisionDecimal(stock.available).minus(sold);
+    const expected = held.plus(ordered.qty);
+    const min = parseNonNegativeQuantity(rule.minQty, "minQty", ReorderRuleError);
+    const max = parseNonNegativeQuantity(rule.maxQty, "maxQty", ReorderRuleError);
+    const level: StockLevelState = expected.lt(min) ? "low" : held.lt(min) ? "waiting" : "enough";
 
-    const location = state.locations.find(
-      (l) =>
-        l.tenantId === tenantId &&
-        l.companyId === companyId &&
-        l.id === rule.locationId,
-    );
-    if (!location || !location.isActive || location.type !== "internal") {
-      continue;
-    }
-
-    const avail = computeStockAvailability(
-      state.moves,
-      state.reservations,
-      tenantId,
-      companyId,
-      rule.productId,
-      rule.locationId,
-    );
-    const availableDec = new HighPrecisionDecimal(avail.available);
-    const key = `${rule.productId}::${rule.locationId}`;
-    const rawIncoming =
-      incomingQtyByKey !== undefined &&
-      Object.prototype.hasOwnProperty.call(incomingQtyByKey, key)
-        ? incomingQtyByKey[key]
-        : undefined;
-    const incomingDec =
-      rawIncoming !== undefined
-        ? parseNonNegativeQuantity(rawIncoming, "incomingQty", ReorderRuleError)
-        : new HighPrecisionDecimal(0);
-    const projectedDec = availableDec.plus(incomingDec);
-    const minDec = parseNonNegativeQuantity(rule.minQty, "minQty", ReorderRuleError);
-    const maxDec = parseNonNegativeQuantity(rule.maxQty, "maxQty", ReorderRuleError);
-    if (maxDec.lt(minDec)) {
-      throw new ReorderRuleError(
-        `maxQty (${rule.maxQty}) must be greater than or equal to minQty (${rule.minQty})`,
-      );
-    }
-
-    if (projectedDec.gte(minDec)) {
-      continue;
-    }
-
-    const shortfallDec = maxDec.minus(projectedDec);
-    let suggestedDec = shortfallDec;
+    let orderQty = max.minus(expected);
     if (rule.multipleQty !== undefined) {
-      const multDec = parsePositiveQuantity(rule.multipleQty, "multipleQty", ReorderRuleError);
-      suggestedDec = shortfallDec.div(multDec).ceil().mul(multDec);
+      const multiple = parsePositiveQuantity(rule.multipleQty, "multipleQty", ReorderRuleError);
+      orderQty = orderQty.div(multiple).ceil().mul(multiple);
     }
-    if (suggestedDec.lte(0)) {
-      continue;
-    }
-
-    suggestions.push(
+    levels.push(
       Object.freeze({
         ruleId: rule.id,
         productId: rule.productId,
         locationId: rule.locationId,
-        availableQty: formatDecimalString(availableDec),
-        incomingQty: formatDecimalString(incomingDec),
-        projectedQty: formatDecimalString(projectedDec),
-        suggestedQty: formatDecimalString(suggestedDec),
-        ...(rule.preferredVendorPartyId !== undefined
-          ? { preferredVendorPartyId: rule.preferredVendorPartyId }
-          : {}),
+        minQty: formatDecimalString(min),
+        maxQty: formatDecimalString(max),
+        ...(rule.multipleQty === undefined ? {} : { multipleQty: rule.multipleQty }),
+        onHandQty: stock.onHand,
+        reservedQty: stock.reserved,
+        onOrderQty: formatDecimalString(ordered.qty),
+        toDeliverQty: formatDecimalString(sold),
+        expectedQty: formatDecimalString(expected),
+        state: level,
+        ...(level === "waiting" && ordered.lateSince !== undefined ? { lateSince: ordered.lateSince } : {}),
+        ...(level === "low" ? { orderQty: formatDecimalString(orderQty) } : {}),
       }),
     );
   }
-
-  return Object.freeze(suggestions);
+  return Object.freeze(levels);
 }
 
 /* -------------------------------------------------------------------------- */

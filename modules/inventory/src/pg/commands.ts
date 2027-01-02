@@ -28,6 +28,8 @@ import { FunctionalCurrencyOnlyError, SubledgerError } from "./errors.js";
 import {
   canonicalQuantity,
   loadInventoryState,
+  findDefaultLocation,
+  loadedRule,
   loadProduct,
   loadValuationAccounts,
   requireValuationAccounts,
@@ -533,52 +535,62 @@ export async function releaseReservationCommand(db: OzenoDb, ctx: Actor, reserva
   return released;
 }
 
-export async function saveReorderRule(
+/**
+ * One rule per product, at the default stock location (specs/reorder-rules.spec.md §2, §3). It creates
+ * the rule, changes it or brings a removed one back. The product and location of a rule never change.
+ */
+export async function setReorderRule(
   db: OzenoDb,
   ctx: Actor,
-  input: {
-    readonly id?: string;
-    readonly productId: string;
-    readonly locationId: string;
-    readonly minQty: string;
-    readonly maxQty: string;
-    readonly multipleQty?: string;
-    readonly preferredVendorPartyId?: string;
-    readonly isActive?: boolean;
-  },
+  input: { readonly productId: string; readonly minQty: string; readonly targetQty: string; readonly multipleQty?: string | undefined },
 ): Promise<ReorderRule> {
-  const state = await loadInventoryState(db, ctx);
-  const existing = await db
-    .select()
-    .from(reorderRules)
-    .where(and(scoped(reorderRules, ctx), eq(reorderRules.id, input.id ?? "")));
+  const { locationId, existing } = await findReorderRule(db, ctx, input.productId);
   const rule: ReorderRule = {
-    id: input.id ?? randomUUID(),
+    id: existing?.id ?? randomUUID(),
     tenantId: ctx.tenantId,
     companyId: ctx.companyId,
     productId: input.productId,
-    locationId: input.locationId,
+    locationId,
     minQty: toDecimalString(canonicalQuantity(input.minQty)),
-    maxQty: toDecimalString(canonicalQuantity(input.maxQty)),
+    maxQty: toDecimalString(canonicalQuantity(input.targetQty)),
     ...(input.multipleQty === undefined ? {} : { multipleQty: toDecimalString(canonicalQuantity(input.multipleQty)) }),
-    ...(input.preferredVendorPartyId === undefined ? {} : { preferredVendorPartyId: input.preferredVendorPartyId }),
-    isActive: input.isActive ?? true,
+    isActive: true,
   };
-  registerReorderRule(state, [], rule);
-  const values = {
-    productId: rule.productId,
-    locationId: rule.locationId,
-    minQty: canonicalQuantity(rule.minQty),
-    maxQty: canonicalQuantity(rule.maxQty),
-    multipleQty: rule.multipleQty === undefined ? null : canonicalQuantity(rule.multipleQty),
-    preferredVendorPartyId: rule.preferredVendorPartyId ?? null,
-    isActive: rule.isActive,
-  };
-  if (existing.length === 0) {
-    await db.insert(reorderRules).values({ tenantId: ctx.tenantId, companyId: ctx.companyId, id: rule.id, ...values });
+  registerReorderRule(await loadInventoryState(db, ctx, { productId: input.productId, moveId: "" }), [], rule);
+  const levels = { minQty: rule.minQty, maxQty: rule.maxQty, multipleQty: rule.multipleQty ?? null, isActive: true };
+  if (existing === undefined) {
+    await db.insert(reorderRules).values({ tenantId: ctx.tenantId, companyId: ctx.companyId, id: rule.id, productId: rule.productId, locationId, preferredVendorPartyId: null, ...levels });
   } else {
-    await db.update(reorderRules).set(values).where(and(scoped(reorderRules, ctx), eq(reorderRules.id, rule.id)));
+    await db.update(reorderRules).set(levels).where(and(scoped(reorderRules, ctx), eq(reorderRules.id, rule.id)));
   }
-  await appendAuditRow(db, ctx, { entity: "reorder_rule", recordId: rule.id, action: "save", payload: {} });
+  await appendAuditRow(db, ctx, {
+    entity: "reorder_rule",
+    recordId: rule.id,
+    action: "set",
+    payload: { productId: rule.productId, locationId, minQty: rule.minQty, targetQty: rule.maxQty, ...(rule.multipleQty === undefined ? {} : { multipleQty: rule.multipleQty }) },
+  });
   return rule;
+}
+
+/** The row is kept, switched off. */
+export async function removeReorderRule(db: OzenoDb, ctx: Actor, productId: string): Promise<ReorderRule> {
+  const { existing } = await findReorderRule(db, ctx, productId);
+  if (existing === undefined || !existing.isActive) {
+    throw new RecordNotFoundError("This product has no stock level to remove");
+  }
+  await db.update(reorderRules).set({ isActive: false }).where(and(scoped(reorderRules, ctx), eq(reorderRules.id, existing.id)));
+  await appendAuditRow(db, ctx, { entity: "reorder_rule", recordId: existing.id, action: "remove", payload: { productId } });
+  return loadedRule({ ...existing, isActive: false }, ctx);
+}
+
+async function findReorderRule(db: OzenoDb, ctx: Scope, productId: string) {
+  const locationId = await findDefaultLocation(db, ctx, "internal");
+  if (locationId === undefined) {
+    throw new SubledgerError("No active internal location is configured");
+  }
+  const [existing] = await db
+    .select()
+    .from(reorderRules)
+    .where(and(scoped(reorderRules, ctx), eq(reorderRules.productId, productId), eq(reorderRules.locationId, locationId)));
+  return { locationId, existing };
 }
