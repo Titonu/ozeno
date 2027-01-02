@@ -22,6 +22,7 @@
 | Background queues (`PgBoss` / `DBOS`) | Planned |
 | `pgvector`, `tsvector` search | Planned |
 | AI proposals: agent tokens, recorded previews, approval by re-running | Built (`0007_proposals.sql`, `packages/kernel/src/db/proposals.ts`, `apps/web/src/screens/Approvals.tsx`) |
+| Notifications on a person's devices when a proposal waits (Web Push) | Built (`0021_push_subscriptions.sql`, `apps/server/src/push/`, `apps/web/public/sw.js`, `specs/phone.spec.md`). Sent once, without retries |
 | Autopilot governance, SSO, two-factor, email delivery | Planned |
 | Drizzle-generated migrations | Not used: migrations are hand-written SQL; Drizzle is the query layer |
 
@@ -97,6 +98,7 @@ ozeno/
 - **Application login** (`DATABASE_URL`, role `ozeno_app`): not a superuser and not `BYPASSRLS`. The server refuses to start otherwise. It can read and write through the command layer only. Password digests and sessions are reached only through `SECURITY DEFINER` functions in the `ozeno_auth` schema. The ledger tables reject updates and deletes even for the owner, by trigger.
 - **Sessions:** random 256-bit token, only its SHA-256 stored; idle expiry 12 hours, absolute 7 days; logout and password change revoke.
 - **Headers and hosts** (`specs/assurance.spec.md` section 5): every answer carries a content policy that allows only the app's own files, and no API answer may be cached. The web build keeps small files as files, because the policy refuses fonts built in as `data:` addresses. With `OZENO_PUBLIC_ORIGIN` set, the server answers only that host name, those in `OZENO_ALLOWED_HOSTS` and loopback names.
+- **Notifications** (`specs/phone.spec.md` section 6): after an agent's proposal is saved, the server process tells the people who may approve it through the push services of their browsers. It is built on `node:crypto` and `fetch`, sends once from memory, and is the only place where the server calls another server.
 - **Checking the audit log:** `admin verify-audit` checks every company's chain on the owner login, each inside its own scope, and compares it with the heads that `admin audit-head` printed earlier. `ozeno_auth.company_list` says which companies exist, because row-level security hides them from an owner who is no superuser.
 - **Permissions:** every command and read declares the permissions it needs and is refused without them before any database work. Composite actions need every step's permission. A read gives only what the role may read, and no role gets a field or a name from one read that it may not get from another.
 - **Composite actions** run every write of one user action in one serializable transaction. A failure rolls back all of it.

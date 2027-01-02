@@ -4,6 +4,8 @@ import { createOzenoApp } from "./app.js";
 import { HostSettingError, parseAllowedHosts, parsePublicOrigin } from "./hosts.js";
 import { httpServer } from "./listen.js";
 import { bypassesRowSecurity, openPool } from "./pool.js";
+import { createNotifier } from "./push/notifier.js";
+import { pushContact, PushSettingError } from "./push/settings.js";
 import { DemoSecretError, parseDemoSecret } from "./site/sandbox.js";
 
 function parsePort(raw: string | undefined): number {
@@ -81,10 +83,22 @@ async function bootstrap(): Promise<void> {
     console.log("Demo mode is on: password sign-in, invitations and reset links are refused, and each visitor gets a demo company of their own");
   }
 
+  let contact: string | undefined;
+  try {
+    contact = pushContact(env["OZENO_PUSH"], env["OZENO_PUSH_CONTACT"], publicOrigin);
+  } catch (error) {
+    await pool.end();
+    fail(error instanceof PushSettingError ? error.message : "OZENO_PUSH or OZENO_PUSH_CONTACT could not be read");
+  }
+  // Nobody can sign in to the demo site again tomorrow, so there is nobody to tell.
+  const notifier = contact === undefined || demoSecret !== undefined ? undefined : createNotifier({ pool, contact, log: console.error });
+  console.log(notifier === undefined ? "Notifications are off" : "Notifications are on: proposals are announced through the push services of people's browsers");
+
   const { app } = createOzenoApp({
     pool,
     secureCookies,
     trustedProxies: proxies,
+    ...(notifier === undefined ? {} : { notifier }),
     ...(demoSecret === undefined ? {} : { demo: { secret: demoSecret, trustedProxies: proxies } }),
     ...(staticDir && staticDir.length > 0 ? { staticDir } : {}),
     ...(allowCorsOrigin !== undefined ? { allowCorsOrigin } : {}),

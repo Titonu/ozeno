@@ -15,9 +15,9 @@ import {
   type Tool,
 } from "@modelcontextprotocol/server";
 import { z } from "zod";
-import { authorizedRead, PERMISSIONS, TooManyProposalsError, type Action, type AuthorizedContext, type ProposalDetail } from "@ozeno/kernel/db";
+import { authorizedRead, PERMISSIONS, TooManyProposalsError, type Action, type AuthorizedContext, type ProposalDetail, type ProposalEngine, type SubmitRequest } from "@ozeno/kernel/db";
 import { proposalEngine } from "./actions.js";
-import type { AgentIdentity } from "./agents.js";
+import type { KnownAgent } from "./agents.js";
 import type { McpAround } from "./site/routes.js";
 import { idOf } from "./inputs.js";
 import { READS, type ReadTool } from "./reads.js";
@@ -75,7 +75,8 @@ interface McpTool {
 
 interface Caller {
   readonly pool: Pool;
-  readonly agent: AgentIdentity;
+  readonly agent: KnownAgent;
+  readonly submit: SubmitProposal;
 }
 
 const STAGED = "Nothing is saved yet. A person has to approve it in Ozeno, under Approvals.";
@@ -96,8 +97,8 @@ function proposeTool(action: Action): McpTool {
       inputSchema: compact({ ...outer, properties: { ...outer.properties, input } }),
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     },
-    async run({ pool, agent }, args) {
-      const { proposal } = await proposalEngine.submit(pool, agent.context, agent.name, { action: action.name, ...envelope.parse(args) });
+    async run({ agent, submit }, args) {
+      const { proposal } = await submit(agent, { action: action.name, ...envelope.parse(args) });
       return staged(proposal);
     },
   };
@@ -176,8 +177,12 @@ function permissionsOfTool(ctx: AuthorizedContext, name: string): readonly strin
   return READS.find((read) => read.name === name)?.permissions ?? proposalEngine.actionsFor(everything).find((action) => action.name === name)?.permissions;
 }
 
+/** Saves an agent's proposal and tells the people who can decide it. */
+export type SubmitProposal = (agent: KnownAgent, request: SubmitRequest) => ReturnType<ProposalEngine["submit"]>;
+
 export interface McpOptions {
   readonly pool: Pool;
+  readonly submit: SubmitProposal;
   /** The words for an error, as people get them. It also logs what an operator should see. */
   readonly explain: (error: unknown, tool: string) => Promise<string>;
   /** Records that the agent called a tool it may not use. */
@@ -214,7 +219,7 @@ async function limited<T>(pool: Pool, agentId: string, work: () => Promise<T>): 
 }
 
 /** Answers one MCP request from an agent, in one JSON body. There is no session: each request stands alone. */
-export async function answerMcp(request: Request, agent: AgentIdentity, { pool, explain, refused, assertText, around }: McpOptions): Promise<Response> {
+export async function answerMcp(request: Request, agent: KnownAgent, { pool, submit, explain, refused, assertText, around }: McpOptions): Promise<Response> {
   if (request.method !== "POST") {
     return Response.json({ error: "Only POST is served here" }, { status: 405, headers: { allow: "POST" } });
   }
@@ -243,7 +248,7 @@ export async function answerMcp(request: Request, agent: AgentIdentity, { pool, 
           limited(pool, agent.context.actorId, async () => {
             const args = params.arguments ?? {};
             assertText(args);
-            return answer(JSON.stringify(await tool.run({ pool, agent }, args)));
+            return answer(JSON.stringify(await tool.run({ pool, agent, submit }, args)));
           });
         return await (around === undefined ? call() : around(agent, tool.definition.annotations?.readOnlyHint === true, call));
       } catch (error) {

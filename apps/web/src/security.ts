@@ -39,6 +39,9 @@ const EVENTS: Readonly<Record<string, string>> = {
   invite_revoked: "Invitation withdrawn",
   "member_role:removed": "Removed from the company",
   company_created: "Company created",
+  push_on: "Notifications turned on for a device",
+  push_off: "Notifications turned off for a device",
+  push_taken_over: "Notifications ended: somebody else signed in on the device",
   agent_created: "Agent created",
   agent_revoked: "Agent revoked",
 };

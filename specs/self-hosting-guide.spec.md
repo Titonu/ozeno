@@ -5,6 +5,7 @@
 >
 > **Amended by [demo-company](./demo-company.spec.md)** (2027-01-02): "Try it with demo data" uses `admin create-demo`, which replaces the `seed` command.
 > **Amended by [assurance](./assurance.spec.md) section 6** (2027-01-02): `OZENO_TRUSTED_PROXIES`, set to `1` beside the Caddy example.
+> **Amended by [phone](./phone.spec.md) sections 6 and 9** (2027-01-02): the section "Notifications", with `admin reset-push`, which the smoke test runs.
 
 ## 1. Problem
 
@@ -63,6 +64,7 @@ The page has these sections, in this order.
 | Invite people | Owners invite members with one-time links that they send themselves. There is no email delivery. The five roles, one line each. |
 | Put it behind HTTPS | Why: session cookies are `Secure`, and browsers keep them only over HTTPS. Set `OZENO_PUBLIC_ORIGIN` to the public address, which has no default and after which other host names are refused, `OZENO_ALLOWED_HOSTS` for further names, and `OZENO_TRUSTED_PROXIES` to `1` so that sign-in limits count each visitor and not the proxy. Run a reverse proxy on the host that forwards to port `4000`. The guide names what the proxy must do, and gives one worked example: Caddy installed on the host, with its full config. Caddy is not added to the compose file. |
 | Plain HTTP on your own machine | `OZENO_INSECURE_COOKIES=true`, that Safari needs it even on `localhost`, and never to use it on a network. |
+| Notifications | That they need HTTPS and a contact, what leaves the server and to whom, how to switch them off, and `admin reset-push` for a key that may have leaked. |
 | Update | Pull, then `docker compose up -d --build`. Migrations run before the API starts. Back up first. |
 | Back up and restore | `pg_dump` from the `postgres` container to a file on the host, and how to restore it into an install whose database is empty. That the ledger and audit log live only in the `ozeno_pg17_data` volume. Only a restore that the smoke test proves is written down. `audit-head` is kept with each backup, and `verify-audit` compares the log with it after a restore. |
 | Reset a password | `admin reset-password`, and the reset link an owner can create from the Members panel. |

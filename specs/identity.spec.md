@@ -4,6 +4,7 @@
 > **Amended by [record-page](./record-page.spec.md) section 4 (signed off by the founder with its freeze):** `ozeno_auth.member_emails(token_hash, tenant, company, user_ids)` returns the email of each given user who is a member of the company now, to a session that is itself a member of it. It gives nobody the list of members, which stays with the owner. The roles and their permissions do not change.
 > **Amended by [demo-site](./demo-site.spec.md) sections 5, 6 and 13 (signed off by the founder with its freeze):** the table `ozeno_auth.demo_sandboxes` behind four functions, and in `I-AUTH-01` the words "and, in demo mode, `demo` and `demo/start`". No existing function changes.
 > **Amended by [assurance](./assurance.spec.md) sections 6, 7 and 11 (signed off by the founder with its freeze):** the lockout becomes a growing wait, sign-in is limited per address, a session ends after five wrong current passwords, `auth_events` gains fields and refuses changes, and a member sees resets of their password that they did not make.
+> **Amended by [phone](./phone.spec.md) sections 6 and 9 (signed off by the founder with its freeze):** the tables `ozeno_auth.push_subscriptions` and `push_keys` behind eight functions, as the delivery notes in its section 11 describe them. `change_password`, which also takes an endpoint to keep, `redeem_password_reset`, the command-line reset and the end of a membership also remove a person's subscriptions. No role or permission changes.
 > **Depends On:** [foundation](./foundation.spec.md)
 
 ## 1. Problem

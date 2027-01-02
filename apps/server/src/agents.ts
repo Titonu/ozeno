@@ -32,6 +32,11 @@ export interface AgentIdentity {
   readonly context: AuthorizedContext;
 }
 
+/** An agent let in by its token, with what the database knows the token by. */
+export interface KnownAgent extends AgentIdentity {
+  readonly tokenHash: Buffer;
+}
+
 export interface AgentRow {
   readonly id: string;
   readonly name: string;
@@ -100,7 +105,7 @@ export async function revokeAgent(pool: Pool, sessionToken: string, scope: Scope
  * The agent behind a token, or undefined when it is unknown, revoked or expired, or its creator has left
  * the company. Its permissions are its own list limited to what its creator may do at this moment.
  */
-export async function agentByToken(pool: Pool, token: string): Promise<AgentIdentity | undefined> {
+export async function agentByToken(pool: Pool, token: string): Promise<KnownAgent | undefined> {
   const hash = token.startsWith(TOKEN_PREFIX) ? tokenHash(token.slice(TOKEN_PREFIX.length)) : undefined;
   if (hash === undefined) {
     return undefined;
@@ -117,6 +122,7 @@ export async function agentByToken(pool: Pool, token: string): Promise<AgentIden
   const granted = new Set(row.permissions);
   return {
     name: row.name,
+    tokenHash: hash,
     context: {
       tenantId: row.tenant_id,
       companyId: row.company_id,

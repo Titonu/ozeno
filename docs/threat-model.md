@@ -14,6 +14,7 @@ What Ozeno protects, who may attack it, and which controls answer. The ids lead 
 - **Browser or agent to server.** Nothing a caller sends is trusted: role, company and permissions are looked up for every request.
 - **Server to database.** The server uses a login that row-level security binds. If the server's code forgets a filter, the database still applies it.
 - **Agent to ledger.** An agent's work runs, is recorded and is undone. Only a person's approval commits it.
+- **Server to push service.** A notification leaves for the service of the person's browser. Its address came from a member's browser, and its answer is not trusted.
 - **Record to agent.** A contact name or memo may have been written by an outsider. An agent reads it as text, and a model may take it for an instruction.
 
 ## Who may attack
@@ -29,6 +30,7 @@ What Ozeno protects, who may attack it, and which controls answer. The ids lead 
 
 - Changes a header, an id or a page cursor to reach another company: TEN-01, TEN-02, AGT-04.
 - Uses up the server so that others wait: OPS-01.
+- Takes over a shared phone or tablet on which somebody else was told about proposals: IDN-20.
 
 ### A member who goes beyond their role
 
@@ -36,6 +38,8 @@ What Ozeno protects, who may attack it, and which controls answer. The ids lead 
 - Posts an entry that does not balance, changes a posted one, or pays twice: LED-01, LED-02.
 - An owner takes over a member's account with a reset link: IDN-11 shows it to the member afterwards. Nothing prevents it yet: IDN-19.
 - Approves the work of an agent they created themselves: ACC-04, ACC-05.
+- Adds a device with an address inside the operator's network, so that the server calls it: WEB-05.
+- Keeps being told after leaving the company, or through a stolen session: IDN-20.
 
 ### An agent, or whoever holds its token
 
@@ -43,6 +47,7 @@ What Ozeno protects, who may attack it, and which controls answer. The ids lead 
 - Goes beyond its creator, or works on after it should have stopped: AGT-03, AGT-07.
 - Reads far more than its task needs: AGT-04, AGT-06, AGT-08.
 - Hides a large amount behind a harmless reason: AGT-09.
+- Puts words of its own on a person's lock screen, or sends many notifications: WEB-06, IDN-20.
 
 ### Text planted in a record
 
@@ -52,6 +57,11 @@ What Ozeno protects, who may attack it, and which controls answer. The ids lead 
 
 - Rewrites the ledger or the log with the owner login, which can switch off the triggers behind LED-01: LOG-02 makes it visible only against a copy kept elsewhere, LOG-03.
 - Reads everything. Ozeno does not protect a company from the person who runs its server: TEN-04, LOG-05, OPS-02.
+- Sends false notifications with the key from a backup: IDN-22.
+
+### A push service
+
+- Reads or changes a notification, answers badly, or never answers: WEB-06, OPS-05. It always learns the server's address, the contact, the time and the size.
 
 ### Whoever supplies code
 

@@ -65,6 +65,7 @@ export interface CallOptions {
   readonly company?: string | undefined;
   readonly origin?: string | null | undefined;
   readonly contentType?: string | null | undefined;
+  readonly userAgent?: string | undefined;
 }
 
 export async function call(app: AppHandle, path: string, options: CallOptions = {}): Promise<Response> {
@@ -72,6 +73,9 @@ export async function call(app: AppHandle, path: string, options: CallOptions = 
   const headers: Record<string, string> = {};
   if (options.cookie !== undefined) {
     headers["cookie"] = options.cookie;
+  }
+  if (options.userAgent !== undefined) {
+    headers["user-agent"] = options.userAgent;
   }
   if (options.tenant !== undefined) {
     headers["x-tenant-id"] = options.tenant;

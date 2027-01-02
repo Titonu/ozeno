@@ -12,6 +12,8 @@ import { createTestDatabase, disposeTestDatabase, type TestDatabase } from "@oze
 import { createOzenoApp } from "../../src/app.js";
 import { httpServer } from "../../src/listen.js";
 import { findChrome, openChrome, type Page } from "./chrome.js";
+import { createNotifier } from "../../src/push/notifier.js";
+import { newDevice } from "../push-device.js";
 import { createUser, grant, provisionCompany } from "./fixtures.js";
 import { DEMO_COMPANY_ID, DEMO_TENANT_ID, seedDemoWorkspace } from "./seed-fixture.js";
 
@@ -55,7 +57,8 @@ beforeAll(async () => {
   await provisionCompany(test, DEMO_TENANT_ID, DEMO_COMPANY_ID, "Ozeno HQ");
   await seedDemoWorkspace(test.app, ctx);
   await grant(test, await createUser(test, "owner@hq.test", PASSWORD), DEMO_TENANT_ID, DEMO_COMPANY_ID, "owner");
-  const { app } = createOzenoApp({ pool: test.app, staticDir, secureCookies: false, publicOrigin: PUBLIC, log: () => undefined });
+  const notifier = createNotifier({ pool: test.app, contact: "mailto:admin@example.com", log: () => undefined, fetch: () => Promise.reject(new Error("Nothing is sent here")) });
+  const { app } = createOzenoApp({ pool: test.app, notifier, staticDir, secureCookies: false, publicOrigin: PUBLIC, log: () => undefined });
   await new Promise<void>((resolve) => {
     server = httpServer(app.fetch, PUBLIC).listen(0, "127.0.0.1", () => resolve());
   });
@@ -116,6 +119,8 @@ describe("I-ASR-03: the built web app under the content policy", () => {
       }
       // Every font is a file of our own, and each one loads.
       const fonts = await page.run<string[]>(`Promise.all([...document.fonts].map((font) => font.load().then(() => "loaded", () => font.family + " refused")))`);
+      // The worker for notifications starts under the same policy (specs/phone.spec.md §6).
+      expect(await page.run<string>(`navigator.serviceWorker.register("/sw.js").then(() => navigator.serviceWorker.ready).then(({ active }) => new URL(active.scriptURL).pathname)`)).toBe("/sw.js");
       expect(fonts.length).toBeGreaterThan(2);
       expect(new Set(fonts)).toEqual(new Set(["loaded"]));
       expect(await violations()).toEqual([]);
@@ -136,6 +141,73 @@ describe("I-ASR-03: the built web app under the content policy", () => {
       }`);
       await expect.poll(async () => (await violations()).map((one) => one.split(" ")[0]).sort(), { timeout: 5_000 }).toEqual(["img-src", "script-src-elem", "style-src-elem"]);
       expect(await page.run<boolean>("window.ranInline === undefined")).toBe(true);
+    } finally {
+      await page.close();
+    }
+  }, 120_000);
+});
+
+/**
+ * A headless Chrome has no push service, so the page gets a stand-in for it that lasts over a reload, as the real
+ * one does. The screens, the routes and the rows are real.
+ */
+const PUSH_SERVICE = (endpoint: string, p256dh: string, auth: string) => `{
+  const bytes = (text) => Uint8Array.from(atob(text.replaceAll("-", "+").replaceAll("_", "/")), (one) => one.charCodeAt(0)).buffer;
+  const held = () => {
+    const key = localStorage.getItem("test-held");
+    return key === null ? null : {
+      endpoint: ${JSON.stringify(endpoint)},
+      options: { applicationServerKey: bytes(key) },
+      getKey: (name) => bytes(name === "auth" ? ${JSON.stringify(auth)} : ${JSON.stringify(p256dh)}),
+      unsubscribe: async () => { localStorage.removeItem("test-held"); return true; },
+    };
+  };
+  Notification.requestPermission = async () => "granted";
+  Object.defineProperty(Notification, "permission", { get: () => "granted" });
+  PushManager.prototype.getSubscription = async () => held();
+  PushManager.prototype.subscribe = async ({ applicationServerKey }) => { localStorage.setItem("test-held", applicationServerKey); return held(); };
+}`;
+
+describe("I-PHONE-09: notifications in the built app", () => {
+  it("turns them on, confirms the device on opening, follows a tap, and ends them on signing out", async (context) => {
+    if (chrome === undefined) {
+      return context.skip("No Chrome on this machine. CI has one");
+    }
+    const { body } = newDevice();
+    const page = await openChrome(chrome);
+    const until = (look: () => Promise<boolean>, what: string) => expect.poll(look, { timeout: 15_000, interval: 50, message: what }).toBe(true);
+    const press = async (name: string) => {
+      await until(() => page.call(IN_MENU, name), `the button ${name}`);
+      await page.call(OPEN_PAGE, name);
+    };
+    /** How long ago each of the device's rows was confirmed, in days. */
+    const rows = async () =>
+      (await test.owner.query<{ days: number }>("SELECT extract(day FROM now() - confirmed_at)::int AS days FROM ozeno_auth.push_subscriptions WHERE endpoint = $1", [body.endpoint])).rows.map(({ days }) => days);
+    try {
+      await page.before(PUSH_SERVICE(body.endpoint, body.p256dh, body.auth));
+      await page.open(base);
+      await until(() => page.run(`document.querySelector('input[type="email"]') !== null`), "the sign-in page");
+      await page.call(SIGN_IN, "owner@hq.test", PASSWORD);
+      await page.run(`document.querySelector('form button[type="submit"]').click()`);
+      await press("Approvals");
+      await press("Turn on");
+      await until(async () => (await rows()).length === 1, "the device's row");
+
+      await test.owner.query("UPDATE ozeno_auth.push_subscriptions SET confirmed_at = now() - interval '20 days' WHERE endpoint = $1", [body.endpoint]);
+      await page.open(base);
+      await until(async () => (await rows())[0] === 0, "the device confirmed on opening");
+
+      // What the service worker says to an open window. This proposal is not there, and the page says so.
+      const address = `#proposal=${DEMO_TENANT_ID}/${DEMO_COMPANY_ID}/3f2b8a1e-0c4d-4e5f-8a9b-0c1d2e3f4a5b`;
+      await until(() => page.call(IN_MENU, "owner@hq.test"), "the signed-in page");
+      await page.call(`(address) => { navigator.serviceWorker.dispatchEvent(new MessageEvent("message", { data: { kind: "open-proposal", address } })); }`, address);
+      await until(() => page.run(`document.body.innerText.includes("This proposal cannot be opened")`), "the tapped proposal's page");
+
+      await press("owner@hq.test");
+      await press("Sign out");
+      await until(() => page.run(`document.querySelector('input[type="email"]') !== null`), "the sign-in page after signing out");
+      expect(await rows()).toEqual([]);
+      expect(await page.run(`localStorage.getItem("test-held")`)).toBeNull();
     } finally {
       await page.close();
     }

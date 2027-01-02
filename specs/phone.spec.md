@@ -265,6 +265,17 @@ A session ends after 12 hours without use and after 7 days at most. **So a perso
 2. **Today's figures with two numbers stack as blocks,** like the changes of a proposal: the name, then each number with its heading. A figure with one number stays on one line with its name.
 3. **The notice about waiting proposals has an "Open Approvals" button at every width,** not only on a phone.
 
+**Delivery notes for PR B, approved by the founder (2027-01-02).** They say where the build differs from sections 6, 9 and 13, and the sign-off for `ozeno_auth` covers them:
+
+1. **`push_key(public, private)` is offered a key pair** and keeps the first one it gets, because PostgreSQL cannot make a P-256 key. Without a pair it only reads.
+2. **`push_result(id, outcome)` takes `sent`, `failed` or `gone`,** not yes or no: a device that is gone is removed at once.
+3. **A foreign key to `memberships` with `ON DELETE CASCADE`** takes the place of the trigger. The key pair has its own table, `push_keys`.
+4. **An event about a person's device holds nothing of somebody outside that company:** no name, session, address or browser.
+5. **`admin reset-push` does not reach the push services.** They take messages signed with the old key until the person next opens Ozeno on the device while signed in, when the app ends the subscription. The guide says so.
+6. **Where the install has switched notifications off, the app also ends the browser's subscription** the next time it opens. People turn notifications on again if they come back.
+
+Checked with a real push service in Chrome on a Mac only (`fcm.googleapis.com`). Safari, Firefox, Edge, a phone, and whether Apple needs the contact are not yet checked.
+
 ## 12. Out of scope
 
 - A native app, and anything in the app stores.

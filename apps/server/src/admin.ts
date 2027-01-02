@@ -23,6 +23,7 @@ import { DemoSecretError, parseDemoSecret } from "./site/sandbox.js";
 const USAGE = `Usage:
   admin create-company --tenant <id> --company <id> --name <text> --currency <ISO> --scale <0-6> --email <owner email>
   admin reset-password --email <email>
+  admin reset-push
   admin prune-events
   admin security-events [--email <email>] [--limit <rows, default 100>]
   admin refusal-counts
@@ -131,6 +132,7 @@ async function resetPasswordCommand(client: Pool, values: Record<string, string 
     );
     await pgClient.query("DELETE FROM ozeno_auth.sessions WHERE user_id = $1", [user.id]);
     await pgClient.query("DELETE FROM ozeno_auth.password_resets WHERE user_id = $1", [user.id]);
+    await pgClient.query("DELETE FROM ozeno_auth.push_subscriptions WHERE user_id = $1", [user.id]);
     await pgClient.query("DELETE FROM ozeno_auth.login_failures WHERE email_hash = ozeno_auth.wait_key($1)", [email]);
     // The member finds this on their account page.
     await pgClient.query("SELECT ozeno_auth.log_account_event('password_reset_admin', $1, true)", [user.id]);
@@ -142,6 +144,16 @@ async function resetPasswordCommand(client: Pool, values: Record<string, string 
     pgClient.release();
   }
   stdout.write(`Password reset for ${email}; its sessions were revoked\n`);
+}
+
+/** For a key that may have leaked. The server makes a new one when it next needs it, and every device has to be turned on again. */
+async function resetPushCommand(client: Pool): Promise<void> {
+  // One statement, so that neither goes without the other.
+  const removed = await client.query<{ devices: number }>(
+    `WITH devices AS (DELETE FROM ozeno_auth.push_subscriptions RETURNING 1), keys AS (DELETE FROM ozeno_auth.push_keys)
+     SELECT count(*)::int AS devices FROM devices`,
+  );
+  stdout.write(`Removed the key for notifications and ${removed.rows[0]?.devices ?? 0} subscriptions. People turn notifications on again in Ozeno\n`);
 }
 
 /** Security events are kept for 400 days. The database refuses to delete a younger one. */
@@ -395,6 +407,8 @@ async function main(): Promise<void> {
       await createCompanyCommand(pool, values);
     } else if (command === "reset-password") {
       await resetPasswordCommand(pool, values);
+    } else if (command === "reset-push") {
+      await resetPushCommand(pool);
     } else if (command === "prune-events") {
       await pruneEventsCommand(pool);
     } else if (command === "security-events") {
