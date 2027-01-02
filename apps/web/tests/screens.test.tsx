@@ -167,7 +167,7 @@ describe("Today", () => {
     }
     expect(page.match(/Open (Accounting|Purchasing|Settings)<\/button>/g)).toHaveLength(7);
     // I-PULSE-16: every finding has its own mark and word, and only the ledger's is the serious one.
-    const marks = [...page.matchAll(/<li><span class="oz-state oz-state--(\w+)"[^>]*>.*?<\/span>/g)].map(([mark, state]) => [state, mark.replace(/<[^>]*>/g, "")]);
+    const marks = [...page.matchAll(/<li><span class="oz-state oz-state--(\w+)"><svg.*?<\/svg><span>([^<]+)<\/span>/g)].map(([, state, word]) => [state, word]);
     expect(marks).toEqual([["stopped", "Stopped"], ...Array.from({ length: 6 }, () => ["attention", "Needs a look"])]);
     expect(page).not.toMatch(/party-7|acc-till|40001|[a-z]_[a-z]/);
   });
