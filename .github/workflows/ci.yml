@@ -58,6 +58,9 @@ jobs:
           node-version: 24
           cache: pnpm
 
+      - name: Check the self-hosting guide against its smoke test
+        run: node scripts/check-self-hosting-guide.mjs
+
       - name: Install workspace dependencies
         run: pnpm install --frozen-lockfile
 
@@ -81,3 +84,15 @@ jobs:
 
       - name: Build the image
         run: docker build --tag ozeno:ci .
+
+  self-hosting:
+    name: Self-hosting guide
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      # Follows docs/self-hosting.md on this clean checkout: install, create a company, set it up,
+      # back up, wipe, restore, and sign in again.
+      - name: Follow the guide
+        run: ./scripts/self-hosting-smoke.sh

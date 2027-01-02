@@ -58,6 +58,8 @@ docker compose exec ozeno ./apps/server/node_modules/.bin/tsx apps/server/src/se
 
 Open `http://localhost:4000` and sign in with the owner email and password. The API is on the same port.
 
+The [self-hosting guide](./docs/self-hosting.md) explains each step and covers HTTPS, updates, and backup and restore. CI follows that guide on every pull request.
+
 **From source**
 
 ```sh
@@ -75,7 +77,7 @@ pnpm --filter @ozeno/web run dev                           # web app on :5173, p
 
 Passwords go inside URLs, so use letters and digits only. The API refuses to start if `DATABASE_URL` logs in as a superuser or a role with `BYPASSRLS`, or if the schema is missing or behind.
 
-**Plain HTTP and Safari.** Session cookies are `Secure` by default, and browsers store `Secure` cookies only over HTTPS (localhost is accepted by Chrome and Firefox; Safari does not store them over plain HTTP). For local plain-HTTP use, set `OZENO_INSECURE_COOKIES=true`. Do not use that setting on a network.
+**Plain HTTP and Safari.** Session cookies are `Secure` by default, so Safari does not keep them over plain HTTP, even on localhost. The guide covers the [local setting](./docs/self-hosting.md#plain-http-on-your-own-machine) for that.
 
 **Connecting an AI app.** An owner creates an agent on the Agents screen and copies its token, which is shown once. Any MCP client that can send a header can use it. With Claude Code, and the token in `OZENO_AGENT_TOKEN`, put this in `.mcp.json`:
 
@@ -91,7 +93,7 @@ Passwords go inside URLs, so use letters and digits only. The API refuses to sta
 }
 ```
 
-**Administration.** `admin` runs with the owner login only. It creates companies and owners, and resets a user's password (prompted from the terminal, or piped on stdin). Owners invite members, change roles and create reset links from the Members panel. Invitations and resets are one-time links that you send yourself; there is no email delivery.
+**Administration.** The `admin` tool creates companies and owners and resets passwords. Owners invite members with one-time links that they send themselves; there is no email delivery. See [Invite people](./docs/self-hosting.md#invite-people) and [Reset a password](./docs/self-hosting.md#reset-a-password).
 
 ## Architecture at a Glance
 
