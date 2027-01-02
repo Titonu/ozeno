@@ -135,7 +135,7 @@ export const TRADE_LISTS: Readonly<Record<string, ListRead>> = {
 };
 
 /** `productId` gives the level of one product, which a form needs also when the whole list is too long. */
-export async function readStockLevelList(db: OzenoDb, ctx: AuthorizedContext, query: Readonly<Record<string, string>>, limit = SHORT_LIST_LIMIT) {
+export async function readStockLevelList(db: OzenoDb, ctx: AuthorizedContext, query: Readonly<Record<string, string | undefined>>, limit = SHORT_LIST_LIMIT) {
   const { today, ...filter } = z.object({ ...briefQuery.shape, ...search, productId: idOf }).strict().parse(query);
   const { rows, nextCursor } = await readStockLevels(db, ctx, { ...filter, today, page: { limit } });
   // Low first, then late, then the rest. Within each the rows stay by product code, as they were read.

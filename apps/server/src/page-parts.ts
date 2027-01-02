@@ -23,7 +23,7 @@ export interface ListRead {
   readonly permissions: readonly Permission[];
   readonly needsAll?: true;
   /** Filters it does not know are refused by name. */
-  readonly run: (db: OzenoDb, ctx: AuthorizedContext, query: Readonly<Record<string, string>>) => Promise<{ readonly rows: readonly unknown[]; readonly nextCursor?: string; readonly total?: unknown; readonly tooLong?: boolean }>;
+  readonly run: (db: OzenoDb, ctx: AuthorizedContext, query: Readonly<Record<string, string | undefined>>) => Promise<{ readonly rows: readonly unknown[]; readonly nextCursor?: string; readonly total?: unknown; readonly tooLong?: boolean }>;
 }
 
 export interface RecordRead {
