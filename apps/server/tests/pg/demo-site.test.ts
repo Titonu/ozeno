@@ -221,6 +221,14 @@ describe("the pool", () => {
     await test.owner.query("DELETE FROM ozeno_auth.demo_sandboxes");
   }, 120_000);
 
+  it("a run that is building when the UTC day ends stops, so that the reset need not wait", async () => {
+    const days = ["2027-01-02", "2027-01-02", "2027-01-03"];
+    const said: string[] = [];
+    expect(await runPool(logins(), { keep: 3, perHour: 60, secret: SECRET, say: (line) => said.push(line), day: () => days.shift() ?? "2027-01-03" })).toEqual({ outcome: "day-over", built: 1 });
+    expect(said).toHaveLength(1);
+    await test.owner.query("DELETE FROM ozeno_auth.demo_sandboxes");
+  }, 120_000);
+
   it("builds until enough are ready, and a second run finds nothing to do", async () => {
     const said: string[] = [];
     expect(await runPool(logins(), { keep: 4, perHour: 60, secret: SECRET, say: (line) => said.push(line) })).toEqual({ outcome: "full", built: 4, spares: 4 });
