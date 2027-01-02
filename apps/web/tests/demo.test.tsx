@@ -316,6 +316,10 @@ describe("how the pages are put together", () => {
     expect(source("App.tsx")).toMatch(/<Members [^>]*demo=\{person !== null\}/);
   });
 
+  it("the next person is not sent to the proposal the last one had open", () => {
+    expect(source("App.tsx")).toMatch(/const showChanged = [^}]*forgetProposal\(\);[^}]*loadSession\(\)/);
+  });
+
   it("SITE-20: the password form repeats the server's words for a demo", () => {
     expect(signInError(new ApiError("Not available in the demo", 403))).toBe("Not available in the demo");
     expect(signInError(new ApiError("Invalid email or password", 401))).toContain("do not match");

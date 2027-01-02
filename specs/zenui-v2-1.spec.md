@@ -3,6 +3,7 @@
 > **Status:** Frozen (Human Gate #1 — 2027-01-02) • **Packages:** `apps/web` (`AGPLv3`)
 > **Depends On:** [zenui-v2](./zenui-v2.spec.md) and [setup](./setup.spec.md), both of which it amends (section 7)
 > **Amended by:** [record-page](./record-page.spec.md) section 5. The account panel has a third preference, where the menu is. "The top bar is removed" (section 4) holds for the menu at the side; the menu at the top is a bar of its own. Section 4 of that spec adds one exception to section 3 here: the Trail's `plain` "Add note" button may be in view together with the `main` button of an open form.
+> **Amended by [phone](./phone.spec.md) section 3:** below 900px every control is at least 44px high and text fields use 16px text, whatever the row height. Tables still scroll inside their own frame, except on a proposal, where changes and new lines become blocks, and for the figures on Today that have two numbers. A table row that holds a link or a control grows to 44px.
 
 ## 1. Problem (checked in the running app, `daaf78a`)
 

@@ -12,15 +12,16 @@ import {
   type Scope,
   type WorkspaceDto,
 } from "./api";
+import { dropAddress, leadsNowhere, leaveProposal, readProposalAddress, resolveAddress, sameAddress, showProposal, startOnAddress } from "./address";
 import { ACTION_UNCERTAIN, errorText, UNREACHABLE } from "./errors";
 import { Account } from "./Account";
 import { mayOpen, Menu, WORKSPACES, type Workspace, type WorkspaceId } from "./Menu";
 import { demoPerson } from "./demo";
-import { inTopBar, usePreference, useWide, type LayoutMode } from "./preferences";
+import { inTopBar, isPhone, syncThemeColour, usePhone, usePreference, useWide, type LayoutMode } from "./preferences";
 import { RECORD_WORKSPACE, type RecordKind, type RecordTarget } from "./records";
 import { Accounting } from "./screens/Accounting";
 import { Agents } from "./screens/Agents";
-import { Approvals } from "./screens/Approvals";
+import { Approvals, CannotOpenProposal } from "./screens/Approvals";
 import { Contacts } from "./screens/Contacts";
 import { Inventory } from "./screens/Inventory";
 import { LinkPage, readLink } from "./screens/LinkPage";
@@ -49,6 +50,7 @@ export function App() {
   const [layout, setLayout] = usePreference<LayoutMode>("layout");
   /** In the row of pages the company choice has no room, so it is in the account panel. Anywhere else the menu is the same in both layouts. */
   const topBar = inTopBar(layout, useWide());
+  useEffect(syncThemeColour, [theme]);
   const [active, setActive] = useState<WorkspaceId>("today");
   const [company, setCompany] = useState<WorkspaceDto | null>(null);
   /** Goes up after every save. */
@@ -60,6 +62,16 @@ export function App() {
   /** The record another page asked for. Its page loads it. */
   const [target, setTarget] = useState<RecordTarget | null>(null);
   const [link, setLink] = useState(() => readLink(window.location.hash));
+  const phone = usePhone();
+  /** The proposal the address names (specs/phone.spec.md §4). The address is where the chosen proposal is kept. */
+  const [address, setAddress] = useState(() => {
+    startOnAddress(window, isPhone());
+    return readProposalAddress(window.location.hash);
+  });
+  /** True while the address itself asked for the proposal: the app started on it, or the browser moved to it. */
+  const [arrived, setArrived] = useState(address !== null);
+  /** The proposal of the address that turned out not to be there for this person. */
+  const [unopenable, setUnopenable] = useState<string | null>(null);
   const [me, setMe] = useState<MeResponse | null>(null);
   const [authChecked, setAuthChecked] = useState(false);
   const [scope, setScopeState] = useState<Scope | undefined>(undefined);
@@ -105,9 +117,26 @@ export function App() {
   useEffect(focusHeading, [focusHeading, visit, company]);
 
   useEffect(() => {
-    const onHashChange = () => setLink(readLink(window.location.hash));
-    window.addEventListener("hashchange", onHashChange);
-    return () => window.removeEventListener("hashchange", onHashChange);
+    const onAddress = () => {
+      setLink(readLink(window.location.hash));
+      const next = readProposalAddress(window.location.hash);
+      setAddress((held) => (sameAddress(held, next) ? held : next));
+      setArrived(next !== null);
+    };
+    // Back and Forward between the list and a proposal say `popstate`; an address typed or followed says `hashchange`.
+    window.addEventListener("hashchange", onAddress);
+    window.addEventListener("popstate", onAddress);
+    return () => {
+      window.removeEventListener("hashchange", onAddress);
+      window.removeEventListener("popstate", onAddress);
+    };
+  }, []);
+
+  /** Takes the proposal out of the address, for a person who goes somewhere else. */
+  const forgetProposal = useCallback(() => {
+    dropAddress(window);
+    setAddress(null);
+    setArrived(false);
   }, []);
 
   const chooseScope = useCallback((next: Scope | undefined) => {
@@ -190,6 +219,8 @@ export function App() {
     try {
       const session = await fetchMe();
       setMe(session);
+      // Whoever signs in did not pick the proposal an address still names, so it counts as asked for by the address.
+      setArrived(readProposalAddress(window.location.hash) !== null);
       const first = session.memberships[0];
       chooseScope(first === undefined ? undefined : { tenantId: first.tenantId, companyId: first.companyId });
     } catch (err) {
@@ -277,6 +308,7 @@ export function App() {
       : me.memberships.findIndex((m) => m.tenantId === scope.tenantId && m.companyId === scope.companyId);
 
   const openPage = (id: WorkspaceId) => {
+    forgetProposal();
     setTarget(null);
     setActive(id);
     setVisit((count) => count + 1);
@@ -284,6 +316,26 @@ export function App() {
     headingNext.current = menuOpen;
     setMenuOpen(false);
     void loadProposals();
+  };
+
+  /** The person chose a proposal: the address says so from now on. */
+  const chooseProposal = (proposalId: string) => {
+    if (scope === undefined) {
+      return;
+    }
+    const next = { ...scope, proposalId };
+    showProposal(window, next, phone);
+    setAddress(next);
+    setArrived(false);
+  };
+
+  /** From a proposal back to the list. */
+  const closeProposal = () => {
+    // After a step back the browser reports the new address itself.
+    if (!leaveProposal(window)) {
+      setAddress(null);
+      setArrived(false);
+    }
   };
 
   const mayOpenRecord = (kind: RecordKind) => visible(WORKSPACES.find((w) => w.id === RECORD_WORKSPACE[kind])!);
@@ -294,7 +346,13 @@ export function App() {
       return;
     }
     const opening = openingRecord(kind, active);
-    setTarget({ kind, id });
+    if (kind === "proposal") {
+      chooseProposal(id);
+      setTarget(null);
+    } else {
+      forgetProposal();
+      setTarget({ kind, id });
+    }
     if (opening.startsAgain) {
       setVisit((count) => count + 1);
     }
@@ -306,6 +364,8 @@ export function App() {
   };
 
   const handleSignOut = async () => {
+    // The next person to sign in on this device is not sent to this one's proposal.
+    forgetProposal();
     await logout().catch(() => undefined);
     signOutLocally();
   };
@@ -315,6 +375,29 @@ export function App() {
       setActive("today");
     }
   }, [me, scope, activeWorkspace]);
+
+  const approvalsPage = WORKSPACES.find((w) => w.id === "approvals")!;
+  const resolved = me === null ? ({ kind: "none" } as const) : resolveAddress(address, me.memberships);
+  const addressed = resolved.kind === "open" ? resolved : null;
+  const addressedTenant = addressed?.membership.tenantId;
+  const addressedCompany = addressed?.membership.companyId;
+
+  // An address chooses its company and opens Approvals. It runs when the address or the person changes, not
+  // when the company does, so choosing another company afterwards is not undone.
+  useEffect(() => {
+    if (me === null || address === null) {
+      return;
+    }
+    if (addressedTenant !== undefined && addressedCompany !== undefined && (scope?.tenantId !== addressedTenant || scope.companyId !== addressedCompany)) {
+      chooseScope({ tenantId: addressedTenant, companyId: addressedCompany });
+    }
+    // Also for an address that leads nowhere: Back from it then shows the list, as from any proposal.
+    setActive("approvals");
+    setMessage(null);
+    setMenuOpen(false);
+  }, [me, address, addressedTenant, addressedCompany]);
+
+  useEffect(() => setUnopenable(null), [address]);
 
   if (link !== null) {
     return (
@@ -347,6 +430,8 @@ export function App() {
   /** Another session is open in this browser: nothing of the last one stays on screen. */
   const showChanged = async (said: string, unfinished: boolean) => {
     signOutLocally();
+    // As after signing out: the next person is not sent to the proposal this one had open.
+    forgetProposal();
     setBusy(false);
     setAuthChecked(false);
     headingNext.current = true;
@@ -354,6 +439,14 @@ export function App() {
     setMessage((held) => held ?? { title: said, ...(unfinished ? { detail: "Something was still being saved, and may not have been. Check it before you do it again." } : {}) });
   };
 
+  const inAddressedCompany = addressed !== null && scope?.tenantId === addressed.membership.tenantId && scope.companyId === addressed.membership.companyId;
+  /** One page for every address that leads nowhere for this person. */
+  const cannotOpen = leadsNowhere(resolved, {
+    mayApprove: addressed !== null && mayOpen(approvalsPage, (permission) => addressed.membership.permissions.includes(permission)),
+    unopenable,
+    // The list of companies is read at sign-in, so the server may know that this person has left one.
+    refused: inAddressedCompany && accessDenied,
+  });
   const Moved = MOVED[active];
   const waiting = waitingCount(proposals.list);
   const companyKey = `${scope?.tenantId}|${scope?.companyId}`;
@@ -365,6 +458,7 @@ export function App() {
       value={String(scopeIndex)}
       onChange={(e) => {
         const next = me.memberships[Number(e.target.value)];
+        forgetProposal();
         setMessage(null);
         chooseScope(next === undefined ? undefined : { tenantId: next.tenantId, companyId: next.companyId });
       }}
@@ -421,10 +515,17 @@ export function App() {
         <main className="oz-content">
           <WaitingNotice />
           {message !== null && <Notice {...message} onDismiss={() => setMessage(null)} />}
-          {company !== null ? (
+          {cannotOpen ? (
+            <CannotOpenProposal onApprovals={() => openPage(visible(approvalsPage) ? "approvals" : "today")} />
+          ) : company !== null ? (
             <>
               {active === "today" && waiting !== "" && (
-                <Notice state="proposed" title={waiting === "1" ? "1 proposal waits for your decision" : `${waiting} proposals wait for your decision`} detail="Open Approvals to check what would change." />
+                <Notice
+                  state="proposed"
+                  title={waiting === "1" ? "1 proposal waits for your decision" : `${waiting} proposals wait for your decision`}
+                  detail="Open Approvals to check what would change."
+                  action={{ label: "Open Approvals", onClick: () => openPage("approvals") }}
+                />
               )}
               {active === "today" && company.needsSetup ? (
                 <Setup key={companyKey} can={can} onSaved={screenProps.onSaved} />
@@ -436,7 +537,21 @@ export function App() {
                 )
               )}
               {active === "approvals" && (
-                <Approvals key={`${companyKey}|${target?.kind === "proposal" ? target.id : ""}`} {...(target?.kind === "proposal" ? { opened: target.id } : {})} workspace={company} {...proposals} onMessage={say} onSaved={showSaved} onStale={loadProposals} />
+                <Approvals
+                  key={companyKey}
+                  workspace={company}
+                  {...proposals}
+                  chosen={inAddressedCompany ? addressed.proposalId : null}
+                  arrived={arrived}
+                  phone={phone}
+                  {...(currentMembership === undefined ? {} : { companyName: currentMembership.companyName })}
+                  onChoose={chooseProposal}
+                  onClose={closeProposal}
+                  onCannotOpen={setUnopenable}
+                  onMessage={say}
+                  onSaved={showSaved}
+                  onStale={loadProposals}
+                />
               )}
               {active === "agents" && <Agents key={companyKey} onError={showError} onDone={showDone} />}
               {active === "members" && <Members key={companyKey} demo={person !== null} onError={showError} onDone={showDone} />}

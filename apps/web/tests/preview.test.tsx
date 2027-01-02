@@ -269,7 +269,9 @@ describe("Approvals when something did not load (I-LOAD-12)", () => {
   const workspace = { tenantId: "t", companyId: "c", role: "owner", currency: "USD", scale: 2, needsSetup: false, tooLong: [] };
   const done = async () => undefined;
   const page = (proposals: ProposalsState, opened?: string) =>
-    renderToStaticMarkup(<Approvals workspace={workspace} {...proposals} {...(opened === undefined ? {} : { opened })} onMessage={() => undefined} onSaved={done} onStale={done} />);
+    renderToStaticMarkup(
+      <Approvals workspace={workspace} {...proposals} chosen={opened ?? null} onChoose={() => undefined} onClose={() => undefined} onCannotOpen={() => undefined} onMessage={() => undefined} onSaved={done} onStale={done} />,
+    );
   const listed = { proposals: [proposal("pending")], more: false };
   const empty = { proposals: [], more: false };
   const failure = { error: new ApiError("The database is busy", 503) };

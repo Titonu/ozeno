@@ -86,12 +86,33 @@ describe("static SPA serving is safe and keeps /api JSON", () => {
     await mkdir(path.join(staticDir, "assets"), { recursive: true });
     await writeFile(path.join(staticDir, "index.html"), "<!doctype html><html><body>Ozeno SPA</body></html>");
     await writeFile(path.join(staticDir, "assets", "app.js"), "console.log('ozeno');");
+    await writeFile(path.join(staticDir, "manifest.webmanifest"), '{"name":"Ozeno"}');
+    await writeFile(path.join(staticDir, "sw.js"), "self.addEventListener('push', () => undefined);");
+    await writeFile(path.join(staticDir, "assets", "sw.js"), "console.log('not the worker');");
     await symlink(path.join(outsideDir, "secret.txt"), path.join(staticDir, "leak.txt"));
   });
 
   afterAll(async () => {
     await rm(staticDir, { recursive: true, force: true });
     await rm(outsideDir, { recursive: true, force: true });
+  });
+
+  it("sends the manifest as a manifest, and never lets the service worker be cached (specs/phone.spec.md §5)", async () => {
+    const { app } = createOzenoApp({ pool: unreachablePool, staticDir });
+
+    const manifest = await app.request("/manifest.webmanifest");
+    expect(manifest.status).toBe(200);
+    expect(manifest.headers.get("content-type")).toBe("application/manifest+json; charset=utf-8");
+    expect(manifest.headers.get("x-content-type-options")).toBe("nosniff");
+
+    const worker = await app.request("/sw.js");
+    expect(worker.status).toBe(200);
+    expect(worker.headers.get("content-type")).toContain("text/javascript");
+    expect(worker.headers.get("cache-control")).toBe("no-cache");
+
+    // Only the file at the root is the worker. A script of the same name elsewhere is cached like any other.
+    expect((await app.request("/assets/sw.js")).headers.get("cache-control")).toContain("immutable");
+    expect((await app.request("/")).headers.get("cache-control")).toBe("no-cache");
   });
 
   it("serves assets and SPA routes, blocks traversal and symlink escape, and returns JSON 404 for unknown /api", async () => {
