@@ -18,6 +18,7 @@ import { z } from "zod";
 import { authorizedRead, TooManyProposalsError, type Action, type AuthorizedContext, type ProposalDetail } from "@ozeno/kernel/db";
 import { proposalEngine } from "./actions.js";
 import type { AgentIdentity } from "./agents.js";
+import type { McpAround } from "./site/routes.js";
 import { idOf } from "./inputs.js";
 import { READS, type ReadTool } from "./reads.js";
 
@@ -175,6 +176,8 @@ export interface McpOptions {
   readonly explain: (error: unknown, tool: string) => Promise<string>;
   /** Throws when a text in the value cannot be stored. */
   readonly assertText: (value: unknown) => void;
+  /** Runs a tool call inside the limits of the public demo site, where there are any. */
+  readonly around?: McpAround;
 }
 
 const answer = (text: string, isError = false): CallToolResult => ({ content: [{ type: "text", text }], ...(isError ? { isError } : {}) });
@@ -203,7 +206,7 @@ async function limited<T>(pool: Pool, agentId: string, work: () => Promise<T>): 
 }
 
 /** Answers one MCP request from an agent, in one JSON body. There is no session: each request stands alone. */
-export async function answerMcp(request: Request, agent: AgentIdentity, { pool, explain, assertText }: McpOptions): Promise<Response> {
+export async function answerMcp(request: Request, agent: AgentIdentity, { pool, explain, assertText, around }: McpOptions): Promise<Response> {
   if (request.method !== "POST") {
     return Response.json({ error: "Only POST is served here" }, { status: 405, headers: { allow: "POST" } });
   }
@@ -214,16 +217,23 @@ export async function answerMcp(request: Request, agent: AgentIdentity, { pool, 
     server.setRequestHandler("tools/call", async ({ params }) => {
       const tool = tools.find((candidate) => candidate.definition.name === params.name);
       if (tool === undefined) {
+        try {
+          await around?.(agent, true, () => Promise.resolve());
+        } catch (error) {
+          return answer(await explain(error, "unknown"), true);
+        }
         // The same words whether the tool does not exist or this agent may not use it.
         throw new ProtocolError(ProtocolErrorCode.InvalidParams, "Unknown tool");
       }
       // Anything thrown past here would reach the caller word for word, so nothing is.
       try {
-        return await limited(pool, agent.context.actorId, async () => {
-          const args = params.arguments ?? {};
-          assertText(args);
-          return answer(JSON.stringify(await tool.run({ pool, agent }, args)));
-        });
+        const call = () =>
+          limited(pool, agent.context.actorId, async () => {
+            const args = params.arguments ?? {};
+            assertText(args);
+            return answer(JSON.stringify(await tool.run({ pool, agent }, args)));
+          });
+        return await (around === undefined ? call() : around(agent, tool.definition.annotations?.readOnlyHint === true, call));
       } catch (error) {
         return answer(await explain(error, tool.definition.name), true);
       }

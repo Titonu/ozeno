@@ -1,0 +1,41 @@
+version: 2
+updates:
+  # pnpm, for every package of the workspace.
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    # A harmful release is usually found within days. Security updates do not wait.
+    cooldown:
+      default-days: 7
+    groups:
+      minor-and-patch:
+        update-types: [minor, patch]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly
+    ignore:
+      # A new Node.js major is a decision: package.json and CI name it too.
+      - dependency-name: node
+        update-types: ["version-update:semver-major"]
+
+  # The Compose files, and the scanners that CI runs.
+  - package-ecosystem: docker-compose
+    directories:
+      - /
+      - /.github/tools
+    schedule:
+      interval: weekly
+    ignore:
+      # A new PostgreSQL major cannot read the data directory of the old one.
+      - dependency-name: pgvector/pgvector
+        update-types: ["version-update:semver-major"]

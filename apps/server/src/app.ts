@@ -46,6 +46,7 @@ import { answerMcp, SERVER_VERSION, submission } from "./mcp.js";
 import { InvalidTextError, mapDomainError } from "./errors.js";
 import { logFailure, type Log } from "./log.js";
 import { assertNewPassword } from "./password.js";
+import { createDemoSite, type DemoSiteOptions } from "./site/routes.js";
 import { registerStaticRoutes } from "./static.js";
 
 export interface OzenoAppOptions {
@@ -59,6 +60,8 @@ export interface OzenoAppOptions {
   readonly secureCookies?: boolean;
   /** Receives one JSON line per unexpected failure. Defaults to stderr. */
   readonly log?: Log;
+  /** Demo mode, for the public demo site only (specs/demo-site.spec.md). Left out, none of it exists. */
+  readonly demo?: DemoSiteOptions;
 }
 
 const SESSION_COOKIE = "ozeno_session";
@@ -93,6 +96,7 @@ const AGENT_ROUTES: readonly (readonly [method: string, path: RegExp])[] = [
 
 /** `session` and `token` are set for a signed-in person, `agent` for an agent's token, never both. */
 type Variables = { session: SessionUser; token: string; agent?: AgentIdentity; requestId: string };
+export type AppVariables = Variables;
 type AppContext = Context<{ Variables: Variables }>;
 
 /** Converts bigint to decimal strings and drops undefined, so payloads are plain JSON. */
@@ -220,12 +224,28 @@ export function createOzenoApp(options: OzenoAppOptions): { readonly app: Hono<{
 
   app.onError((err, c) => failed(c, err));
 
+  const site =
+    options.demo === undefined
+      ? undefined
+      : createDemoSite(options.demo, {
+          pool,
+          sessionToken: (c) => getCookie(c, SESSION_COOKIE),
+          setSession: (c, token) => setCookie(c, SESSION_COOKIE, token, sessionCookieOptions(secure)),
+          hasCredential: (c) => getCookie(c, SESSION_COOKIE) !== undefined || bearerToken(c) !== undefined,
+          readBody,
+          failed,
+        });
+  const publicRoutes = site === undefined ? PUBLIC_ROUTES : new Set([...PUBLIC_ROUTES, ...site.publicRoutes]);
+
   app.use("*", async (c, next) => {
     const requestId = randomUUID();
     c.set("requestId", requestId);
     await next();
     c.header("X-Request-Id", requestId);
   });
+  if (site !== undefined) {
+    app.use("*", site.guard);
+  }
 
   if (options.allowCorsOrigin) {
     app.use(
@@ -283,7 +303,11 @@ export function createOzenoApp(options: OzenoAppOptions): { readonly app: Hono<{
       if (c.req.method === "POST" && !isJsonContentType(c.req.header("content-type"))) {
         return c.json({ error: "Request content type refused" }, 403);
       }
-      return await answerMcp(c.req.raw, agent, { pool, explain: (error, tool) => explain(c, error, tool), assertText: assertNoNul });
+      const refusal = await site?.countMcp(c, agent);
+      if (refusal !== undefined) {
+        return refusal;
+      }
+      return await answerMcp(c.req.raw, agent, { pool, explain: (error, tool) => explain(c, error, tool), assertText: assertNoNul, ...(site === undefined ? {} : { around: site.aroundMcp }) });
     } catch (err) {
       return failed(c, err);
     }
@@ -310,7 +334,7 @@ export function createOzenoApp(options: OzenoAppOptions): { readonly app: Hono<{
       return c.json({ error: "Agent token refused" }, 401);
     }
     if (!AGENT_ROUTES.some(([method, path]) => method === c.req.method && path.test(c.req.path))) {
-      return c.json({ error: "Not allowed for an agent" }, 403);
+      return site?.countAgentRead(c, agent) ?? c.json({ error: "Not allowed for an agent" }, 403);
     }
     c.set("agent", agent);
     return next();
@@ -318,7 +342,7 @@ export function createOzenoApp(options: OzenoAppOptions): { readonly app: Hono<{
 
   /* ---- Every other /api/v1 route except health and login needs a session ---- */
   app.use("/api/v1/*", async (c: Context<{ Variables: Variables }>, next) => {
-    if (c.get("agent") !== undefined || PUBLIC_ROUTES.has(new URL(c.req.url).pathname)) {
+    if (c.get("agent") !== undefined || publicRoutes.has(new URL(c.req.url).pathname)) {
       return next();
     }
     const token = getCookie(c, SESSION_COOKIE);
@@ -333,6 +357,10 @@ export function createOzenoApp(options: OzenoAppOptions): { readonly app: Hono<{
     c.set("token", token);
     return next();
   });
+  if (site !== undefined) {
+    app.use("/api/v1/*", site.gate);
+    site.register(app);
+  }
 
   app.get("/api/v1/health", async (c) => {
     let postgres: "ok" | "unavailable" = "ok";

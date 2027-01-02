@@ -57,11 +57,17 @@ export function timeline(steps: readonly Step[]): readonly Step[] {
     .map(({ step }) => step);
 }
 
+/** Gives a step the transaction it runs in. It may run the step again when the transaction was cancelled. */
+export type InTransaction = <T>(work: (db: OzenoDb) => Promise<T>) => Promise<T>;
+
+/** Runs the steps in one transaction the caller opened. */
+export const runSteps = (db: OzenoDb, scope: Scope, ids: CastIds, steps: readonly Step[]): Promise<void> => runStepsIn((work) => work(db), scope, ids, steps);
+
 /**
- * Runs the steps in one transaction the caller opened. Each is checked and parsed as `executeCommand`
- * does for a person, and audited under that person's name.
+ * Runs each step in the transaction `inTransaction` gives it. Each is checked and parsed as
+ * `executeCommand` does for a person, and audited under that person's name.
  */
-export async function runSteps(db: OzenoDb, scope: Scope, ids: CastIds, steps: readonly Step[]): Promise<void> {
+export async function runStepsIn(inTransaction: InTransaction, scope: Scope, ids: CastIds, steps: readonly Step[]): Promise<void> {
   const answers = new Map<string, unknown>();
   const got: Got = (key) => {
     if (!answers.has(key)) {
@@ -77,8 +83,10 @@ export async function runSteps(db: OzenoDb, scope: Scope, ids: CastIds, steps: r
     }
     const ctx = contextOf(scope, ids, step.as);
     assertPermitted(ctx, command.permissions, "all");
-    const raw = typeof step.input === "function" ? await step.input(readAs(db, ctx, step.as), got) : step.input;
-    const answer = await runCommand(db, ctx, command, command.input.parse(raw));
+    const answer = await inTransaction(async (db) => {
+      const raw = typeof step.input === "function" ? await step.input(readAs(db, ctx, step.as), got) : step.input;
+      return runCommand(db, ctx, command, command.input.parse(raw));
+    });
     if (step.key !== undefined) {
       if (answers.has(step.key)) {
         throw new Error(`Two steps of the demo share the key ${step.key}`);

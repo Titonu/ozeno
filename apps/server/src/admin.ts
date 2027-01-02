@@ -9,10 +9,12 @@ import { isDemoDay, serverDay } from "./demo/dates.js";
 import { assertNewPassword, hashNewPassword } from "./password.js";
 import { bypassesRowSecurity, openPool } from "./pool.js";
 import { companyMembers, createCompanyWithMembers, lookupUser } from "./provision.js";
+import { PoolFailedError, runPool } from "./site/pool.js";
+import { DemoSecretError, parseDemoSecret } from "./site/sandbox.js";
 
 /**
  * Owner-side administration. Runs with DATABASE_OWNER_URL; the application login cannot reach these
- * operations. Only `create-demo` also takes DATABASE_URL, to fill the demo company as the application does. Passwords are read from a terminal with echo off, or from the first line of
+ * operations. Only `create-demo` and `demo-pool` also take DATABASE_URL, to fill a demo company as the application does. Passwords are read from a terminal with echo off, or from the first line of
  * piped stdin. They are never accepted as arguments.
  */
 
@@ -20,8 +22,10 @@ const USAGE = `Usage:
   admin create-company --tenant <id> --company <id> --name <text> --currency <ISO> --scale <0-6> --email <owner email>
   admin reset-password --email <email>
   admin create-demo [--tenant <id>] [--company <id>] [--today <YYYY-MM-DD>] [--chapters <names, comma separated>]
+  admin demo-pool [--keep <spares, default 20>] [--per-hour <builds, default 60>]
 
-Set DATABASE_OWNER_URL. create-demo also needs DATABASE_URL, the application login.
+Set DATABASE_OWNER_URL. create-demo and demo-pool also need DATABASE_URL, the application login.
+demo-pool is for the public demo site only, and needs OZENO_DEMO_SECRET.
 A password is prompted for, or piped on stdin (first line).`;
 
 function fail(message: string): never {
@@ -208,6 +212,58 @@ async function createDemoCommand(owner: Pool, values: Record<string, string | un
   }
 }
 
+const wholeNumber = (text: string | undefined, fallback: number, most: number): number | undefined => {
+  if (text === undefined) {
+    return fallback;
+  }
+  const value = /^[0-9]{1,4}$/.test(text) ? Number.parseInt(text, 10) : Number.NaN;
+  return Number.isInteger(value) && value >= 1 && value <= most ? value : undefined;
+};
+
+/**
+ * One short run of the public demo site's pool (specs/demo-site.spec.md §5): builds demo companies ahead
+ * until enough are ready, then ends. A timer on the host starts it every minute.
+ */
+async function demoPoolCommand(owner: Pool, values: Record<string, string | undefined>): Promise<void> {
+  const keep = wholeNumber(values["keep"], 20, 200);
+  const perHour = wholeNumber(values["per-hour"], 60, 1000);
+  if (keep === undefined || perHour === undefined) {
+    fail("Give --keep as a number from 1 to 200 and --per-hour from 1 to 1000");
+  }
+  let secret: Buffer | undefined;
+  try {
+    secret = parseDemoSecret(env["OZENO_DEMO_SECRET"]);
+  } catch (error) {
+    fail(error instanceof DemoSecretError ? error.message : "OZENO_DEMO_SECRET could not be read");
+  }
+  if (secret === undefined) {
+    fail("OZENO_DEMO_SECRET is required: demo-pool is for the public demo site only");
+  }
+  const appUrl = env["DATABASE_URL"]?.trim();
+  if (appUrl === undefined || appUrl.length === 0) {
+    fail("DATABASE_URL is required: a demo company's records are written on the application login");
+  }
+  const app = openPool(appUrl, 2);
+  try {
+    if (await bypassesRowSecurity(app)) {
+      fail("DATABASE_URL logs in as a superuser or a role with BYPASSRLS; a demo company is written under row-level security, as the application writes");
+    }
+    const result = await runPool({ owner, app }, { keep, perHour, secret, say: (line) => stdout.write(`${line}\n`) });
+    stdout.write(
+      result.outcome === "busy"
+        ? "Another run is building. Nothing was done.\n"
+        : `Demo pool: ${result.spares} ready, ${result.built} built in this run${result.outcome === "ceiling" ? `, stopped by the limit of ${perHour} an hour` : ""}\n`,
+    );
+  } catch (error) {
+    if (error instanceof PoolFailedError) {
+      fail(`${error.message}. The last one failed with: ${error.cause instanceof Error ? error.cause.message : "unknown error"}`);
+    }
+    throw error;
+  } finally {
+    await app.end();
+  }
+}
+
 async function main(): Promise<void> {
   const ownerUrl = env["DATABASE_OWNER_URL"]?.trim();
   if (ownerUrl === undefined || ownerUrl.length === 0) {
@@ -226,6 +282,8 @@ async function main(): Promise<void> {
       password: { type: "string" },
       today: { type: "string" },
       chapters: { type: "string" },
+      keep: { type: "string" },
+      "per-hour": { type: "string" },
     },
     strict: true,
   });
@@ -240,6 +298,8 @@ async function main(): Promise<void> {
       await resetPasswordCommand(pool, values);
     } else if (command === "create-demo") {
       await createDemoCommand(pool, values);
+    } else if (command === "demo-pool") {
+      await demoPoolCommand(pool, values);
     } else {
       fail(USAGE);
     }

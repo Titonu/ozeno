@@ -2,6 +2,7 @@
 
 > **Status:** Frozen (Human Gate #1 — 2027-01-01, amended 2027-01-02, and by [page-loading](./page-loading.spec.md) 2027-01-02) • **Packages:** `packages/kernel`, `apps/server`, `apps/web` (`AGPLv3`)
 > **Amended by [record-page](./record-page.spec.md) section 4 (signed off by the founder with its freeze):** `ozeno_auth.member_emails(token_hash, tenant, company, user_ids)` returns the email of each given user who is a member of the company now, to a session that is itself a member of it. It gives nobody the list of members, which stays with the owner. The roles and their permissions do not change.
+> **Amended by [demo-site](./demo-site.spec.md) sections 5, 6 and 13 (signed off by the founder with its freeze):** the table `ozeno_auth.demo_sandboxes` behind four functions, and in `I-AUTH-01` the words "and, in demo mode, `demo` and `demo/start`". No existing function changes.
 > **Depends On:** [foundation](./foundation.spec.md)
 
 ## 1. Problem
@@ -55,7 +56,7 @@ Login screen, signed-in user and company switcher, sign out. Controls the role c
 
 ## 6. Invariants (real PostgreSQL)
 
-- `I-AUTH-01` Without a valid session every API route except health and login returns `401`.
+- `I-AUTH-01` Without a valid session every API route except health and login and, in demo mode, `demo` and `demo/start` returns `401`.
 - `I-AUTH-02` For every role × command and read, the outcome matches the permission table.
 - `I-AUTH-03` A member of one company cannot reach another by any header.
 - `I-AUTH-04` `ozeno_app` cannot select password hashes or session rows.
