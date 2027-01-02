@@ -14,6 +14,7 @@
 | Demo seed | Built (`apps/server/src/seed.ts`) |
 | Typed RPC and OpenAPI (`oRPC`) | Planned |
 | MCP server at `/mcp`: paged reads, one tool per action an agent may propose, and its own proposals | Built (`apps/server/src/mcp.ts`, `apps/server/src/reads.ts`, `specs/mcp-server.spec.md`) |
+| Daily brief: figures and checks added up in PostgreSQL on each request, for the Today page and over MCP | Built (`modules/pulse`, `apps/server/src/brief.ts`, `specs/pulse-slice2.spec.md`) |
 | OAuth for AI apps | Planned |
 | Background queues (`PgBoss` / `DBOS`) | Planned |
 | `pgvector`, `tsvector` search | Planned |
@@ -57,7 +58,7 @@ ozeno/
 │   ├── kernel/        # AGPLv3 — ~15k LOC Root Kernel
 │   ├── zenui/         # MIT    — Tokens (ozeno-tokens.css/dtcg.json), Auto-Renderer, TanStack Grid
 │   └── cli/           # AGPLv3 — `ozeno init`, `ozeno dev`, `ozeno agent simulate`
-├── modules/           # AGPLv3 — Zenblocks (accounting, crm, inventory, purchase)
+├── modules/           # AGPLv3 — Zenblocks (accounting, crm, inventory, purchase, pulse)
 ├── enterprise/        # OEL    — Source-Available (multi-entity, autopilot-governance, sso, studio-pro)
 ├── apps/
 │   ├── web/           # AGPLv3 — Vite + React 19 ERP SPA + finalized brand SVGs

@@ -38,7 +38,7 @@ export function Settings({ data, can, onSaved }: ScreenProps) {
   }
   switch (page?.kind) {
     case "account":
-      return <AccountForm account={page.account} onSaved={onSaved} onClose={close} />;
+      return <AccountForm account={page.account} data={data} onSaved={onSaved} onClose={close} />;
     case "open-year":
       return (
         <FormPage
@@ -105,6 +105,7 @@ export function Settings({ data, can, onSaved }: ScreenProps) {
             { head: "Code", cell: (account) => account.code },
             { head: "Name", cell: (account) => account.name },
             { head: "Type", cell: (account) => inWords(account.type) },
+            { head: "Bank or cash", cell: (account) => (account.isCash ? "Yes" : "") },
             { head: "Status", cell: (account) => activeWord(account.isActive) },
             {
               head: "Action",
@@ -178,19 +179,23 @@ export function Settings({ data, can, onSaved }: ScreenProps) {
   );
 }
 
-function AccountForm({ account, onSaved, onClose }: { readonly account: AccountDto | null; readonly onClose: () => void } & Pick<ScreenProps, "onSaved">) {
+function AccountForm({ account, data, onSaved, onClose }: { readonly account: AccountDto | null; readonly onClose: () => void } & Pick<ScreenProps, "data" | "onSaved">) {
   const [id] = useState(newId);
   const [code, setCode] = useState(account?.code ?? "");
   const [name, setName] = useState(account?.name ?? "");
   const [type, setType] = useState("");
   const [isActive, setIsActive] = useState(account?.isActive ?? true);
+  const [isCash, setIsCash] = useState(account?.isCash ?? false);
+  // Receivables, input tax and stock are assets too, but never money in hand.
+  const { arAccountId, taxReceivableAccountId, inventoryAssetAccountId } = data.settingAccounts ?? {};
+  const mayHoldCash = (account?.type ?? type) === "asset" && (account === null || ![arAccountId, taxReceivableAccountId, inventoryAssetAccountId].includes(account.id));
 
   const save = async () => {
     if (account === null) {
-      await runAction("accounting.account.create", { id, code, name, type });
+      await runAction("accounting.account.create", { id, code, name, type, ...(mayHoldCash && isCash ? { isCash } : {}) });
       return;
     }
-    const changes = changedFields({ code: account.code, name: account.name, isActive: account.isActive }, { code: code.trim(), name: name.trim(), isActive });
+    const changes = changedFields({ code: account.code, name: account.name, isActive: account.isActive, isCash: account.isCash }, { code: code.trim(), name: name.trim(), isActive, isCash });
     if (changes !== null) {
       await runAction("accounting.account.update", { accountId: account.id, ...changes });
     }
@@ -229,6 +234,16 @@ function AccountForm({ account, onSaved, onClose }: { readonly account: AccountD
             </Field>
           ) : (
             <ActiveField help="An inactive account cannot be used on new documents." value={isActive} onChange={setIsActive} {...error("isActive")} />
+          )}
+          {mayHoldCash && (
+            <Field label="Bank or cash" help="Yes if this account holds money. Today adds it to your cash." {...error("isCash")}>
+              {(control) => (
+                <select {...control} value={String(isCash)} onChange={(e) => setIsCash(e.target.value === "true")}>
+                  <option value="false">No</option>
+                  <option value="true">Yes</option>
+                </select>
+              )}
+            </Field>
           )}
         </>
       )}

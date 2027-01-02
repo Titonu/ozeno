@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { withDefaults } from "../src/api";
+import { ApiError, withDefaults, type BriefDto, type FindingDto } from "../src/api";
 import type { ReactElement } from "react";
 import { Accounting } from "../src/screens/Accounting";
 import { BillForm, EntryPage, InvoicePage, JournalForm } from "../src/screens/AccountingForms";
@@ -19,7 +19,7 @@ import { Settings } from "../src/screens/Settings";
 import { Setup } from "../src/screens/Setup";
 import { changedFields } from "../src/screens/shared";
 import { DeliveryForm, inStock, WriteOffForm } from "../src/screens/StockForms";
-import { Today } from "../src/screens/Today";
+import { loadError, Today, TodayPage } from "../src/screens/Today";
 
 const money = { minorUnits: "1000", currency: "USD", scale: 2 };
 /** What the server sends a role without `accounting:read`: no ledger, stock value or purchase prices. */
@@ -47,7 +47,7 @@ const limited = withDefaults({
     },
   ],
 });
-const props = { data: limited, busy: false, run: () => undefined, onSaved: async () => undefined };
+const props = { data: limited, busy: false, run: () => undefined, onSaved: async () => undefined, open: () => undefined };
 
 describe("screens for a role that may not read accounting", () => {
   it.each([
@@ -123,6 +123,89 @@ it("a change sends only what the person changed", () => {
   expect(changedFields({ ...before, email: "a@b.test" }, before)).toEqual({ email: null });
 });
 
+const usd = (minorUnits: string) => ({ minorUnits, currency: "USD", scale: 2 });
+const day = { today: "2026-04-30", period: { from: "2026-04-01", to: "2026-04-30" }, previous: { from: "2026-03-02", to: "2026-03-31" } };
+const findings: readonly FindingDto[] = [
+  { check: "ledger_unbalanced", state: "stopped", debits: usd("200"), credits: usd("100") },
+  { check: "customers_late", state: "attention", amount: usd("40001"), oldestDays: 31 },
+  { check: "suppliers_late", state: "attention", amount: usd("20000"), oldestDays: 1 },
+  { check: "one_customer_owes_most", state: "attention", contact: { id: "party-7", name: "Acme" }, amount: usd("99900"), shareBps: 6250 },
+  { check: "margin_fell", state: "attention", currency: "USD", beforeBps: 6000, nowBps: -1250 },
+  { check: "purchase_prices_drifted", state: "attention", variance: usd("-601"), costOfGoodsSold: usd("30000") },
+  { check: "payment_account_unmarked", state: "attention", account: { id: "acc-till", name: "1050 Till" } },
+];
+const brief: BriefDto = {
+  ...day,
+  findings,
+  notChecked: [],
+  figures: {
+    cash: [usd("150000")],
+    customersOwe: { total: [usd("100000"), { minorUnits: "500", currency: "EUR", scale: 2 }], late: [usd("40001")] },
+    suppliersAreOwed: { total: [usd("20000")], late: [usd("0")] },
+    cashAfterSettling: [usd("230000")],
+    revenue: { now: [usd("50000")], before: [usd("100000")] },
+    costOfGoodsSold: { now: [usd("56250")], before: [usd("40000")] },
+    grossMargin: { now: [{ currency: "USD", bps: -1250 }], before: [{ currency: "USD", bps: 6000 }] },
+    goodsNotBilled: [usd("7601")],
+    stockValue: [usd("1000")],
+    openDeals: [usd("501")],
+    openPurchaseOrders: 1,
+  },
+};
+
+describe("Today", () => {
+  const today = (shown: BriefDto | null, failed: string | null = null, can: (permission: string) => boolean = () => true) =>
+    html(<TodayPage {...props} data={{ ...limited, fiscalPeriods: [] }} can={can} brief={shown} failed={failed} />);
+
+  it("says how many things need a look, in words, each with its mark and the page that handles it", () => {
+    const page = today(brief);
+    expect(page).toMatch(/<h1[^>]*>7 things need a look<\/h1>/);
+    expect(page.match(/<li>/g)).toHaveLength(7);
+    for (const words of ["The ledger does not balance", "Customers are late with USD 400.01", "31 days past", "1 day past", "Acme owes 62.5% of what customers owe", "fell from 60% to -12.5%", "-USD 6.01", "A payment used 1050 Till"]) {
+      expect(page).toContain(words);
+    }
+    expect(page.match(/Open (Accounting|Purchasing|Settings)<\/button>/g)).toHaveLength(7);
+    expect(page).not.toMatch(/party-7|acc-till|40001|[a-z]_[a-z]/);
+  });
+
+  it("shows amounts in another currency with their code, and never adds them up", () => {
+    expect(today(brief)).toContain("1,000.00, EUR 5.00");
+  });
+
+  it("says that nothing needs a look only to someone for whom it was checked", () => {
+    const quiet = { ...brief, findings: [], notChecked: [{ check: "margin_fell" as const, reason: "No sales in both periods to compare" }] };
+    expect(today(quiet)).toContain("Nothing needs a look");
+    expect(today(quiet)).toContain("Not checked: change in gross margin. No sales in both periods to compare.");
+    const sales = today({ ...day, findings: [], notChecked: [], figures: { openDeals: [usd("501")] } }, null, only("crm:read"));
+    expect(sales).toMatch(/<h1[^>]*>Today<\/h1>/);
+    expect(sales).toContain("5.01");
+    expect(sales).not.toMatch(/needs? a look|balance|Stock value|Cash|Revenue/);
+  });
+
+  it("links only to pages the reader may open", () => {
+    const page = today({ ...brief, findings: findings.slice(5) }, null, only("accounting:read"));
+    expect(page).not.toContain("Open Purchasing");
+  });
+
+  it("shows why a figure is unknown instead of zero", () => {
+    const page = today({ ...brief, figures: { cash: { unknown: "Mark your bank and cash accounts in Settings" } } });
+    expect(page).toContain("Mark your bank and cash accounts in Settings");
+    expect(page).not.toContain("0.00</td>");
+  });
+
+  it("blames the clock, not the reader, when the date is refused", () => {
+    expect(loadError(new ApiError("Some values are missing", 400, undefined, { today: "Check this value" }))).toMatch(/clock/);
+    expect(loadError(new ApiError("No access", 403, undefined, {}))).toBe("No access");
+  });
+
+  it("says when the brief could not be loaded, and keeps the rest of the page", () => {
+    const page = today(null, "The server did not answer");
+    expect(page).toContain("could not be loaded");
+    expect(page).toMatch(/balance/);
+    expect(page).not.toMatch(/needs? a look/);
+  });
+});
+
 const settlement = { entryId: "e-pay", date: "2026-07-20", amount: money };
 const bill = {
   id: "i-1",
@@ -143,10 +226,10 @@ const bill = {
 const books = withDefaults({
   ...limited,
   accounts: [
-    { id: "acc-1", code: "6000", name: "Rent", type: "expense", isActive: true },
-    { id: "acc-bank", code: "1000", name: "Bank", type: "asset", isActive: true },
-    { id: "acc-ar", code: "1100", name: "Receivable", type: "asset", isActive: true },
-    { id: "acc-old", code: "6900", name: "Old expense", type: "expense", isActive: false },
+    { id: "acc-1", code: "6000", name: "Rent", type: "expense", isActive: true, isCash: false },
+    { id: "acc-bank", code: "1000", name: "Bank", type: "asset", isActive: true, isCash: false },
+    { id: "acc-ar", code: "1100", name: "Receivable", type: "asset", isActive: true, isCash: false },
+    { id: "acc-old", code: "6900", name: "Old expense", type: "expense", isActive: false, isCash: false },
   ],
   settingAccounts: { arAccountId: "acc-ar", apAccountId: "x", taxReceivableAccountId: "x" },
   invoices: [bill],
@@ -312,7 +395,7 @@ describe("buttons (specs/zenui-v2-1.spec.md, section 3)", () => {
   const priced = { ...order, status: "partially_received", lines: order.lines.map((line) => ({ ...line, receivedQty: "2", unitPrice: money })) };
   /** Every screen and form page, as a role sees it. */
   const pages = (can: (permission: string) => boolean): Readonly<Record<string, string>> => ({
-    Today: html(<Today {...props} data={full} can={can} />),
+    Today: html(<TodayPage {...props} data={full} can={can} brief={brief} failed={null} />),
     Accounting: html(<Accounting {...props} data={full} can={can} />),
     Sales: html(<Sales {...props} data={full} can={can} />),
     Inventory: html(<Inventory {...props} data={full} can={can} />),

@@ -48,8 +48,8 @@ export async function seedDemoWorkspace(pool: Pool, ctx: SecurityContext): Promi
 
 async function provisionDemo(db: OzenoDb, ctx: SecurityContext): Promise<void> {
 
-  const coa: readonly { readonly id: string; readonly code: string; readonly name: string; readonly type: "asset" | "liability" | "equity" | "revenue" | "expense" }[] = [
-    { id: "1010-cash", code: "1010", name: "Operating Bank (USD)", type: "asset" },
+  const coa: readonly { readonly id: string; readonly code: string; readonly name: string; readonly type: "asset" | "liability" | "equity" | "revenue" | "expense"; readonly isCash?: boolean }[] = [
+    { id: "1010-cash", code: "1010", name: "Operating Bank (USD)", type: "asset", isCash: true },
     { id: "1100-ar", code: "1100", name: "Accounts Receivable", type: "asset" },
     { id: "1200-tax-in", code: "1200", name: "Input Tax Receivable", type: "asset" },
     { id: "1400-inventory", code: "1400", name: "Inventory Asset", type: "asset" },

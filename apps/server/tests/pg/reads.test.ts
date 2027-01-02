@@ -289,7 +289,7 @@ describe("I-MCPS-04: no cost without accounting:read, and never a contact's deta
         out.push(JSON.stringify(await callTool(client, name, { [field]: id })));
       }
     }
-    return [...out, JSON.stringify(await callTool(client, "company.get"))].join("\n");
+    return [...out, JSON.stringify(await callTool(client, "company.get")), JSON.stringify(await callTool(client, "pulse.brief.get"))].join("\n");
   }
 
   it("leaves purchase prices out, and shows them with the permission", async () => {

@@ -24,6 +24,7 @@ import { listSupplierPlaces, pageProducts, pageStock } from "@ozeno/inventory/pg
 import { computePurchaseOrderTotals } from "@ozeno/purchase";
 import { isMatchedBill, loadListedPurchaseOrder, pagePurchaseOrders, type ListedPurchaseOrder } from "@ozeno/purchase/pg";
 import type { AgentIdentity } from "./agents.js";
+import { BRIEF_PERMISSIONS, readBrief, serverToday } from "./brief.js";
 import { dateOf, idOf, text } from "./inputs.js";
 
 export interface ReadTool<I = never> {
@@ -99,6 +100,17 @@ function invoiceHead({ invoice, number, contact }: ListedInvoice) {
 /** Infers the input type, which a plain array of tools would lose. */
 const tool = <I>(definition: ReadTool<I>): ReadTool => definition as unknown as ReadTool;
 
+/** Every amount inside an answer, shown like the others. */
+function withMoney(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    return value.map(withMoney);
+  }
+  if (typeof value !== "object" || value === null) {
+    return value;
+  }
+  return "minorUnits" in value ? moneyOf(value as Money) : Object.fromEntries(Object.entries(value).map(([key, inner]) => [key, withMoney(inner)]));
+}
+
 const ANY_READ: readonly Permission[] = ["crm:read", "accounting:read", "inventory:read", "purchase:read"];
 
 /** In the order agents see them. */
@@ -115,10 +127,22 @@ export const READS: readonly ReadTool[] = [
         name: company.name,
         currency: company.functionalCurrency,
         decimals: company.scale,
-        today: new Date().toISOString().slice(0, 10),
+        today: serverToday(),
         agent: { name: agent.name, permissions: [...agent.context.permissions].sort() },
       };
     },
+  }),
+  tool({
+    name: "pulse.brief.get",
+    title: "Read the daily brief",
+    description: [
+      "Gives how the company is doing today: its main figures, and findings, which are what needs a look. Start here for a question about the business as a whole.",
+      "revenue, costOfGoodsSold and grossMargin cover the last 30 days (now) and the 30 before (before). cash, customersOwe, suppliersAreOwed and goodsNotBilled are balances today. cashAfterSettling is cash once everyone has paid. openDeals is weighted by the chance to win.",
+      "Shares and margins are in basis points: 2500 is 25%. A figure with unknown says why there is none; never call it zero. A figure that is not there needs a permission you do not have. notChecked lists the checks that could not run.",
+    ].join(" "),
+    permissions: BRIEF_PERMISSIONS,
+    input: z.object({}).strict(),
+    run: async (db, { context }) => withMoney(await readBrief(db, context, serverToday())),
   }),
   tool({
     name: "contact.list",
@@ -338,7 +362,7 @@ export const READS: readonly ReadTool[] = [
   tool({
     name: "accounting.account.list",
     title: "List accounts",
-    description: "Lists the chart of accounts by code, each with its balance and the side it is on.",
+    description: "Lists the chart of accounts by code, each with its balance, the side it is on, and isCash: whether it is marked as a bank or cash account.",
     permissions: ["accounting:read"],
     input: z
       .object({
@@ -349,12 +373,13 @@ export const READS: readonly ReadTool[] = [
       })
       .strict(),
     run: async (db, { context }, input) =>
-      listed(await pageAccounts(db, context, input), ({ id, code, name, type, isActive, balance }) => ({
+      listed(await pageAccounts(db, context, input), ({ id, code, name, type, isActive, isCash, balance }) => ({
         id,
         code,
         name,
         type,
         isActive,
+        isCash,
         balance: { side: balance.side, ...moneyOf(balance.amount) },
       })),
   }),

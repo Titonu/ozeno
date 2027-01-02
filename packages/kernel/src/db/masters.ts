@@ -21,6 +21,8 @@ export interface AccountInput {
   readonly name: string;
   readonly type: "asset" | "liability" | "equity" | "revenue" | "expense";
   readonly isActive?: boolean;
+  /** It holds money. Only an asset account can. */
+  readonly isCash?: boolean | undefined;
 }
 
 export interface PartyInput {
@@ -74,7 +76,16 @@ async function requireFreeCode(db: OzenoDb, ctx: Scope, code: string, accountId:
   }
 }
 
+function requireAsset(type: string): void {
+  if (type !== "asset") {
+    throw new FieldConflictError("isCash", "Only an asset account can be a bank or cash account");
+  }
+}
+
 export async function createAccount(db: OzenoDb, ctx: Actor, input: AccountInput): Promise<void> {
+  if (input.isCash === true) {
+    requireAsset(input.type);
+  }
   await requireFreeCode(db, ctx, input.code, input.id);
   await db.insert(accounts).values({
     tenantId: ctx.tenantId,
@@ -84,6 +95,7 @@ export async function createAccount(db: OzenoDb, ctx: Actor, input: AccountInput
     name: input.name,
     type: input.type,
     isActive: input.isActive ?? true,
+    isCash: input.isCash ?? false,
   });
   await appendAuditRow(db, ctx, { entity: "account", recordId: input.id, action: "create", payload: input });
 }
@@ -92,12 +104,17 @@ export interface AccountChanges {
   readonly code?: string | undefined;
   readonly name?: string | undefined;
   readonly isActive?: boolean | undefined;
+  readonly isCash?: boolean | undefined;
 }
 
 /** An account's type never changes: its past entries were reported under it. */
 export async function updateAccount(db: OzenoDb, ctx: Actor, id: string, changes: AccountChanges): Promise<void> {
   if (changes.code !== undefined) {
     await requireFreeCode(db, ctx, changes.code, id);
+  }
+  if (changes.isCash === true) {
+    const [account] = await db.select({ type: accounts.type }).from(accounts).where(and(eq(accounts.tenantId, ctx.tenantId), eq(accounts.companyId, ctx.companyId), eq(accounts.id, id)));
+    requireAsset(account?.type ?? "asset");
   }
   const updated = await db
     .update(accounts)
@@ -249,9 +266,9 @@ export async function loadParties(db: OzenoDb, ctx: Scope): Promise<readonly Par
 export async function loadAccounts(
   db: OzenoDb,
   ctx: Scope,
-): Promise<readonly { readonly id: string; readonly code: string; readonly name: string; readonly type: string; readonly isActive: boolean }[]> {
+): Promise<readonly { readonly id: string; readonly code: string; readonly name: string; readonly type: string; readonly isActive: boolean; readonly isCash: boolean }[]> {
   return db
-    .select({ id: accounts.id, code: accounts.code, name: accounts.name, type: accounts.type, isActive: accounts.isActive })
+    .select({ id: accounts.id, code: accounts.code, name: accounts.name, type: accounts.type, isActive: accounts.isActive, isCash: accounts.isCash })
     .from(accounts)
     .where(and(eq(accounts.tenantId, ctx.tenantId), eq(accounts.companyId, ctx.companyId)))
     .orderBy(asc(accounts.code));

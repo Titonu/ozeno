@@ -55,7 +55,7 @@ export const setupCompany = defineCommand({
     const ids: Record<string, string> = {};
     for (const [key, [code, name, type]] of Object.entries(STARTER_ACCOUNTS)) {
       ids[key] = randomUUID();
-      await createAccount(db, ctx, { id: ids[key], code, name, type });
+      await createAccount(db, ctx, { id: ids[key], code, name, type, isCash: key === "bank" || key === "cash" });
     }
     const id = (key: keyof typeof STARTER_ACCOUNTS): string => ids[key]!;
     await savePostingSettings(db, ctx, {

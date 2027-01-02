@@ -36,7 +36,7 @@ import { Button } from "./ui/Button";
 import { Notice } from "./ui/Notice";
 
 /** The screens that need only the company's data. The others load their own. */
-const SCREENS: Partial<Record<WorkspaceId, ComponentType<ScreenProps>>> = { today: Today, accounting: Accounting, sales: Sales, inventory: Inventory, purchasing: Purchasing, contacts: Contacts, settings: Settings };
+const SCREENS: Partial<Record<WorkspaceId, ComponentType<ScreenProps>>> = { accounting: Accounting, sales: Sales, inventory: Inventory, purchasing: Purchasing, contacts: Contacts, settings: Settings };
 
 const NO_PROPOSALS: ProposalsResponse = { proposals: [], more: false };
 
@@ -334,6 +334,8 @@ export function App() {
               )}
               {active === "today" && data.needsSetup ? (
                 <Setup key={company} can={can} onSaved={screenProps.onSaved} />
+              ) : active === "today" ? (
+                <Today key={`${company}|${visit}`} data={data} {...screenProps} open={openPage} />
               ) : (
                 Screen !== undefined && <Screen key={`${company}|${visit}`} data={data} {...screenProps} />
               )}

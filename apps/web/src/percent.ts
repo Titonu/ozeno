@@ -13,3 +13,10 @@ export function bpsToPercent(bps: number): string {
   const digits = String(bps).padStart(3, "0");
   return `${digits.slice(0, -2)}.${digits.slice(-2)}`.replace(/\.?0+$/, "") || "0";
 }
+
+/** A ratio for reading, such as "62.5%". Unlike a tax rate it can be negative or over 100%. */
+export function formatRatio(bps: number): string {
+  const size = Math.abs(bps);
+  const fraction = (size % 100).toString().padStart(2, "0").replace(/0+$/, "");
+  return `${bps < 0 ? "-" : ""}${Math.floor(size / 100)}${fraction === "" ? "" : `.${fraction}`}%`;
+}

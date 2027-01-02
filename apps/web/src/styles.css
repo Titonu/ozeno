@@ -601,6 +601,33 @@ select {
   color: var(--oz-stop);
 }
 
+/* What needs a look, on Today */
+.oz-findings {
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--oz-line);
+  border-radius: var(--oz-radius-sheet);
+  background: var(--oz-surface);
+  list-style: none;
+}
+
+.oz-findings li {
+  display: grid;
+  grid-template-columns: 136px minmax(0, 1fr) auto;
+  align-items: start;
+  gap: var(--oz-space-2) var(--oz-space-4);
+  padding: var(--oz-space-4);
+  overflow-wrap: anywhere;
+}
+
+.oz-findings li + li {
+  border-top: 1px solid var(--oz-line);
+}
+
+.oz-findings strong {
+  font-weight: 600;
+}
+
 /* Tables */
 .oz-sheet {
   /* Hidden headings are placed by position: without this they would widen the page on a phone. */
@@ -959,6 +986,10 @@ select {
 }
 
 @media (max-width: 900px) {
+  .oz-findings li {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
   .oz-app {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: auto 1fr;

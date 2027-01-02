@@ -67,6 +67,8 @@ export const accounts = ozeno.table(
     name: text("name").notNull(),
     type: text("type").notNull(),
     isActive: boolean("is_active").notNull().default(true),
+    /** It holds money: a bank or cash account. */
+    isCash: boolean("is_cash").notNull().default(false),
   },
   (t) => [primaryKey({ columns: [t.tenantId, t.companyId, t.id] })],
 );

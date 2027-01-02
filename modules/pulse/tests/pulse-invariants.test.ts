@@ -1,7 +1,6 @@
 import {
   computeTrialBalance,
   type AccountType,
-  type BankStatementLine,
   type DocumentDirection,
   type Invoice,
   type InvoiceStatus,
@@ -10,7 +9,6 @@ import type { Opportunity, PipelineStageDefinition } from "@ozeno/crm";
 import type {
   InventoryState,
   Product,
-  ReorderRule,
   StockLocation,
   StockMove,
   StockReservation,
@@ -24,27 +22,22 @@ import {
   type CurrencyCode,
   type JournalEntry,
   type Money,
+  type Party,
   type SecurityContext,
 } from "@ozeno/kernel";
 import type { PurchaseOrder, PurchaseOrderStatus } from "@ozeno/purchase";
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import {
-  buildDailyBrief,
-  computePulseKpis,
-  narrateBrief,
-  precedingPeriod,
+  briefDays,
+  buildBrief,
+  computeTotals,
   PulseError,
   runPulseQuery,
-  translatePulseQuery,
   type DailyBrief,
-  type PulseBriefNarrator,
   type PulseConfig,
-  type PulseFinding,
-  type PulseProposalRef,
   type PulseRow,
   type PulseSource,
-  type PulseWindow,
 } from "../src/index.js";
 
 const TENANT = "tenant-pulse";
@@ -87,24 +80,18 @@ const ACCOUNTS = [
 ];
 
 const CONFIG: PulseConfig = {
+  currency: USD,
+  scale: 2,
   cashAccountIds: [CASH],
-  cogsAccountIds: [COGS],
-  inventoryAssetAccountId: INV,
+  documentAccountIds: [AR, INV],
+  cogsAccountId: COGS,
   stockInterimAccountId: INTERIM,
   purchasePriceVarianceAccountId: PPV,
 };
 
-const CONFIG_NO_PPV: PulseConfig = {
-  cashAccountIds: [CASH],
-  cogsAccountIds: [COGS],
-  inventoryAssetAccountId: INV,
-  stockInterimAccountId: INTERIM,
-};
-
-const WINDOW: PulseWindow = {
-  asOfDate: "2026-04-30",
-  period: { from: "2026-04-01", to: "2026-04-30" },
-};
+/** Its last 30 days are April, and the 30 before are 2 to 31 March. */
+const TODAY = "2026-04-30";
+const APRIL = { from: "2026-04-01", to: "2026-04-30" };
 
 const usd = (minorUnits: bigint): Money => createMoney(minorUnits, USD, 2);
 
@@ -347,49 +334,29 @@ const PURCHASE_ORDERS: readonly PurchaseOrder[] = PO_STATUSES.map((status) => ({
   status,
 }));
 
-const PROPOSALS: readonly PulseProposalRef[] = [
-  { ...scope, status: "pending" },
-  { ...scope, status: "pending" },
-  { ...scope, status: "committed" },
-];
+const PARTIES: readonly Party[] = ["p1", "p2", "p3", "p4", "p9"].map((id) => ({ ...scope, id, kind: "organization", name: `Contact ${id}`, isActive: true }));
 
 function buildSource(overrides: Partial<PulseSource> = {}): PulseSource {
   return {
     accounts: ACCOUNTS,
+    parties: PARTIES,
     journalEntries: LEDGER,
     invoices: BASE_INVOICES,
     opportunities: OPPORTUNITIES,
     pipelineStages: STAGES,
     inventory: INVENTORY,
     purchaseOrders: PURCHASE_ORDERS,
-    proposals: PROPOSALS,
     ...overrides,
   };
 }
 
-function bankLine(id: string, status: BankStatementLine["status"]): BankStatementLine {
-  return {
-    ...scope,
-    id,
-    bankAccountId: CASH,
-    txDate: "2026-04-03",
-    amount: usd(-100n),
-    reference: `REF-${id}`,
-    counterparty: "Acme",
-    fingerprint: `fp-${id}`,
-    status,
-  };
+/** The ledger part is always there: computeTotals applies no permission. */
+function totalsOf(source: PulseSource, config = CONFIG, today = TODAY) {
+  const { ledger, ...rest } = computeTotals(ctx, source, config, today);
+  return { ...rest, ...ledger! };
 }
-
-const RULE_WIDGET: ReorderRule = {
-  ...scope,
-  id: "rule-widget",
-  productId: "p-widget",
-  locationId: "loc-main",
-  minQty: toDecimalString("10"),
-  maxQty: toDecimalString("20"),
-  isActive: true,
-};
+const briefOf = (overrides: Partial<PulseSource> = {}, config = CONFIG, today = TODAY): DailyBrief => buildBrief(computeTotals(ctx, buildSource(overrides), config, today));
+const checksOf = (brief: DailyBrief) => brief.findings.map((finding) => finding.check);
 
 /* Helpers for independent per-group arithmetic and record comparison. */
 
@@ -484,7 +451,7 @@ const invoiceSpecArb: fc.Arbitrary<InvoiceSpec> = fc.record({
 });
 
 function toInvoice(spec: InvoiceSpec, index: number): Invoice {
-  const issueDate = spec.issueDate > WINDOW.asOfDate ? WINDOW.asOfDate : spec.issueDate;
+  const issueDate = spec.issueDate > TODAY ? TODAY : spec.issueDate;
   return makeInvoice(`inv-${index}`, spec.partyId, spec.direction, spec.amount, spec.status, {
     issueDate,
     paid: spec.status === "paid" ? spec.amount : (spec.amount * BigInt(spec.paidTenth)) / 10n,
@@ -507,181 +474,151 @@ const entrySpecArb: fc.Arbitrary<EntrySpec> = fc.record({
 
 const CUSTOMER_INVOICE_COUNT_SPEC = { dataset: "invoices", measures: ["count"] };
 
-describe("Pulse KPI pack: exact fixture values (spec §3.2)", () => {
-  it("computes cash, AR/AP, net cash, margin, pipeline, inventory and interim balances", () => {
-    const kpis = computePulseKpis(ctx, buildSource(), CONFIG, WINDOW);
-
-    expect(kpis.cashBalance).toEqual([usd(150000n)]);
-    expect(kpis.openAr).toEqual([usd(100000n)]);
-    expect(kpis.openAp).toEqual([usd(20000n)]);
-    expect(kpis.overdueAr).toEqual([usd(40001n)]);
-    expect(kpis.overdueAp).toEqual([usd(20000n)]);
-    expect(kpis.netCashPosition).toEqual([usd(230000n)]);
-    expect(kpis.revenue).toEqual([usd(50000n)]);
-    expect(kpis.cogs).toEqual([usd(30000n)]);
-    expect(kpis.grossMarginBps).toEqual([{ currency: USD, scale: 2, bps: 4000 }]);
-    expect(kpis.weightedPipeline).toEqual([usd(501n)]);
-    expect(kpis.inventoryValue).toEqual([usd(1000n)]);
-    expect(kpis.inventoryValueByProduct).toEqual([
-      { productId: "p-a", value: usd(500n) },
-      { productId: "p-b", value: usd(500n) },
-    ]);
-    expect(kpis.stockInterimBalance).toEqual([usd(7601n)]);
-    expect(kpis.openPoCount).toBe(3);
-    expect(kpis.reorderAlertCount).toBeNull();
-    expect(kpis.pendingProposalCount).toBe(2);
-    expect(kpis.unreconciledBankLineCount).toBeNull();
-  });
-
-  it("excludes entries after asOfDate from cash and keeps the period window for revenue", () => {
-    const kpis = computePulseKpis(ctx, buildSource(), CONFIG, WINDOW);
-    expect(kpis.cashBalance).toEqual([usd(150000n)]);
-    expect(kpis.revenue).toEqual([usd(50000n)]);
-  });
-
-  it("treats a legacy 1.5 x 333 layer without remainingValue as 500 minor units", () => {
-    const kpis = computePulseKpis(ctx, buildSource(), CONFIG, WINDOW);
-    expect(kpis.inventoryValueByProduct.find((p) => p.productId === "p-b")?.value).toEqual(usd(500n));
-  });
-
-  it("excludes won opportunities and weights open ones with half-up rounding (1001 @ 50% = 501)", () => {
-    const kpis = computePulseKpis(ctx, buildSource(), CONFIG, WINDOW);
-    expect(kpis.weightedPipeline).toEqual([usd(501n)]);
-  });
-
-  it("counts open purchase orders across all statuses (confirmed, partially_received, received)", () => {
-    expect(computePulseKpis(ctx, buildSource(), CONFIG, WINDOW).openPoCount).toBe(3);
-  });
-
-  it("returns null reorder and bank counts and skips detectors when inputs are absent", () => {
-    const kpis = computePulseKpis(ctx, buildSource(), CONFIG, WINDOW);
-    expect(kpis.reorderAlertCount).toBeNull();
-    expect(kpis.unreconciledBankLineCount).toBeNull();
-
-    const brief = buildDailyBrief(ctx, buildSource(), CONFIG_NO_PPV, WINDOW);
-    expect(brief.skipped.map((s) => s.code)).toEqual([
-      "ppv_spike",
-      "stockout_risk",
-      "unreconciled_bank_lines",
-      "as_of_open_items",
-    ]);
-  });
-
-  it("counts reorder alerts and emits stockout_risk when a reorder rule is present", () => {
-    const source = buildSource({ reorderRules: [RULE_WIDGET] });
-    const brief = buildDailyBrief(ctx, source, CONFIG, WINDOW);
-    expect(brief.kpis.reorderAlertCount).toBe(1);
-    expect(brief.findings.map((f) => [f.id, f.severity])).toContainEqual([
-      "stockout_risk:rule-widget",
-      "warning",
-    ]);
-    expect(brief.skipped.map((s) => s.code)).not.toContain("stockout_risk");
-  });
-
-  it("ignores inactive reorder rules", () => {
-    const source = buildSource({ reorderRules: [{ ...RULE_WIDGET, isActive: false }] });
-    expect(computePulseKpis(ctx, source, CONFIG, WINDOW).reorderAlertCount).toBe(0);
-  });
-
-  it("rejects invalid windows with PulseError", () => {
-    expect(() =>
-      computePulseKpis(ctx, buildSource(), CONFIG, { asOfDate: "2026-02-30", period: WINDOW.period }),
-    ).toThrow(PulseError);
-    expect(() =>
-      computePulseKpis(ctx, buildSource(), CONFIG, {
-        asOfDate: "2026-04-30",
-        period: { from: "2026-04-30", to: "2026-04-01" },
-      }),
-    ).toThrow(PulseError);
-  });
-
-  it("precedingPeriod returns the equal-length window ending the day before period.from", () => {
-    expect(precedingPeriod({ from: "2026-03-01", to: "2026-03-31" })).toEqual({
-      from: "2026-01-29",
-      to: "2026-02-28",
+describe("brief totals: exact fixture values (specs/pulse-slice2.spec.md §3)", () => {
+  it("computes cash, what is owed, sales, stock, deals and orders", () => {
+    expect(totalsOf(buildSource())).toEqual({
+      days: { today: TODAY, period: APRIL, previous: { from: "2026-03-02", to: "2026-03-31" } },
+      currency: USD,
+      scale: 2,
+      posted: [{ debits: usd(227601n), credits: usd(227601n) }],
+      cash: [usd(150000n)],
+      unmarkedPaymentAccounts: [],
+      customers: { open: [usd(100000n)], late: [{ amount: usd(40001n), oldestDays: 31 }] },
+      suppliers: { open: [usd(20000n)], late: [{ amount: usd(20000n), oldestDays: 25 }] },
+      largestDebtors: [
+        { contact: { id: "p2", name: "Contact p2" }, amount: usd(59999n), customers: 2 },
+        { contact: { id: "p1", name: "Contact p1" }, amount: usd(40001n), customers: 2 },
+      ],
+      revenue: { now: [usd(50000n)], before: [usd(100000n)] },
+      costOfGoodsSold: { now: [usd(30000n)], before: [usd(40000n)] },
+      goodsNotBilled: [usd(7601n)],
+      priceVariance: [usd(601n)],
+      // 500 kept on the layer, and 1.5 x 333 rounded to 500.
+      stockValue: [usd(1000n)],
+      // 1001 at 50% is 501; a won deal is not open.
+      openDeals: [usd(501n)],
+      openPurchaseOrders: 3,
     });
+  });
+
+  it("covers the last 30 days with today, and the 30 before, across months and leap days", () => {
+    expect(briefDays("2024-03-01")).toEqual({
+      today: "2024-03-01",
+      period: { from: "2024-02-01", to: "2024-03-01" },
+      previous: { from: "2024-01-02", to: "2024-01-31" },
+    });
+    for (const day of ["2026-02-30", "30 April", ""]) {
+      expect(() => briefDays(day)).toThrow(PulseError);
+    }
+  });
+
+  it("names the accounts payments went through without the mark, but never receivables, tax or stock", () => {
+    const paidInto = (accountId: string, reversedOn?: string) => {
+      const entry = post("je-pay", "2026-04-20", accountId, AR, 100n);
+      const invoice: Invoice = { ...makeInvoice("i", "p1", "customer_invoice", 100n, "paid", { paid: 100n }), settlements: [{ entryId: "je-pay", date: "2026-04-20", amount: usd(100n), ...(reversedOn === undefined ? {} : { reversedOn }) }] };
+      return { accounts: [...ACCOUNTS, { ...account("1050-till", "asset"), name: "Till" }], journalEntries: [entry], invoices: [invoice] };
+    };
+    expect(totalsOf(buildSource(paidInto("1050-till"))).unmarkedPaymentAccounts).toEqual([{ id: "1050-till", name: "1050-till Till" }]);
+    expect(totalsOf(buildSource(paidInto("1050-till", "2026-05-01"))).unmarkedPaymentAccounts).toHaveLength(1);
+    for (const source of [paidInto(CASH), paidInto("1050-till", "2026-04-30")]) {
+      expect(totalsOf(buildSource(source)).unmarkedPaymentAccounts).toEqual([]);
+    }
+    expect(totalsOf(buildSource(paidInto("1050-till")), CONFIG, "2026-04-19").unmarkedPaymentAccounts).toEqual([]);
   });
 });
 
-describe("Pulse daily brief: detectors, ordering and exact thresholds (spec §3.4)", () => {
-  it("emits the exact fixture findings in severity-then-id order", () => {
-    const brief = buildDailyBrief(ctx, buildSource(), CONFIG, WINDOW);
-    expect(brief.findings.map((f) => [f.id, f.severity])).toEqual([
-      ["ar_concentration:USD:2:p1", "warning"],
-      ["ar_concentration:USD:2:p2", "warning"],
-      ["margin_compression:USD:2", "warning"],
-      ["overdue_receivables:USD:2", "warning"],
-      ["ppv_spike:USD:2", "warning"],
-      ["overdue_payables:USD:2", "info"],
-      ["pending_proposals:all", "info"],
+describe("the brief: figures", () => {
+  it("adds up cash after settling and the margins", () => {
+    expect(briefOf().figures).toMatchObject({
+      cash: [usd(150000n)],
+      customersOwe: { total: [usd(100000n)], late: [usd(40001n)] },
+      suppliersAreOwed: { total: [usd(20000n)], late: [usd(20000n)] },
+      cashAfterSettling: [usd(230000n)],
+      grossMargin: { now: [{ currency: USD, bps: 4000 }], before: [{ currency: USD, bps: 6000 }] },
+    });
+  });
+
+  it("says why a figure is unknown, and never shows it as zero", () => {
+    const { cashAccountIds: _cash, cogsAccountId: _cogs, stockInterimAccountId: _interim, purchasePriceVarianceAccountId: _ppv, ...rest } = CONFIG;
+    const brief = briefOf({}, { ...rest, cashAccountIds: [] });
+    for (const figure of ["cash", "cashAfterSettling", "costOfGoodsSold", "grossMargin", "goodsNotBilled"] as const) {
+      expect(brief.figures[figure]).toEqual({ unknown: expect.any(String) as unknown });
+    }
+    expect(brief.notChecked).toEqual([{ check: "margin_fell", reason: "This company has no stock accounts yet" }]);
+  });
+
+  it("shows nothing owed and nothing sold as zero in the company's currency", () => {
+    const { figures, findings, notChecked } = briefOf({ journalEntries: [], invoices: [], opportunities: [], purchaseOrders: [], inventory: { ...INVENTORY, valuationLayers: [] } });
+    const zero = [usd(0n)];
+    expect(figures).toEqual({
+      cash: zero,
+      customersOwe: { total: zero, late: zero },
+      suppliersAreOwed: { total: zero, late: zero },
+      cashAfterSettling: zero,
+      revenue: { now: zero, before: zero },
+      costOfGoodsSold: { now: zero, before: zero },
+      grossMargin: { now: [], before: [] },
+      goodsNotBilled: zero,
+      stockValue: zero,
+      openDeals: zero,
+      openPurchaseOrders: 0,
+    });
+    expect(findings).toEqual([]);
+    expect(notChecked).toEqual([{ check: "margin_fell", reason: "No sales in both periods to compare" }]);
+  });
+
+  it("holds only the parts it was given", () => {
+    const { days, currency, scale, openPurchaseOrders } = computeTotals(ctx, buildSource(), CONFIG, TODAY);
+    expect(buildBrief({ days, currency, scale, openPurchaseOrders: openPurchaseOrders! })).toEqual({ ...days, findings: [], notChecked: [], figures: { openPurchaseOrders: 3 } });
+  });
+});
+
+describe("the brief: what needs a look (specs/pulse-slice2.spec.md §4)", () => {
+  it("lists the fixture's findings as data, in a fixed order", () => {
+    const brief = briefOf();
+    expect(brief.findings).toEqual([
+      { check: "customers_late", state: "attention", amount: usd(40001n), oldestDays: 31 },
+      { check: "suppliers_late", state: "attention", amount: usd(20000n), oldestDays: 25 },
+      { check: "margin_fell", state: "attention", currency: USD, beforeBps: 6000, nowBps: 4000 },
+      { check: "purchase_prices_drifted", state: "attention", variance: usd(601n), costOfGoodsSold: usd(30000n) },
     ]);
-    expect(brief.skipped.map((s) => s.code)).toEqual([
-      "stockout_risk",
-      "unreconciled_bank_lines",
-      "as_of_open_items",
-    ]);
-    expect(brief.epistemicState).toBe("ozeno_jade");
+    expect(brief.notChecked).toEqual([]);
   });
 
-  it("flags an overdue receivable 31 days past due as a warning with its oldest age", () => {
-    const finding = buildDailyBrief(ctx, buildSource(), CONFIG, WINDOW).findings.find(
-      (f) => f.id === "overdue_receivables:USD:2",
-    );
-    expect(finding?.severity).toBe("warning");
-    expect(finding?.message).toContain("oldest 31 days");
+  it("calls an invoice late from the day after it is due", () => {
+    const due = (dueDate: string) => checksOf(briefOf({ invoices: [makeInvoice("i", "p1", "customer_invoice", 100n, "posted", { dueDate })] }));
+    expect(due("2026-04-30")).toEqual(expect.not.arrayContaining(["customers_late"]));
+    expect(due("2026-04-29")).toContain("customers_late");
   });
 
-  it("downgrades an overdue receivable exactly 30 days past due to info", () => {
-    const invoices = BASE_INVOICES.map((i) => (i.id === "inv-a" ? { ...i, dueDate: "2026-03-31" } : i));
-    const brief = buildDailyBrief(ctx, buildSource({ invoices }), CONFIG, WINDOW);
-    expect(brief.findings.find((f) => f.id === "overdue_receivables:USD:2")?.severity).toBe("info");
+  it("flags a customer over 40% only when three or more owe", () => {
+    const owing = (...amounts: bigint[]) =>
+      briefOf({ invoices: amounts.map((amount, i) => makeInvoice(`i-${i}`, `p${i + 1}`, "customer_invoice", amount, "posted", { issueDate: TODAY })) }).findings.filter((f) => f.check === "one_customer_owes_most");
+    expect(owing(1000n)).toEqual([]);
+    expect(owing(900n, 100n)).toEqual([]);
+    expect(owing(4000n, 3000n, 3000n)).toEqual([]);
+    expect(owing(4001n, 3000n, 2999n)).toEqual([{ check: "one_customer_owes_most", state: "attention", contact: { id: "p1", name: "Contact p1" }, amount: usd(4001n), shareBps: 4001 }]);
+    expect(owing(4500n, 4500n, 1000n)).toHaveLength(2);
   });
 
-  it("does not flag a party exactly at the 4000 bps AR concentration boundary", () => {
-    const invoices = [
-      makeInvoice("inv-a", "p1", "customer_invoice", 40000n, "posted", {
-        issueDate: "2026-03-01",
-        dueDate: "2026-03-30",
-      }),
-      makeInvoice("inv-b", "p2", "customer_invoice", 60000n, "posted", { issueDate: "2026-04-30" }),
-      INV_DRAFT,
-      INV_VOID,
-      BILL,
-    ];
-    const brief = buildDailyBrief(ctx, buildSource({ invoices }), CONFIG, WINDOW);
-    expect(brief.findings.filter((f) => f.code === "ar_concentration").map((f) => f.id)).toEqual([
-      "ar_concentration:USD:2:p2",
-    ]);
+  it("flags a margin that fell by 5 points, not by 4.99", () => {
+    const cost = (amount: bigint) => checksOf(briefOf({ journalEntries: [...LEDGER.slice(0, 3), post("je-4", "2026-04-10", COGS, INV, amount)] }));
+    expect(cost(22500n)).toContain("margin_fell");
+    expect(cost(22497n)).not.toContain("margin_fell");
   });
 
-  it("flags net PPV above 200 bps of COGS and ignores it at the exact boundary", () => {
-    const at601 = buildDailyBrief(ctx, buildSource(), CONFIG, WINDOW);
-    expect(at601.findings.map((f) => f.id)).toContain("ppv_spike:USD:2");
-
-    const journalEntries = [...LEDGER.slice(0, 6), post("je-7b", "2026-04-13", PPV, INTERIM, 600n)];
-    const at600 = buildDailyBrief(ctx, buildSource({ journalEntries }), CONFIG, WINDOW);
-    expect(at600.findings.map((f) => f.code)).not.toContain("ppv_spike");
+  it("flags price variance over 2% of the cost of goods sold, in either direction, and is silent without the account", () => {
+    const variance = (debit: string, credit: string, amount: bigint) => checksOf(briefOf({ journalEntries: [...LEDGER.slice(0, 6), post("je-7", "2026-04-13", debit, credit, amount)] }));
+    expect(variance(PPV, INTERIM, 600n)).not.toContain("purchase_prices_drifted");
+    expect(variance(PPV, INTERIM, 601n)).toContain("purchase_prices_drifted");
+    expect(variance(INTERIM, PPV, 601n)).toContain("purchase_prices_drifted");
+    const { purchasePriceVarianceAccountId: _ppv, ...without } = CONFIG;
+    const brief = briefOf({}, without);
+    expect(checksOf(brief)).not.toContain("purchase_prices_drifted");
+    expect(brief.notChecked).toEqual([]);
   });
 
-  it("emits margin_compression when margin falls by at least 500 bps versus the preceding period", () => {
-    const brief = buildDailyBrief(ctx, buildSource(), CONFIG, WINDOW);
-    expect(brief.findings.find((f) => f.code === "margin_compression")?.message).toContain(
-      "from 6000 to 4000 bps",
-    );
-  });
-
-  it("reports unreconciled bank lines when statement lines are provided", () => {
-    const bankStatementLines = [bankLine("bl-1", "unmatched"), bankLine("bl-2", "unmatched"), bankLine("bl-3", "reconciled")];
-    const brief = buildDailyBrief(ctx, buildSource({ bankStatementLines }), CONFIG, WINDOW);
-    expect(brief.kpis.unreconciledBankLineCount).toBe(2);
-    expect(brief.findings.map((f) => [f.id, f.severity])).toContainEqual([
-      "unreconciled_bank_lines:all",
-      "info",
-    ]);
-    expect(brief.skipped.map((s) => s.code)).not.toContain("unreconciled_bank_lines");
-  });
-
-  it("places a critical ledger_unbalanced finding before every warning and info", () => {
+  it("puts a ledger that does not balance before everything else", () => {
     const corrupt: JournalEntry = {
       id: "je-corrupt",
       ...scope,
@@ -694,13 +631,16 @@ describe("Pulse daily brief: detectors, ordering and exact thresholds (spec §3.
       postedAt: "2026-04-02T00:00:00.000Z",
       status: "posted",
     };
-    const brief = buildDailyBrief(ctx, buildSource({ journalEntries: [...LEDGER, corrupt] }), CONFIG, WINDOW);
-    expect(brief.findings[0]).toMatchObject({
-      id: "ledger_unbalanced:USD:2",
-      code: "ledger_unbalanced",
-      severity: "critical",
-    });
-    expect(brief.findings.slice(1).map((f) => f.severity)).not.toContain("critical");
+    expect(briefOf({ journalEntries: [...LEDGER, corrupt] }).findings[0]).toEqual({ check: "ledger_unbalanced", state: "stopped", debits: usd(227701n), credits: usd(227691n) });
+  });
+
+  it("names an unmarked payment account only when there is a cash figure it is missing from", () => {
+    const totals = computeTotals(ctx, buildSource(), CONFIG, TODAY);
+    const till = { id: "till", name: "1050 Till" };
+    const ledger = { ...totals.ledger!, unmarkedPaymentAccounts: [till] };
+    expect(buildBrief({ ...totals, ledger }).findings.at(-1)).toEqual({ check: "payment_account_unmarked", state: "attention", account: till });
+    const { cash: _cash, ...noCash } = ledger;
+    expect(checksOf(buildBrief({ ...totals, ledger: noCash }))).not.toContain("payment_account_unmarked");
   });
 });
 
@@ -764,7 +704,7 @@ describe("Pulse pivot executor: allowlisted queries (spec §3.3)", () => {
       [USD, 0, 900n],
       [USD, 2, 300n],
     ]);
-    expect(computePulseKpis(ctx, source, CONFIG, WINDOW).openAr).toEqual([
+    expect(totalsOf(source).customers.open).toEqual([
       createMoney(700n, EUR, 2),
       createMoney(900n, USD, 0),
       createMoney(300n, USD, 2),
@@ -792,17 +732,12 @@ describe("Pulse as-of open items (accounting-settlements spec §4)", () => {
     postedOn: "2026-03-01",
     settlements: [{ entryId: "je-late", date: "2026-04-15", amount: usd(10000n) }],
   };
-  const EARLY: PulseWindow = { asOfDate: "2026-04-10", period: { from: "2026-04-01", to: "2026-04-10" } };
+  const EARLY = "2026-04-10";
 
-  it("counts an invoice paid after asOfDate as open at asOfDate, and drops it once paid", () => {
+  it("counts an invoice paid later as open today, and drops it once paid", () => {
     const source = buildSource({ invoices: [paidLater] });
-    const early = computePulseKpis(ctx, source, CONFIG, EARLY);
-    expect(early.openAr).toEqual([usd(10000n)]);
-    expect(early.overdueAr).toEqual([usd(10000n)]);
-
-    const current = computePulseKpis(ctx, source, CONFIG, WINDOW);
-    expect(current.openAr).toEqual([]);
-    expect(current.overdueAr).toEqual([]);
+    expect(totalsOf(source, CONFIG, EARLY).customers).toEqual({ open: [usd(10000n)], late: [{ amount: usd(10000n), oldestDays: 10 }] });
+    expect(totalsOf(source).customers).toEqual({ open: [], late: [] });
   });
 
   it("keeps the pivot open_amount at current state", () => {
@@ -814,72 +749,6 @@ describe("Pulse as-of open items (accounting-settlements spec §4)", () => {
     expect(result.rows[0]?.values["open_amount"]).toBe(0n);
   });
 
-  it("drops zero as-of rows so no empty currency group appears", () => {
-    const kpis = computePulseKpis(ctx, buildSource({ invoices: [paidLater] }), CONFIG, WINDOW);
-    expect(kpis.openAr).toEqual([]);
-    expect(kpis.netCashPosition).toEqual(computePulseKpis(ctx, buildSource({ invoices: [] }), CONFIG, WINDOW).netCashPosition);
-  });
-
-  it("reports legacy invoices with unexplained payments in skipped with the affected count", () => {
-    const brief = buildDailyBrief(ctx, buildSource(), CONFIG, WINDOW);
-    expect(brief.skipped).toContainEqual({
-      code: "as_of_open_items",
-      reason: "1 invoice(s) have payments without dates; counted as paid at every date",
-    });
-  });
-
-  it("does not report as_of_open_items when every payment is dated", () => {
-    const brief = buildDailyBrief(ctx, buildSource({ invoices: [paidLater] }), CONFIG, WINDOW);
-    expect(brief.skipped.map((s) => s.code)).not.toContain("as_of_open_items");
-  });
-});
-
-describe("Pulse BYOK ports (spec §3.5)", () => {
-  it("narrates over a clone: a mutating narrator cannot change the original brief", async () => {
-    const brief = buildDailyBrief(ctx, buildSource(), CONFIG, WINDOW);
-    const snapshot = structuredClone(brief);
-    const narrator: PulseBriefNarrator = {
-      narrate: async (b) => {
-        (b.findings as PulseFinding[]).push({
-          id: "tampered",
-          code: "pending_proposals",
-          severity: "critical",
-          message: "tampered",
-        });
-        (b.kpis.cashBalance as Money[]).length = 0;
-        return "ok";
-      },
-    };
-
-    const out = await narrateBrief(brief, narrator);
-
-    expect(out).toEqual({ text: "ok", epistemicState: "zenith_indigo" });
-    expect(brief).toEqual(snapshot);
-    expect(brief.findings).toHaveLength(snapshot.findings.length);
-    expect(brief.kpis.cashBalance).toEqual([usd(150000n)]);
-  });
-
-  it("returns zenith_indigo epistemic state for translated queries and accepts a valid spec", async () => {
-    const out = await translatePulseQuery("top customers", {
-      translate: async () => ({ dataset: "invoices", dimensions: ["partyId"], measures: ["open_amount"] }),
-    });
-    expect(out.epistemicState).toBe("zenith_indigo");
-    expect(out.spec.dataset).toBe("invoices");
-  });
-
-  it("rejects translator output with unknown dataset, field, extra key, op gt, or between on a non-time field", async () => {
-    const rejected: readonly unknown[] = [
-      { dataset: "unknown_set", measures: ["count"] },
-      { dataset: "invoices", dimensions: ["secretColumn"], measures: ["count"] },
-      { dataset: "invoices", measures: ["count"], filters: [{ field: "secretColumn", op: "eq", value: "x" }] },
-      { dataset: "invoices", measures: ["count"], extra: 1 },
-      { dataset: "invoices", measures: ["count"], filters: [{ field: "issueDate", op: "gt", value: "2026-01-01" }] },
-      { dataset: "invoices", measures: ["count"], filters: [{ field: "partyId", op: "between", from: "a", to: "z" }] },
-    ];
-    for (const payload of rejected) {
-      await expect(translatePulseQuery("q", { translate: async () => payload })).rejects.toThrow();
-    }
-  });
 });
 
 describe("I-PULSE-01: determinism and deep-frozen inputs", () => {
@@ -898,11 +767,9 @@ describe("I-PULSE-01: determinism and deep-frozen inputs", () => {
             }),
           );
 
-          const kpis = computePulseKpis(ctx, source, CONFIG, WINDOW);
-          expect(computePulseKpis(ctx, source, CONFIG, WINDOW)).toEqual(kpis);
-
-          const brief: DailyBrief = buildDailyBrief(ctx, source, CONFIG, WINDOW);
-          expect(buildDailyBrief(ctx, source, CONFIG, WINDOW)).toEqual(brief);
+          const totals = computeTotals(ctx, source, CONFIG, TODAY);
+          expect(computeTotals(ctx, source, CONFIG, TODAY)).toEqual(totals);
+          expect(buildBrief(totals)).toEqual(buildBrief(totals));
 
           const query = { dataset: "invoices", dimensions: ["partyId"], measures: ["open_amount"] };
           expect(runPulseQuery(ctx, source, query)).toEqual(runPulseQuery(ctx, source, query));
@@ -917,23 +784,9 @@ describe("I-PULSE-02: foreign tenant or company rows fail closed in every source
   type Scope = { readonly tenantId: string; readonly companyId: string };
   const withScope = <T extends Scope>(row: T, target: Scope): T => ({ ...row, ...target });
 
-  const BASE_WITH_OPTIONALS = buildSource({
-    reorderRules: [
-      {
-        ...scope,
-        id: "rule-1",
-        productId: "p-a",
-        locationId: "loc-main",
-        minQty: toDecimalString("1"),
-        maxQty: toDecimalString("5"),
-        isActive: true,
-      },
-    ],
-    bankStatementLines: [bankLine("bl-1", "unmatched")],
-  });
-
   const INJECTORS: readonly ((source: PulseSource, target: Scope) => PulseSource)[] = [
     (s, t) => ({ ...s, accounts: [...s.accounts, withScope(ACCOUNTS[0]!, t)] }),
+    (s, t) => ({ ...s, parties: [...s.parties, withScope(PARTIES[0]!, t)] }),
     (s, t) => ({ ...s, journalEntries: [...s.journalEntries, withScope(LEDGER[0]!, t)] }),
     (s, t) => ({ ...s, invoices: [...s.invoices, withScope(BASE_INVOICES[0]!, t)] }),
     (s, t) => ({ ...s, opportunities: [...s.opportunities, withScope(OPPORTUNITIES[0]!, t)] }),
@@ -950,12 +803,6 @@ describe("I-PULSE-02: foreign tenant or company rows fail closed in every source
       inventory: { ...s.inventory, valuationLayers: [...s.inventory.valuationLayers, withScope(LAYER_DERIVED, t)] },
     }),
     (s, t) => ({ ...s, purchaseOrders: [...s.purchaseOrders, withScope(PURCHASE_ORDERS[0]!, t)] }),
-    (s, t) => ({ ...s, proposals: [...s.proposals, withScope(PROPOSALS[0]!, t)] }),
-    (s, t) => ({ ...s, reorderRules: [...(s.reorderRules ?? []), withScope(BASE_WITH_OPTIONALS.reorderRules![0]!, t)] }),
-    (s, t) => ({
-      ...s,
-      bankStatementLines: [...(s.bankStatementLines ?? []), withScope(bankLine("bl-x", "unmatched"), t)],
-    }),
   ];
 
   const FOREIGN_SCOPES: readonly Scope[] = [
@@ -963,15 +810,14 @@ describe("I-PULSE-02: foreign tenant or company rows fail closed in every source
     { tenantId: TENANT, companyId: "co-other" },
   ];
 
-  it("throws TenantIsolationError from computePulseKpis, buildDailyBrief and runPulseQuery", () => {
+  it("throws TenantIsolationError from computeTotals and runPulseQuery", () => {
     fc.assert(
       fc.property(
         fc.integer({ min: 0, max: INJECTORS.length - 1 }),
         fc.constantFrom(...FOREIGN_SCOPES),
         (index, target) => {
-          const source = INJECTORS[index]!(BASE_WITH_OPTIONALS, target);
-          expect(() => computePulseKpis(ctx, source, CONFIG, WINDOW)).toThrow(TenantIsolationError);
-          expect(() => buildDailyBrief(ctx, source, CONFIG, WINDOW)).toThrow(TenantIsolationError);
+          const source = INJECTORS[index]!(buildSource(), target);
+          expect(() => computeTotals(ctx, source, CONFIG, TODAY)).toThrow(TenantIsolationError);
           expect(() => runPulseQuery(ctx, source, CUSTOMER_INVOICE_COUNT_SPEC)).toThrow(TenantIsolationError);
         },
       ),
@@ -991,7 +837,7 @@ describe("I-PULSE-03: multi-currency and multi-scale groups equal independent pe
           const entries = entrySpecs.map((spec, i) =>
             post(`je-${i}`, spec.date, CASH, REV, spec.amount, spec.group.currency, spec.group.scale),
           );
-          const kpis = computePulseKpis(ctx, buildSource({ invoices, journalEntries: entries }), CONFIG, WINDOW);
+          const kpis = totalsOf(buildSource({ invoices, journalEntries: entries }));
 
           const expectedAr: Record<string, bigint> = {};
           const expectedAp: Record<string, bigint> = {};
@@ -1003,14 +849,14 @@ describe("I-PULSE-03: multi-currency and multi-scale groups equal independent pe
           }
           const expectedCash: Record<string, bigint> = {};
           for (const spec of entrySpecs) {
-            if (spec.date > WINDOW.asOfDate) continue;
+            if (spec.date > TODAY) continue;
             const key = unitKey(spec.group);
             expectedCash[key] = (expectedCash[key] ?? 0n) + spec.amount;
           }
 
-          expect(sumByUnit(kpis.openAr)).toEqual(expectedAr);
-          expect(sumByUnit(kpis.openAp)).toEqual(expectedAp);
-          expect(sumByUnit(kpis.cashBalance)).toEqual(expectedCash);
+          expect(sumByUnit(kpis.customers.open)).toEqual(expectedAr);
+          expect(sumByUnit(kpis.suppliers.open)).toEqual(expectedAp);
+          expect(sumByUnit(kpis.cash!)).toEqual(expectedCash);
         },
       ),
       { numRuns: 1000 },
@@ -1067,10 +913,9 @@ describe("I-PULSE-04: pivot totals equal ungrouped totals and KPI values", () =>
             invoices: invoiceSpecs.map(toInvoice),
             opportunities,
             purchaseOrders: [],
-            proposals: [],
             inventory: { products: [], locations: [], moves: [], reservations: [], valuationLayers },
           });
-          const kpis = computePulseKpis(ctx, source, CONFIG, WINDOW);
+          const kpis = totalsOf(source);
 
           const pivotSums = (
             dataset: "invoices" | "opportunities" | "inventory_valuation",
@@ -1088,21 +933,20 @@ describe("I-PULSE-04: pivot totals equal ungrouped totals and KPI values", () =>
 
           const invoiceTotal = pivotSums("invoices", "open_amount", []);
           expect(pivotSums("invoices", "open_amount", ["direction"], (r) => r.keys["direction"] === "customer_invoice")).toEqual(
-            nonZero(sumByUnit(kpis.openAr)),
+            nonZero(sumByUnit(kpis.customers.open)),
           );
           expect(pivotSums("invoices", "open_amount", ["direction"], (r) => r.keys["direction"] === "vendor_bill")).toEqual(
-            nonZero(sumByUnit(kpis.openAp)),
+            nonZero(sumByUnit(kpis.suppliers.open)),
           );
-          expect(invoiceTotal).toEqual(nonZero(sumByUnit([...kpis.openAr, ...kpis.openAp])));
+          expect(invoiceTotal).toEqual(nonZero(sumByUnit([...kpis.customers.open, ...kpis.suppliers.open])));
           expect(pivotSums("invoices", "open_amount", ["partyId"])).toEqual(invoiceTotal);
 
           const weightedTotal = pivotSums("opportunities", "weighted_revenue", []);
-          expect(weightedTotal).toEqual(nonZero(sumByUnit(kpis.weightedPipeline)));
+          expect(weightedTotal).toEqual(nonZero(sumByUnit(kpis.openDeals!)));
           expect(pivotSums("opportunities", "weighted_revenue", ["stageId"])).toEqual(weightedTotal);
 
           const valueTotal = pivotSums("inventory_valuation", "value", []);
-          expect(valueTotal).toEqual(nonZero(sumByUnit(kpis.inventoryValue)));
-          expect(nonZero(sumByUnit(kpis.inventoryValueByProduct.map((p) => p.value)))).toEqual(valueTotal);
+          expect(valueTotal).toEqual(nonZero(sumByUnit(kpis.stockValue!)));
           expect(pivotSums("inventory_valuation", "value", ["productId"])).toEqual(valueTotal);
         },
       ),
@@ -1124,37 +968,49 @@ describe("I-PULSE-05: cash, revenue and COGS reconcile with computeTrialBalance"
         const entries = specs.map((s, i) =>
           post(`je-${i}`, s.date, POOL[s.debit]!, POOL[(s.debit + s.offset) % POOL.length]!, s.amount),
         );
-        const kpis = computePulseKpis(ctx, buildSource({ journalEntries: entries }), CONFIG, WINDOW);
+        const kpis = totalsOf(buildSource({ journalEntries: entries }));
 
-        const upToAsOf = computeTrialBalance(entries.filter((e) => e.entryDate <= WINDOW.asOfDate));
+        const upToAsOf = computeTrialBalance(entries.filter((e) => e.entryDate <= TODAY));
         const inWindow = computeTrialBalance(
-          entries.filter((e) => e.entryDate >= WINDOW.period.from && e.entryDate <= WINDOW.period.to),
+          entries.filter((e) => e.entryDate >= APRIL.from && e.entryDate <= APRIL.to),
         );
         expect(upToAsOf.isBalanced).toBe(true);
         expect(inWindow.isBalanced).toBe(true);
 
-        expect(sumByUnit(kpis.cashBalance)["USD:2"] ?? 0n).toBe(balance(upToAsOf, CASH));
-        expect(sumByUnit(kpis.revenue)["USD:2"] ?? 0n).toBe(-balance(inWindow, REV));
-        expect(sumByUnit(kpis.cogs)["USD:2"] ?? 0n).toBe(balance(inWindow, COGS));
+        expect(sumByUnit(kpis.cash!)["USD:2"] ?? 0n).toBe(balance(upToAsOf, CASH));
+        expect(sumByUnit(kpis.revenue.now)["USD:2"] ?? 0n).toBe(-balance(inWindow, REV));
+        expect(sumByUnit(kpis.costOfGoodsSold!.now)["USD:2"] ?? 0n).toBe(balance(inWindow, COGS));
       }),
       { numRuns: 1000 },
     );
   });
 });
 
-describe("I-PULSE-06: random strings are rejected at pivot and translator boundaries", () => {
-  it("rejects every random string as a pivot spec and as a translator payload", async () => {
-    await fc.assert(
-      fc.asyncProperty(fc.string(), async (text) => {
+describe("I-PULSE-06: unknown names and random text are refused", () => {
+  it("rejects an unknown dataset, field, extra key or operator, and between on a field without dates", () => {
+    for (const query of [
+      { dataset: "unknown_set", measures: ["count"] },
+      { dataset: "invoices", dimensions: ["secretColumn"], measures: ["count"] },
+      { dataset: "invoices", measures: ["count"], filters: [{ field: "secretColumn", op: "eq", value: "x" }] },
+      { dataset: "invoices", measures: ["count"], extra: 1 },
+      { dataset: "invoices", measures: ["count"], filters: [{ field: "issueDate", op: "gt", value: "2026-01-01" }] },
+      { dataset: "invoices", measures: ["count"], filters: [{ field: "partyId", op: "between", from: "a", to: "z" }] },
+    ]) {
+      expect(() => runPulseQuery(ctx, buildSource(), query)).toThrow();
+    }
+  });
+
+  it("rejects every random string", () => {
+    fc.assert(
+      fc.property(fc.string(), (text) => {
         expect(() => runPulseQuery(ctx, buildSource(), text)).toThrow();
-        await expect(translatePulseQuery(text, { translate: async () => text })).rejects.toThrow();
       }),
       { numRuns: 1000 },
     );
   });
 });
 
-describe("I-PULSE-07: pivot money stays partitioned by currency and scale under ordering", () => {
+describe("I-PULSE-03: pivot money stays partitioned by currency and scale under ordering", () => {
   it("never merges currencies, orders within each unit by value desc, and sums per (party, unit)", () => {
     fc.assert(
       fc.property(fc.array(invoiceSpecArb, { minLength: 1, maxLength: 12 }), (specs) => {
@@ -1209,24 +1065,11 @@ describe("Pulse hardening", () => {
     };
     const source = buildSource({ inventory: { ...INVENTORY, valuationLayers: [layer] } });
     // 123456789012.345678 * 1000000000001 = 123456789012469134789012.345678
-    expect(computePulseKpis(ctx, source, CONFIG, WINDOW).inventoryValue).toEqual([
+    expect(totalsOf(source).stockValue).toEqual([
       usd(123456789012469134789012n),
     ]);
   });
 
-  it("I-PULSE-07: narrator and translator output is never ozeno_jade", async () => {
-    const brief = buildDailyBrief(ctx, buildSource(), CONFIG, WINDOW);
-    await fc.assert(
-      fc.asyncProperty(fc.string(), fc.integer({ min: 1, max: 1000 }), async (text, limit) => {
-        const narrated = await narrateBrief(brief, { narrate: async () => text });
-        const translated = await translatePulseQuery(text, {
-          translate: async () => ({ dataset: "invoices", measures: ["count"], limit }),
-        });
-        expect([narrated.epistemicState, translated.epistemicState]).toEqual(["zenith_indigo", "zenith_indigo"]);
-      }),
-      { numRuns: 1000 },
-    );
-  });
 });
 
 describe("Pulse pivot default status filter", () => {

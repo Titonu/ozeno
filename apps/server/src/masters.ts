@@ -111,12 +111,23 @@ export const changeProduct = defineCommand({
 
 /* ---- Accounts ---- */
 
+const isCash = z.boolean().describe("True for a bank or cash account: it counts in the cash balance. Only an asset account can be one.");
+
+/** Receivables, input tax and stock follow their documents, so none of them is money in hand. */
+async function requireMayHoldCash(db: OzenoDb, ctx: AuthorizedContext, accountId: string): Promise<void> {
+  const posting = await findPostingSettings(db, ctx);
+  const inventory = await loadValuationAccounts(db, ctx);
+  if ([posting?.accounts.arAccountId, posting?.accounts.taxReceivableAccountId, inventory?.inventoryAssetAccountId].includes(accountId)) {
+    throw new FieldConflictError("isCash", "The company's settings use this account for receivables, input tax or stock, so it cannot be a bank or cash account");
+  }
+}
+
 const code = text(20).describe("The account code, unique in the company, such as 5200.");
 
 export const addAccount = defineCommand({
   name: "accounting.account.create",
   permissions: ["accounting:write"],
-  input: z.object({ id: newId, code, name, type: z.enum(["asset", "liability", "equity", "revenue", "expense"]).describe("What kind of account it is. It cannot be changed later.") }).strict(),
+  input: z.object({ id: newId, code, name, type: z.enum(["asset", "liability", "equity", "revenue", "expense"]).describe("What kind of account it is. It cannot be changed later."), isCash: isCash.optional() }).strict(),
   async run(db, ctx, input) {
     // Setup only runs in an empty company, so one early account would block it for good.
     if (await needsSetup(db, ctx)) {
@@ -142,13 +153,16 @@ export const changeAccount = defineCommand({
   name: "accounting.account.update",
   permissions: ["accounting:write"],
   input: z
-    .object({ accountId: idOf("the account", "accounting.account.list"), code: code.optional(), name: name.optional(), isActive: isActive.optional() })
+    .object({ accountId: idOf("the account", "accounting.account.list"), code: code.optional(), name: name.optional(), isActive: isActive.optional(), isCash: isCash.optional() })
     .strict()
     .refine(changesSomething, CHANGES_NOTHING)
       .describe(ONE_CHANGE),
   async run(db, ctx, { accountId, ...changes }) {
     if (changes.isActive === false) {
       await requireNotInSettings(db, ctx, accountId);
+    }
+    if (changes.isCash === true) {
+      await requireMayHoldCash(db, ctx, accountId);
     }
     await updateAccount(db, ctx, accountId, changes);
     return { id: accountId };

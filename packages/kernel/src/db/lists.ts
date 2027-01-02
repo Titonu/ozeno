@@ -36,6 +36,7 @@ export interface ListedAccount {
   readonly name: string;
   readonly type: string;
   readonly isActive: boolean;
+  readonly isCash: boolean;
   readonly balance: { readonly side: "debit" | "credit"; readonly amount: Money };
 }
 
@@ -49,7 +50,7 @@ export async function pageAccounts(
   const pages = paging("account", [[accounts.code, "text"]], "asc", filter);
   const { rows, ...rest } = pages.page(
     await db
-      .select({ id: accounts.id, code: accounts.code, name: accounts.name, type: accounts.type, isActive: accounts.isActive, position: pages.position })
+      .select({ id: accounts.id, code: accounts.code, name: accounts.name, type: accounts.type, isActive: accounts.isActive, isCash: accounts.isCash, position: pages.position })
       .from(accounts)
       .where(
         and(
