@@ -1,6 +1,6 @@
-import { and, eq, inArray, lt, or, sql } from "drizzle-orm";
+import { and, eq, inArray, lt, or, sql, type SQL } from "drizzle-orm";
 import { trimDecimalZeros, type SecurityContext } from "@ozeno/kernel";
-import { betweenDays, containsText, hasNumber, inCompany, paging, parties, type OzenoDb, type Page, type PageRequest } from "@ozeno/kernel/db";
+import { betweenDays, containsText, hasNumber, inCompany, paging, parties, valueOf, type OzenoDb, type Page, type PageRequest } from "@ozeno/kernel/db";
 import { products } from "@ozeno/inventory/pg";
 import type { Opportunity, PipelineStageDefinition, SalesOrder } from "../index.js";
 import { loadSalesOrder, loadSalesOrders, opportunityOf, type DeliveryLine } from "./load.js";
@@ -40,7 +40,7 @@ export interface ListedOpportunity {
 export async function pageOpportunities(
   db: OzenoDb,
   ctx: Scope,
-  filter: PageRequest & { readonly search?: string | undefined; readonly stageId?: string | undefined; readonly partyId?: string | undefined },
+  filter: PageRequest & { readonly search?: string | undefined; readonly stageId?: string | undefined; readonly partyId?: string | undefined; readonly notLost?: boolean | undefined },
 ): Promise<Page<ListedOpportunity>> {
   const pages = paging("opportunity", [[opportunities.title, "text"], [opportunities.id, "text"]], "asc", filter);
   const rows = await db
@@ -54,6 +54,7 @@ export async function pageOpportunities(
         containsText([opportunities.title, parties.name], filter.search),
         filter.stageId === undefined ? undefined : eq(opportunities.stageId, filter.stageId),
         filter.partyId === undefined ? undefined : eq(opportunities.partyId, filter.partyId),
+        filter.notLost === true ? sql`${pipelineStages.category} <> 'lost'` : undefined,
         pages.after,
       ),
     )
@@ -61,6 +62,26 @@ export async function pageOpportunities(
     .limit(pages.limit);
   const { rows: shown, ...rest } = pages.page(rows);
   return { ...rest, rows: shown.map(({ row, contact, stage }) => ({ opportunity: opportunityOf(row, ctx), contact, stage })) };
+}
+
+/**
+ * What the open deals are expected to bring in, each weighted by its chance, and how many there are.
+ * Added up in PostgreSQL as `computeWeightedPipeline` does it: each deal rounded half up to the smallest unit.
+ * Undefined when the company has no deal at all.
+ */
+export async function readPipelineTotal(db: OzenoDb, ctx: Scope): Promise<{ readonly totalWeightedMinor: bigint; readonly openCount: number } | undefined> {
+  const open = sql`${pipelineStages.category} = 'open'`;
+  const [row] = await db
+    .select({
+      deals: sql<number>`count(*)::int`,
+      openCount: sql<number>`(count(*) FILTER (WHERE ${open}))::int`,
+      // `* 0.0001`, not `/ 10000`: a division inside round() would round twice on very large amounts.
+      weighted: sql<string>`COALESCE(sum(round(${opportunities.expectedRevenue} * power(10::numeric, ${opportunities.scale}) * ${opportunities.probabilityBps} * 0.0001)) FILTER (WHERE ${open}), 0)::text`,
+    })
+    .from(opportunities)
+    .innerJoin(pipelineStages, and(inCompany(pipelineStages, ctx), eq(pipelineStages.id, opportunities.stageId)))
+    .where(inCompany(opportunities, ctx));
+  return row === undefined || row.deals === 0 ? undefined : { totalWeightedMinor: BigInt(row.weighted.replace(/\.0*$/, "")), openCount: row.openCount };
 }
 
 export interface ListedSalesOrder {
@@ -80,15 +101,16 @@ export interface SalesOrderFilter {
 /** Newest first. */
 export async function pageSalesOrders(db: OzenoDb, ctx: Scope, filter: PageRequest & SalesOrderFilter): Promise<Page<ListedSalesOrder>> {
   const pages = paging("sales_order", [[salesOrders.number, "bigint"]], "desc", filter);
+  // Every order has its customer. Read by key, which needs no statistics to be planned well.
+  const customer = valueOf(parties.name, parties, ctx, salesOrders.partyId) as SQL<string>;
   const { rows, ...rest } = pages.page(
     await db
-      .select({ id: salesOrders.id, customer: parties.name, position: pages.position })
+      .select({ id: salesOrders.id, customer, position: pages.position })
       .from(salesOrders)
-      .innerJoin(parties, and(inCompany(parties, ctx), eq(parties.id, salesOrders.partyId)))
       .where(
         and(
           inCompany(salesOrders, ctx),
-          filter.search === undefined ? undefined : or(containsText([parties.name], filter.search), hasNumber(salesOrders.number, filter.search)),
+          filter.search === undefined ? undefined : or(containsText([customer], filter.search), hasNumber(salesOrders.number, filter.search)),
           filter.status === undefined ? undefined : eq(salesOrders.status, filter.status),
           filter.partyId === undefined ? undefined : eq(salesOrders.partyId, filter.partyId),
           filter.productId === undefined
@@ -115,7 +137,7 @@ export async function loadListedSalesOrder(db: OzenoDb, ctx: Scope, id: string):
 export async function pageDeliveries(
   db: OzenoDb,
   ctx: Scope,
-  filter: PageRequest & { readonly search?: string | undefined; readonly productId?: string | undefined },
+  filter: PageRequest & { readonly search?: string | undefined; readonly productId?: string | undefined; readonly orderId?: string | undefined },
 ): Promise<Page<DeliveryLine>> {
   const line = salesOrderLines;
   const pages = paging("delivery", [[salesOrders.number, "bigint"], [line.lineNo, "integer"]], "asc", filter);
@@ -145,6 +167,7 @@ export async function pageDeliveries(
         lt(line.deliveredQty, line.quantity),
         filter.search === undefined ? undefined : or(containsText([parties.name, products.sku, products.name], filter.search), hasNumber(salesOrders.number, filter.search)),
         filter.productId === undefined ? undefined : eq(products.id, filter.productId),
+        filter.orderId === undefined ? undefined : eq(line.orderId, filter.orderId),
         pages.after,
       ),
     )

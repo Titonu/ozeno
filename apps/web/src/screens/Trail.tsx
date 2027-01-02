@@ -274,7 +274,7 @@ interface TrailProps extends Links {
   /** What the page calls its record, such as "order": it is in the line under the note field. */
   readonly noun: string;
   /** Changes when the record may have changed, as for the strip. */
-  readonly version: unknown;
+  readonly version: number;
 }
 
 const problem = (error: unknown, fallback: string): string => (error instanceof ApiError ? error.message : fallback);

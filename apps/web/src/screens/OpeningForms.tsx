@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { fetchContacts, fetchProducts, newId, runAction, type DashboardData } from "../api";
+import { fetchContacts, fetchProducts, newId, runAction, type DashboardData, type ProductsQuery } from "../api";
 import { accountsOfType, type Option } from "../choices";
 import { Typed } from "../typed";
 import { FormPage } from "../ui/FormPage";
@@ -70,26 +70,34 @@ export function OpeningInvoiceForm({ data, onSaved, onClose }: FormProps<Pick<Da
   );
 }
 
-/** A product to choose, with the unit it is counted in. */
-interface ProductOption extends Option {
+/** A product to choose, with its name and the unit it is counted in. */
+export interface ProductOption extends Option {
+  readonly name: string;
   readonly uom: string;
 }
 
-const searchProducts = async (search: string): Promise<readonly ProductOption[]> =>
-  (await fetchProducts({ search, isActive: true }, { limit: MOST_MATCHES })).rows.map((product) => ({ value: product.id, label: `${product.sku} ${product.name}`, uom: product.uom }));
+export const productOption = (id: string, sku: string, name: string, uom: string): ProductOption => ({ value: id, label: `${sku} ${name}`, name, uom });
+
+export const searchProducts = async (search: string, only: ProductsQuery = {}): Promise<readonly ProductOption[]> =>
+  (await fetchProducts({ ...only, search, isActive: true }, { limit: MOST_MATCHES })).rows.map((product) => productOption(product.id, product.sku, product.name, product.uom));
+
+/** Search for a product by typing. A field hands back an id and a label only, so the rest is kept in `found`. */
+export function useProductSearch(only: ProductsQuery = {}) {
+  const [found] = useState(() => new Map<string, ProductOption>());
+  const search = async (text: string): Promise<readonly ProductOption[]> => {
+    const options = await searchProducts(text, only);
+    for (const option of options) {
+      found.set(option.value, option);
+    }
+    return options;
+  };
+  return { search, found };
+}
 
 export function OpeningStockForm({ data, onSaved, onClose }: FormProps<Pick<DashboardData, "currency" | "scale" | "fiscalPeriods">>) {
   const [id] = useState(newId);
   const [product, setProduct] = useState<ProductOption | null>(null);
-  /** The units of the products found so far: the field hands back a name and an id only. */
-  const [units] = useState(() => new Map<string, string>());
-  const search = async (text: string) => {
-    const found = await searchProducts(text);
-    for (const option of found) {
-      units.set(option.value, option.uom);
-    }
-    return found;
-  };
+  const { search, found } = useProductSearch();
   const [quantity, setQuantity] = useState("");
   const [unitCost, setUnitCost] = useState("");
   const [postingDate, setPostingDate] = useState(() => firstOpenDay(data));
@@ -111,8 +119,8 @@ export function OpeningStockForm({ data, onSaved, onClose }: FormProps<Pick<Dash
     >
       {(error) => (
         <>
-          <SearchInput label="Product" autoFocus value={product} onChange={(next) => setProduct(next === null ? null : { ...next, uom: units.get(next.value) ?? "" })} search={search} {...error("productId")} />
-          <NumberInput label={product === null || product.uom === "" ? "Quantity" : `Quantity, ${product.uom}`} value={quantity} onChange={setQuantity} {...error("quantity")} />
+          <SearchInput label="Product" autoFocus value={product} onChange={(next) => setProduct(next === null ? null : (found.get(next.value) ?? null))} search={search} {...error("productId")} />
+          <NumberInput label={product === null ? "Quantity" : `Quantity, ${product.uom}`} value={quantity} onChange={setQuantity} {...error("quantity")} />
           <NumberInput label={`Cost of one, ${data.currency}`} value={unitCost} onChange={setUnitCost} {...error("unitCostMinor")} />
           <DateInput label="Post on" help="A date in an open period, usually your first day with Ozeno." value={postingDate} onChange={setPostingDate} {...error("postingDate")} />
         </>

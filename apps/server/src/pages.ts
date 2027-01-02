@@ -5,7 +5,7 @@ import { subtractMoney, type AuditEvent, type JournalEntry } from "@ozeno/kernel
 import { computeInvoiceTotals, type Invoice } from "@ozeno/accounting";
 import { findEntryDocuments, findListedInvoice, findPostingSettings, invoices, listPayments, pageInvoices, type EntryDocument } from "@ozeno/accounting/pg";
 import { loadStages, opportunities, pipelineStages, salesOrders } from "@ozeno/crm/pg";
-import { loadValuationAccounts, locations, pageProducts, products } from "@ozeno/inventory/pg";
+import { loadValuationAccounts, locations, products } from "@ozeno/inventory/pg";
 import { isMatchedBill, purchaseOrders } from "@ozeno/purchase/pg";
 import {
   accounts,
@@ -27,15 +27,16 @@ import {
   type OzenoDb,
   type Permission,
 } from "@ozeno/kernel/db";
+import { isActive, paged, search, SHORT_LIST_LIMIT, type ListRead, type RecordRead } from "./page-parts.js";
 import { needsSetup } from "./setup.js";
+import { TRADE_LISTS, TRADE_RECORDS } from "./trade-pages.js";
 
 /**
  * What each page reads for itself (specs/page-loading.spec.md §3). No role gets a field here that the
  * dashboard does not give it.
  */
 
-/** Lists that people set up by hand hold this many rows at most. */
-export const SHORT_LIST_LIMIT = 2000;
+export { SHORT_LIST_LIMIT };
 
 /** The accounts that documents post to by themselves. Absent before setup. */
 export async function readSettingAccounts(db: OzenoDb, ctx: AuthorizedContext) {
@@ -122,30 +123,12 @@ export async function readTrialBalance(db: OzenoDb, ctx: AuthorizedContext) {
 
 /* ---- Lists in pages ---- */
 
-/** A query string holds only text. */
-const paged = {
-  limit: z.coerce.number().int().min(1).max(100).default(50),
-  cursor: z.string().min(1).max(8_000).optional(),
-};
-const search = { search: z.string().trim().min(1).max(200).optional() };
-const isActive = { isActive: z.enum(["true", "false"]).transform((value) => value === "true").optional() };
-
-interface ListRead {
-  readonly permissions: readonly Permission[];
-  /** Filters it does not know are refused by name. */
-  readonly run: (db: OzenoDb, ctx: AuthorizedContext, query: Readonly<Record<string, string>>) => Promise<{ readonly rows: readonly unknown[]; readonly nextCursor?: string }>;
-}
-
 /** Each list by the name in its address. Who may read it is who gets it from the dashboard. */
 export const LISTS: Readonly<Record<string, ListRead>> = {
+  ...TRADE_LISTS,
   contacts: {
     permissions: ["crm:read", "accounting:read", "purchase:read"],
     run: (db, ctx, query) => pageContacts(db, ctx, z.object({ ...paged, ...search, ...isActive }).strict().parse(query)),
-  },
-  /** By code, with the fields the agent's read has. The forms that choose a product need no more. */
-  products: {
-    permissions: ["inventory:read"],
-    run: (db, ctx, query) => pageProducts(db, ctx, z.object({ ...paged, ...search, ...isActive }).strict().parse(query)),
   },
   /** By date, then number, newest first. Without lines: the whole document is a record. */
   invoices: {
@@ -273,13 +256,9 @@ async function readEntryRecord(db: OzenoDb, ctx: AuthorizedContext, id: string) 
   };
 }
 
-interface RecordRead {
-  readonly permissions: readonly Permission[];
-  readonly run: (db: OzenoDb, ctx: AuthorizedContext, id: string) => Promise<unknown>;
-}
-
 /** One whole record by its kind. Who may read it is who may read its list. */
 export const RECORDS: Readonly<Record<string, RecordRead>> = {
+  ...TRADE_RECORDS,
   invoice: { permissions: ["accounting:read"], run: readInvoiceRecord },
   journal_entry: { permissions: ["accounting:read"], run: readEntryRecord },
 };

@@ -600,7 +600,7 @@ const trailQuery = z
       }
       const query = c.req.query();
       assertNoNul(query);
-      return c.json(toJsonSafe(await authorizedRead(pool, ctx, list.permissions, "any", (db) => list.run(db, ctx, query))));
+      return c.json(toJsonSafe(await authorizedRead(pool, ctx, list.permissions, list.needsAll === true ? "all" : "any", (db) => list.run(db, ctx, query))));
     }),
   );
 

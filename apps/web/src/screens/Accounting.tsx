@@ -1,7 +1,5 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
-import { formatAmount, formatMinorUnits } from "@ozeno/zenui";
+import { useEffect, useRef, useState } from "react";
 import {
-  ApiError,
   checkAuditLog,
   fetchAuditLog,
   fetchEntry,
@@ -14,13 +12,12 @@ import {
   type InvoicesQuery,
   type ListedEntryDto,
   type ListedInvoiceDto,
-  type MoneyDto,
   type TrialBalanceDto,
   type WorkspaceDto,
 } from "../api";
 import { checkAt, createAuditCheck, type AuditCheck, type HeldCheck } from "../auditCheck";
 import { aboutWords, entryName, invoiceName } from "../documents";
-import { errorText, UNREACHABLE } from "../errors";
+import { amountUnder } from "../money";
 import type { ListState, Loaded } from "../loading";
 import type { RecordTarget } from "../records";
 import { inWords, statusOf } from "../status";
@@ -29,9 +26,10 @@ import { Button } from "../ui/Button";
 import { Choice } from "../ui/Choice";
 import { Field } from "../ui/Field";
 import { LedgerTable } from "../ui/LedgerTable";
-import { Notice } from "../ui/Notice";
+import { Failed, isNarrowed, ListRows } from "../ui/Sections";
 import { StateMark } from "../ui/StateMark";
 import { BillForm, EntryPage, InvoicePage, JournalForm } from "./AccountingForms";
+import { LoadedRecord } from "./LoadedRecord";
 import type { MovedProps, RecordLinks } from "./shared";
 import { TrialBalance } from "./TrialBalance";
 
@@ -80,14 +78,14 @@ export function Accounting({ workspace, version, can, onSaved, openRecord, mayOp
   }
   if (page !== null && "invoice" in page) {
     return (
-      <LoadedRecord key={page.invoice} id={page.invoice} read={fetchInvoice} version={version} onClose={close} onShown={onRecordShown}>
+      <LoadedRecord key={page.invoice} page="Accounting" id={page.invoice} read={fetchInvoice} version={version} onClose={close} onShown={onRecordShown}>
         {(invoice) => <InvoicePage invoice={invoice} workspace={workspace} version={version} can={can} onSaved={onSaved} onClose={close} openRecord={openRecord} mayOpenRecord={mayOpenRecord} />}
       </LoadedRecord>
     );
   }
   if (page !== null) {
     return (
-      <LoadedRecord key={page.entry} id={page.entry} read={fetchEntry} version={version} onClose={close} onShown={onRecordShown}>
+      <LoadedRecord key={page.entry} page="Accounting" id={page.entry} read={fetchEntry} version={version} onClose={close} onShown={onRecordShown}>
         {(entry) => <EntryPage entry={entry} onClose={close} />}
       </LoadedRecord>
     );
@@ -175,17 +173,6 @@ function Sections({ workspace, version, mayAdd, search, direction, status, journ
   );
 }
 
-function Failed({ title, error, onRetry }: { readonly title: string; readonly error: unknown; readonly onRetry: () => void }) {
-  return (
-    <>
-      <Notice state="stopped" title={title} detail={errorText(error, UNREACHABLE)} />
-      <div className="oz-actions">
-        <Button onClick={onRetry}>Try again</Button>
-      </div>
-    </>
-  );
-}
-
 export function TrialBalanceSection({ balance, workspace, onRetry }: { readonly balance: Loaded<TrialBalanceDto>; readonly workspace: WorkspaceDto; readonly onRetry: () => void }) {
   if (balance.status === "ready") {
     const { currency, scale, tooLong } = workspace;
@@ -199,46 +186,6 @@ export function TrialBalanceSection({ balance, workspace, onRetry }: { readonly 
     </section>
   );
 }
-
-/** Under and around a long list: loading, what failed, and "Show more". */
-function ListRows<Row, Query>({
-  state,
-  failedTitle,
-  moreTitle,
-  onMore,
-  onRetry,
-  children,
-}: {
-  readonly state: ListState<Row, Query>;
-  readonly failedTitle: string;
-  readonly moreTitle: string;
-  readonly onMore: () => void;
-  readonly onRetry: () => void;
-  /** The table, shown once an answer has arrived. */
-  readonly children: ReactNode;
-}) {
-  const { loaded, loading, loadingMore, hasMore, failed } = state;
-  return (
-    <>
-      {loaded && children}
-      {!loaded && failed === undefined && <p className="oz-muted">Loading…</p>}
-      {failed !== undefined && <Failed title={failed.during === "more" ? moreTitle : failedTitle} error={failed.error} onRetry={onRetry} />}
-      {hasMore && failed === undefined && (
-        <div className="oz-actions">
-          <Button disabled={loading || loadingMore} onClick={onMore}>
-            {loadingMore ? "Loading…" : "Show more"}
-          </Button>
-        </div>
-      )}
-    </>
-  );
-}
-
-/** An amount under a heading that names the company's currency. One in another currency shows its own. */
-const under = (currency: string, amount: MoneyDto): string =>
-  amount.currency === currency ? formatAmount(amount.minorUnits, amount.scale) : formatMinorUnits(amount.minorUnits, amount.currency, amount.scale);
-
-const isNarrowed = (query: object | undefined): boolean => query !== undefined && Object.keys(query).length > 0;
 
 interface InvoicesViewProps {
   readonly state: ListState<ListedInvoiceDto, InvoicesQuery>;
@@ -302,8 +249,8 @@ export function InvoicesView({ state, search, direction, status, currency, mayAd
             { head: "Date", cell: (row) => row.issueDate },
             { head: "Due on", cell: (row) => row.dueDate ?? "" },
             { head: "Status", cell: (row) => statusOf("invoice", row.status).word },
-            { head: `Total, ${currency}`, num: true, cell: (row) => under(currency, row.total) },
-            { head: `Left to pay, ${currency}`, num: true, cell: (row) => (row.status === "voided" ? "" : under(currency, row.unpaid)) },
+            { head: `Total, ${currency}`, num: true, cell: (row) => amountUnder(currency, row.total) },
+            { head: `Left to pay, ${currency}`, num: true, cell: (row) => (row.status === "voided" ? "" : amountUnder(currency, row.unpaid)) },
           ]}
         />
       </ListRows>
@@ -354,7 +301,7 @@ export function JournalView({ state, search, currency, mayAdd, onSearch, onNew, 
             {
               head: `Amount, ${currency}`,
               num: true,
-              cell: ({ amount }) => under(currency, amount),
+              cell: ({ amount }) => amountUnder(currency, amount),
             },
           ]}
         />
@@ -439,64 +386,5 @@ export function AuditLogView({ state, check, onCheck, onMore, onRetry }: AuditLo
         />
       </ListRows>
     </section>
-  );
-}
-
-function LoadedRecord<T>({
-  id,
-  read,
-  version,
-  onClose,
-  onShown,
-  children,
-}: {
-  readonly id: string;
-  readonly read: (id: string) => Promise<T>;
-  readonly version: number;
-  readonly onClose: () => void;
-  readonly onShown: (() => void) | undefined;
-  readonly children: (record: T) => ReactNode;
-}) {
-  const { state, reload } = useLoaded(() => read(id), [id], version);
-  useEffect(() => {
-    if (state.status !== "loading") {
-      onShown?.();
-    }
-  }, [state.status]);
-  return (
-    <RecordView state={state} onRetry={reload} onClose={onClose}>
-      {children}
-    </RecordView>
-  );
-}
-
-/** A record on its way, gone, or on screen. It stays on screen while it is read again after a save. */
-export function RecordView<T>({ state, onRetry, onClose, children }: { readonly state: Loaded<T>; readonly onRetry: () => void; readonly onClose: () => void; readonly children: (record: T) => ReactNode }) {
-  if (state.status === "ready") {
-    return children(state.value);
-  }
-  const back = (
-    <div>
-      <Button onClick={onClose}>Back to accounting</Button>
-    </div>
-  );
-  if (state.status === "loading") {
-    return (
-      <>
-        {back}
-        <p className="oz-muted">Loading…</p>
-      </>
-    );
-  }
-  return (
-    <>
-      {back}
-      <h1 className="oz-title">Accounting</h1>
-      {state.error instanceof ApiError && state.error.status === 404 ? (
-        <Notice state="attention" title="This record is no longer available." />
-      ) : (
-        <Failed title="This record could not be loaded" error={state.error} onRetry={onRetry} />
-      )}
-    </>
   );
 }

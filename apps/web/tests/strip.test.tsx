@@ -1,7 +1,8 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import type { ChainDto, ChainStepDto, DashboardData } from "../src/api";
-import { holdsRecord, RECORD_WORKSPACE, targetOf } from "../src/records";
+import type { ChainDto, ChainStepDto } from "../src/api";
+import { RECORD_WORKSPACE, targetOf } from "../src/records";
+import { openingRecord } from "../src/shell";
 import { Strip, WhereItStands } from "../src/screens/WhereItStands";
 import { WORKSPACES } from "../src/Menu";
 
@@ -116,13 +117,18 @@ describe("openRecord: which page a record is on", () => {
     }
   });
 
-  it("knows whether the loaded data holds the record", () => {
-    const data = { salesOrders: [{ id: "so1" }], purchaseOrders: [{ id: "po1" }], invoices: [{ id: "i1" }], journalEntries: [{ id: "e1" }] } as unknown as DashboardData;
-    expect((["sales_order", "purchase_order", "invoice", "journal_entry"] as const).map((kind, index) => holdsRecord(data, { kind, id: ["so1", "po1", "i1", "e1"][index]! }))).toEqual([true, true, true, true]);
-    expect(holdsRecord(data, { kind: "invoice", id: "so1" })).toBe(false);
-    expect(holdsRecord(data, { kind: "sales_order", id: "gone" })).toBe(false);
-    // Its own page loads a proposal, and says so when it is gone.
-    expect(holdsRecord(data, { kind: "proposal", id: "p1" })).toBe(true);
+  it("goes to the record's page and starts no dashboard load for it", () => {
+    for (const [kind, page] of [
+      ["sales_order", "sales"],
+      ["purchase_order", "purchasing"],
+      ["invoice", "accounting"],
+      ["journal_entry", "accounting"],
+    ] as const) {
+      expect(openingRecord(kind, "today")).toEqual({ page, startsAgain: true, readsDashboard: false });
+      expect(openingRecord(kind, page)).toEqual({ page, startsAgain: false, readsDashboard: false });
+    }
+    // Approvals still reads the dashboard, for the names in a proposal.
+    expect(openingRecord("proposal", "sales")).toEqual({ page: "approvals", startsAgain: true, readsDashboard: true });
   });
 
   it("gives a screen its record only for its own kind", () => {

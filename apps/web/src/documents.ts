@@ -9,10 +9,7 @@ export const invoiceName = (invoice: Pick<InvoiceDto, "direction" | "number">): 
 export const entryName = (entry: Pick<JournalEntryDto, "number">): string => `Entry ${entry.number}`;
 
 /** "Titanium Bolt", or "Titanium Bolt and 2 more" */
-export function linesInWords(lines: readonly { readonly description: string }[]): string {
-  const [first, ...rest] = lines;
-  return first === undefined ? "" : `${first.description}${rest.length === 0 ? "" : ` and ${rest.length} more`}`;
-}
+export const itemsInWords = (first: string, more: number): string => (more === 0 ? first : `${first} and ${more} more`);
 
 const SOURCES: ReadonlyMap<string, string> = new Map([
   ["journal", "Journal entry"],

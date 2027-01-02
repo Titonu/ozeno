@@ -20,7 +20,7 @@ import { ACTION_UNCERTAIN, errorText, UNREACHABLE } from "./errors";
 import { Account } from "./Account";
 import { mayOpen, Menu, WORKSPACES, type Workspace, type WorkspaceId } from "./Menu";
 import { inTopBar, usePreference, useWide, type LayoutMode } from "./preferences";
-import { holdsRecord, loadsItself, RECORD_WORKSPACE, type RecordKind, type RecordTarget } from "./records";
+import { RECORD_WORKSPACE, type RecordKind, type RecordTarget } from "./records";
 import { Accounting } from "./screens/Accounting";
 import { Agents } from "./screens/Agents";
 import { Approvals } from "./screens/Approvals";
@@ -34,17 +34,15 @@ import { Reports } from "./screens/Reports";
 import { Sales } from "./screens/Sales";
 import { Settings } from "./screens/Settings";
 import { Setup } from "./screens/Setup";
-import type { Message, MovedProps, RecordLinks, ScreenProps } from "./screens/shared";
+import type { ActionProps, Message, MovedProps, RecordLinks } from "./screens/shared";
 import { Today } from "./screens/Today";
-import { needsDashboard } from "./shell";
+import { needsDashboard, openingRecord } from "./shell";
 import { inWords } from "./status";
 import { Button } from "./ui/Button";
 import { Notice } from "./ui/Notice";
 
-/** The screens that read the dashboard. */
-const SCREENS: Partial<Record<WorkspaceId, ComponentType<ScreenProps>>> = { sales: Sales, inventory: Inventory, purchasing: Purchasing };
-/** The screens that load their own sections, from the workspace on. */
-const MOVED: Partial<Record<WorkspaceId, ComponentType<MovedProps & RecordLinks>>> = { accounting: Accounting, contacts: Contacts, reports: Reports, settings: Settings };
+/** The screens that load their own sections, from the workspace on. Approvals still reads the dashboard. */
+const MOVED: Partial<Record<WorkspaceId, ComponentType<MovedProps & RecordLinks & ActionProps>>> = { accounting: Accounting, sales: Sales, inventory: Inventory, purchasing: Purchasing, contacts: Contacts, reports: Reports, settings: Settings };
 
 const NO_PROPOSALS: ProposalsResponse = { proposals: [], more: false };
 
@@ -60,15 +58,15 @@ export function App() {
   const [company, setCompany] = useState<WorkspaceDto | null>(null);
   /** Goes up after every save. */
   const [version, setVersion] = useState(0);
-  /** The dashboard, for the pages that still read it. Loaded when one of them is opened. */
+  /** The dashboard, for Approvals, which still reads it. Loaded when it is opened. */
   const [data, setData] = useState<DashboardData | null>(null);
   const [dashboardFailed, setDashboardFailed] = useState(false);
   const [proposals, setProposals] = useState(NO_PROPOSALS);
   const [busy, setBusy] = useState(false);
   /** Changes on every click in the menu, so choosing a page again leaves an open form. */
   const [visit, setVisit] = useState(0);
-  /** The record another page asked for. `checked` once the data was loaded again to look for it. */
-  const [target, setTarget] = useState<(RecordTarget & { readonly checked: boolean }) | null>(null);
+  /** The record another page asked for. Its page loads it. */
+  const [target, setTarget] = useState<RecordTarget | null>(null);
   const [link, setLink] = useState(() => readLink(window.location.hash));
   const [me, setMe] = useState<MeResponse | null>(null);
   const [authChecked, setAuthChecked] = useState(false);
@@ -83,9 +81,6 @@ export function App() {
   /** The page on screen now, for a save that ends after the person moved on. */
   const shownPage = useRef(active);
   shownPage.current = active;
-  /** The record asked for last, for an answer that comes after the person moved on. */
-  const latestTarget = useRef<RecordTarget | null>(null);
-  latestTarget.current = target;
   /** The closed-menu bar of small screens, and of the top layout below 1280px. Where the menu is always there, this stays false. */
   const [menuOpen, setMenuOpen] = useState(false);
   const menuButton = useRef<HTMLButtonElement>(null);
@@ -354,41 +349,20 @@ export function App() {
     if (!mayOpenRecord(kind)) {
       return;
     }
-    const next = { kind, id };
-    // Such a page looks for its record itself, so the dashboard is neither asked about it nor loaded.
-    const itself = loadsItself(kind);
-    const held = !itself && data !== null && holdsRecord(data, next);
-    setTarget({ ...next, checked: held });
-    // Already on that page: it stays as it is, so its lists keep their search and rows for the way back.
-    if (!itself || active !== RECORD_WORKSPACE[kind]) {
+    const opening = openingRecord(kind, active);
+    setTarget({ kind, id });
+    // As when a page is chosen from the menu: opening Approvals after a failure tries again.
+    if (opening.readsDashboard) {
+      setDashboardFailed(false);
+    }
+    if (opening.startsAgain) {
       setVisit((count) => count + 1);
     }
-    setActive(RECORD_WORKSPACE[kind]);
+    setActive(opening.page);
     setMessage(null);
     headingNext.current = true;
     setMenuOpen(false);
-    if (itself || held) {
-      void refreshProposals();
-      return;
-    }
-    // It may be newer than the data on screen: look once more before saying it is gone.
     void refreshProposals();
-    void loadDashboard().then((fresh) => {
-      const asked = latestTarget.current;
-      // The person may have gone elsewhere meanwhile: then their page is left as it is.
-      if (asked?.kind !== kind || asked.id !== id) {
-        return;
-      }
-      if (!fresh) {
-        // The data could not be loaded, so nothing is known about the record. The load said why.
-        setTarget(null);
-        return;
-      }
-      setTarget({ ...next, checked: true });
-      // The screen starts again, now with the record, and the focus goes to its heading.
-      headingNext.current = true;
-      setVisit((count) => count + 1);
-    });
   };
 
   const handleSignOut = async () => {
@@ -401,13 +375,6 @@ export function App() {
       setActive("today");
     }
   }, [me, scope, activeWorkspace]);
-
-  useEffect(() => {
-    if (target?.checked === true && data !== null && !holdsRecord(data, target)) {
-      setTarget(null);
-      setMessage({ state: "attention", title: "This record is no longer available." });
-    }
-  }, [target, data]);
 
   if (link !== null) {
     return (
@@ -431,12 +398,11 @@ export function App() {
     return <Login onSignedIn={() => void loadSession()} />;
   }
 
-  const Screen = SCREENS[active];
   const Moved = MOVED[active];
   const waiting = proposals.proposals.filter((proposal) => proposal.status === "pending").length;
   const waitingCount = `${waiting}${proposals.more && waiting === proposals.proposals.length ? "+" : ""}`;
   const companyKey = `${scope?.tenantId}|${scope?.companyId}`;
-  const screenProps = { can, busy, run: (done: string, action: () => Promise<unknown>, posts = false) => void runAction(done, action, posts), onSaved: (done: string, posts = false) => showSaved(done, posts), openRecord, mayOpenRecord, ...(target === null ? {} : { target }) };
+  const screenProps = { can, busy, run: (done: string, action: () => Promise<unknown>, posts = false) => void runAction(done, action, posts), onSaved: (done: string, posts = false) => showSaved(done, posts) };
 
   const companyChoice = (
     <select
@@ -509,15 +475,12 @@ export function App() {
                 <Today key={`${companyKey}|${visit}`} workspace={company} version={version} can={can} onSaved={screenProps.onSaved} open={openPage} />
               ) : (
                 Moved !== undefined && (
-                  <Moved key={`${companyKey}|${visit}`} workspace={company} version={version} can={can} onSaved={screenProps.onSaved} openRecord={openRecord} mayOpenRecord={mayOpenRecord} onRecordShown={focusHeading} {...(target === null ? {} : { target })} />
+                  <Moved key={`${companyKey}|${visit}`} workspace={company} version={version} {...screenProps} openRecord={openRecord} mayOpenRecord={mayOpenRecord} onRecordShown={focusHeading} {...(target === null ? {} : { target })} />
                 )
               )}
               {needsDashboard(active) &&
                 (data !== null ? (
-                  <>
-                    {Screen !== undefined && <Screen key={`${companyKey}|${visit}`} data={data} {...screenProps} />}
-                    {active === "approvals" && <Approvals key={`${companyKey}|${target?.kind === "proposal" ? target.id : ""}`} {...(target?.kind === "proposal" ? { opened: target.id } : {})} data={data} list={proposals} onMessage={setMessage} onSaved={showSaved} onStale={refreshProposals} />}
-                  </>
+                  active === "approvals" && <Approvals key={`${companyKey}|${target?.kind === "proposal" ? target.id : ""}`} {...(target?.kind === "proposal" ? { opened: target.id } : {})} data={data} list={proposals} onMessage={setMessage} onSaved={showSaved} onStale={refreshProposals} />
                 ) : dashboardFailed ? (
                   <div>
                     <Button

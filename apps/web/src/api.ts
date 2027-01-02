@@ -588,17 +588,16 @@ function queryString(values: Readonly<Record<string, string | number | boolean |
   return text === "" ? "" : `?${text}`;
 }
 
-/** A product as the forms that choose one need it. */
-export interface ListedProductDto {
-  readonly id: string;
-  readonly sku: string;
-  readonly name: string;
-  readonly uom: string;
-  readonly isActive: boolean;
+/** A row of the products list. */
+export type ListedProductDto = ProductDto;
+
+export interface ProductsQuery extends ContactsQuery {
+  /** Only products that are in stock somewhere. */
+  readonly inStock?: boolean;
 }
 
-export function fetchProducts(query: ContactsQuery, page: PageRequest): Promise<Page<ListedProductDto>> {
-  return apiRequest(`/api/v1/lists/products${queryString({ limit: page.limit, cursor: page.cursor, search: query.search?.trim(), isActive: query.isActive })}`);
+export function fetchProducts(query: ProductsQuery, page: PageRequest): Promise<Page<ListedProductDto>> {
+  return apiRequest(`/api/v1/lists/products${queryString({ limit: page.limit, cursor: page.cursor, search: query.search?.trim(), isActive: query.isActive, inStock: query.inStock })}`);
 }
 
 export function fetchContacts(query: ContactsQuery, page: PageRequest): Promise<Page<PartyDto>> {
@@ -1016,4 +1015,134 @@ export function fetchInvoice(id: string): Promise<InvoiceRecordDto> {
 
 export function fetchEntry(id: string): Promise<EntryRecordDto> {
   return apiRequest(`/api/v1/records/journal_entry/${encodeURIComponent(id)}`);
+}
+
+/* ---- Sales, Purchasing and Inventory, a page at a time (specs/page-loading.spec.md, PR D) ---- */
+
+/** One product in one place, by product code then place. */
+export interface StockRowDto {
+  readonly productId: string;
+  readonly sku: string;
+  readonly product: string;
+  readonly uom: string;
+  readonly locationId: string;
+  readonly location: string;
+  readonly onHand: string;
+  readonly reserved: string;
+  readonly available: string;
+}
+
+/** Where a product can be taken from now. */
+export type StockPlaceDto = Pick<StockRowDto, "locationId" | "location" | "available">;
+
+/** A line still to deliver, with the places that have its product. */
+export interface DeliveryRowDto extends DeliveryDto {
+  readonly places: readonly StockPlaceDto[];
+}
+
+/** The stock levels come whole, 2,000 rows at most. `tooLong` says that there are more. */
+export interface StockLevelsDto {
+  readonly rows: readonly StockLevelDto[];
+  readonly tooLong: boolean;
+}
+
+/** What is left of one receipt, by product code then oldest first. Only with inventory and accounting read. */
+export interface CostLayerDto extends ValuationLayerDto {
+  readonly sku: string;
+  readonly product: string;
+}
+
+/** A deal with the names its row shows. */
+export interface ListedDealDto extends OpportunityDto {
+  readonly contact: string;
+  readonly stage: string;
+}
+
+/** Of all open deals of the company, whatever the search. */
+export interface DealsTotalDto {
+  readonly totalWeighted: MoneyDto;
+  readonly openCount: number;
+}
+
+export interface DealsQuery {
+  readonly search?: string;
+  readonly partyId?: string;
+  /** Leaves out deals in a lost stage. */
+  readonly notLost?: boolean;
+}
+
+export interface OrdersQuery {
+  readonly search?: string;
+  readonly status?: string;
+}
+
+export interface ListedSalesOrderDto extends Pick<SalesOrderDto, "id" | "number" | "partyId" | "orderDate" | "status" | "total" | "invoiceId"> {
+  readonly customer: string;
+  /** Only for those who can read accounting, and only once the invoice has a number. */
+  readonly invoiceNumber?: string;
+}
+
+export interface ListedPurchaseOrderDto extends Pick<PurchaseOrderDto, "id" | "number" | "vendorPartyId" | "orderDate" | "status" | "total"> {
+  readonly supplier: string;
+  /** The first line's description, and how many more lines there are. */
+  readonly firstItem: string;
+  readonly moreItems: number;
+}
+
+/** Only for those who can read accounting: the balance of the account for goods received and not billed, debit less credit, in minor units. */
+export interface PurchaseOrdersTotalDto {
+  readonly interimNet: string;
+}
+
+/** One whole sales order, with the names its page shows. */
+export interface SalesOrderRecordDto extends SalesOrderDto {
+  readonly customer: string;
+  /** The title of the deal it came from. */
+  readonly deal?: string;
+  /** Only for those who can read accounting. */
+  readonly invoice?: Pick<InvoiceDto, "id" | "number" | "direction">;
+  /** Its lines still to deliver. Absent for those who cannot read inventory. */
+  readonly deliveries?: readonly DeliveryRowDto[];
+}
+
+export interface PurchaseOrderRecordDto extends PurchaseOrderDto {
+  readonly supplier: string;
+}
+
+export function fetchStock(query: { readonly search?: string; readonly productId?: string }, page: PageRequest): Promise<Page<StockRowDto>> {
+  return apiRequest(`/api/v1/lists/stock${queryString({ limit: page.limit, cursor: page.cursor, search: query.search?.trim(), productId: query.productId })}`);
+}
+
+/** `today` is the reader's own date, which decides what is late. */
+export function fetchStockLevels(query: { readonly search?: string; readonly productId?: string }, today: string): Promise<StockLevelsDto> {
+  return apiRequest(`/api/v1/lists/stock-levels${queryString({ today, search: query.search?.trim(), productId: query.productId })}`);
+}
+
+export function fetchCostLayers(query: { readonly search?: string }, page: PageRequest): Promise<Page<CostLayerDto>> {
+  return apiRequest(`/api/v1/lists/cost-layers${queryString({ limit: page.limit, cursor: page.cursor, search: query.search?.trim() })}`);
+}
+
+export function fetchDeliveries(query: { readonly search?: string; readonly productId?: string }, page: PageRequest): Promise<Page<DeliveryRowDto>> {
+  return apiRequest(`/api/v1/lists/deliveries${queryString({ limit: page.limit, cursor: page.cursor, search: query.search?.trim(), productId: query.productId })}`);
+}
+
+export function fetchDeals(query: DealsQuery, page: PageRequest): Promise<Page<ListedDealDto, DealsTotalDto>> {
+  return apiRequest(`/api/v1/lists/opportunities${queryString({ limit: page.limit, cursor: page.cursor, search: query.search?.trim(), partyId: query.partyId, notLost: query.notLost })}`);
+}
+
+export function fetchSalesOrders(query: OrdersQuery, page: PageRequest): Promise<Page<ListedSalesOrderDto>> {
+  return apiRequest(`/api/v1/lists/sales-orders${queryString({ limit: page.limit, cursor: page.cursor, search: query.search?.trim(), status: query.status })}`);
+}
+
+export function fetchPurchaseOrders(query: OrdersQuery, page: PageRequest): Promise<Page<ListedPurchaseOrderDto, PurchaseOrdersTotalDto>> {
+  return apiRequest(`/api/v1/lists/purchase-orders${queryString({ limit: page.limit, cursor: page.cursor, search: query.search?.trim(), status: query.status })}`);
+}
+
+/** A 404 means the record is gone, or was never this company's. */
+export function fetchSalesOrder(id: string): Promise<SalesOrderRecordDto> {
+  return apiRequest(`/api/v1/records/sales_order/${encodeURIComponent(id)}`);
+}
+
+export function fetchPurchaseOrder(id: string): Promise<PurchaseOrderRecordDto> {
+  return apiRequest(`/api/v1/records/purchase_order/${encodeURIComponent(id)}`);
 }
