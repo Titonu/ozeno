@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { formatBps, formatMinorUnits } from "@ozeno/zenui";
-import { newId, runAction, type DashboardData, type SalesOrderDto } from "../api";
-import { contactOptions } from "../choices";
+import { newId, runAction, type DashboardData, type DeliveryDto, type SalesOrderDto } from "../api";
+import { contactOptions, productOptions } from "../choices";
 import { DatedAction } from "../DatedAction";
 import { localToday } from "../dates";
 import { invoiceName, saleName } from "../documents";
@@ -11,10 +11,11 @@ import { Button } from "../ui/Button";
 import { FormPage } from "../ui/FormPage";
 import { DateInput, NumberInput, SelectInput, TextInput } from "../ui/inputs";
 import { LedgerTable } from "../ui/LedgerTable";
-import { LinesInput } from "../ui/LinesInput";
+import { LinesInput, type Line } from "../ui/LinesInput";
 import { pricedFigures, readPricedLine, useLines } from "./documentLines";
 import { DocumentStatus, RecordPage } from "./RecordPage";
 import type { ScreenProps } from "./shared";
+import { DeliveryForm, placesOf } from "./StockForms";
 
 interface FormProps extends Pick<ScreenProps, "onSaved"> {
   readonly data: DashboardData;
@@ -71,14 +72,27 @@ export function SalesOrderForm({ data, onSaved, onClose }: FormProps) {
   const [opportunityId, setOpportunityId] = useState("");
   const [orderDate, setOrderDate] = useState(localToday);
   const [validUntil, setValidUntil] = useState("");
-  const input = useLines({ description: "", quantity: "1", unitPriceMinor: "", discountBps: "", taxRateBps: "0" });
+  const input = useLines({ productId: "", description: "", quantity: "1", unitPriceMinor: "", discountBps: "", taxRateBps: "0" });
   const figures = pricedFigures(input.lines, data.scale);
   const lost = new Set(data.pipelineStages.filter((stage) => stage.category === "lost").map((stage) => stage.id));
   const deals = data.opportunities.filter((deal) => deal.partyId === partyId && !lost.has(deal.stageId)).map((deal) => ({ value: deal.id, label: deal.title }));
 
+  const products = new Map(data.inventory.products.map((product) => [product.id, product.name]));
+  /** A chosen product fills in the description, unless the person wrote their own. */
+  const describe = (line: Line): Line => {
+    const before = input.lines.find((candidate) => candidate["key"] === line["key"]);
+    const product = line["productId"] ?? "";
+    if (before === undefined || before["productId"] === product) {
+      return line;
+    }
+    const written = line["description"] ?? "";
+    return written.trim() === "" || written === products.get(before["productId"] ?? "") ? { ...line, description: products.get(product) ?? "" } : line;
+  };
+
   const save = async () => {
     const typed = new Typed(data.scale);
     const lines = input.lines.map((line, index) => ({
+      ...((line["productId"] ?? "") === "" ? {} : { productId: line["productId"] }),
       description: line["description"] ?? "",
       ...readPricedLine(typed, line, index),
       discountBps: typed.percent(`lines.${index}.discountBps`, line["discountBps"] || "0"),
@@ -117,8 +131,10 @@ export function SalesOrderForm({ data, onSaved, onClose }: FormProps) {
           <LinesInput
             label="Lines"
             {...input}
+            onChange={(next) => input.onChange(next.map(describe))}
             error={error}
             columns={[
+              ...(productOptions(data).length === 0 ? [] : [{ key: "productId", head: "Product", optional: true, options: productOptions(data) }]),
               { key: "description", head: "Description", maxLength: 500 },
               { key: "quantity", head: "Quantity", num: true },
               { key: "unitPriceMinor", head: `Price, ${data.currency}`, num: true },
@@ -134,15 +150,24 @@ export function SalesOrderForm({ data, onSaved, onClose }: FormProps) {
   );
 }
 
+type SalesLine = SalesOrderDto["lines"][number] & { readonly index: number };
+
 /** One sales order with its lines, and what can be done with it now. */
 export function SalesOrderPage({ order, data, can, busy, run, onSaved, onClose }: { readonly order: SalesOrderDto; readonly onClose: () => void } & ScreenProps) {
   const [cancelling, setCancelling] = useState(false);
+  const [delivering, setDelivering] = useState<DeliveryDto | null>(null);
   const name = saleName(order);
   const customer = data.parties.find((party) => party.id === order.partyId)?.name ?? "Unknown contact";
   const invoice = data.invoices.find((candidate) => candidate.id === order.invoiceId);
   const deal = data.opportunities.find((candidate) => candidate.id === order.opportunityId);
-  const isOpen = ["draft", "sent", "confirmed"].includes(order.status);
+  const nothingSent = order.lines.every((line) => (line.deliveredQty ?? "0") === "0");
+  const canCancel = ["draft", "sent", "confirmed"].includes(order.status) && nothingSent;
+  const hasGoods = order.lines.some((line) => line.productId !== undefined);
+  const toDeliver = (index: number) => data.deliveries.find((line) => line.orderId === order.id && line.lineNo === index + 1);
   const price = moneyColumn("Price", order.lines.map((line) => line.unitPrice));
+  if (delivering !== null) {
+    return <DeliveryForm line={delivering} data={data} onSaved={onSaved} onClose={() => setDelivering(null)} />;
+  }
   if (cancelling) {
     return (
       <FormPage
@@ -180,7 +205,7 @@ export function SalesOrderPage({ order, data, can, busy, run, onSaved, onClose }
           {can("crm:invoice") && order.status === "confirmed" && (
             <DatedAction label="Post invoice" about={name} dateLabel="Invoice date" busy={busy} onConfirm={(date) => run(`Invoice for ${customer} posted`, () => runAction("crm.order.invoice_and_post", { orderId: order.id, issueDate: date }), true)} />
           )}
-          {can("crm:write") && isOpen && (
+          {can("crm:write") && canCancel && (
             <Button kind="danger" disabled={busy} onClick={() => setCancelling(true)}>
               Cancel order
             </Button>
@@ -196,9 +221,28 @@ export function SalesOrderPage({ order, data, can, busy, run, onSaved, onClose }
         columns={[
           { head: "Description", wrap: true, cell: (line) => line.description },
           { head: "Quantity", num: true, cell: (line) => line.quantity },
+          ...(hasGoods ? [{ head: "Delivered", num: true, cell: (line: SalesLine) => line.deliveredQty ?? "No delivery" }] : []),
           { head: price.head, num: true, cell: (line) => price.show(line.unitPrice) },
           { head: "Discount", num: true, cell: (line) => formatBps(line.discountBps) },
           { head: "Tax", num: true, cell: (line) => formatBps(line.taxRateBps) },
+          ...(hasGoods && can("inventory:write")
+            ? [
+                {
+                  head: "Action",
+                  cell: (line: SalesLine) => {
+                    const left = toDeliver(line.index);
+                    return (
+                      left !== undefined &&
+                      placesOf(data, left.productId).length > 0 && (
+                        <Button aria-label={`Deliver ${line.description}, ${name}`} onClick={() => setDelivering(left)}>
+                          Deliver
+                        </Button>
+                      )
+                    );
+                  },
+                },
+              ]
+            : []),
         ]}
       />
     </RecordPage>

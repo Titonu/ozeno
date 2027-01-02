@@ -448,6 +448,8 @@ describe("I-PROP-05: a token reaches exactly the agent routes", () => {
       "inventory.product.create",
       "inventory.product.update",
       "inventory.opening_stock.post",
+      "inventory.stock.write_off",
+      "crm.order.deliver_line",
       "accounting.account.create",
       "accounting.account.update",
       "accounting.bill.post",
@@ -458,7 +460,7 @@ describe("I-PROP-05: a token reaches exactly the agent routes", () => {
       "accounting.opening_invoice.post",
     ]);
     expect(all.find((action) => action.name === "purchase.order.receive_line")?.inputSchema.required).toEqual(["orderId", "lineId", "quantity", "receiveDate"]);
-    expect((await names(await as("warehouse", "/api/v1/actions"))).map((action) => action.name)).toEqual(["purchase.order.receive_line", "inventory.product.create", "inventory.product.update"]);
+    expect((await names(await as("warehouse", "/api/v1/actions"))).map((action) => action.name)).toEqual(["purchase.order.receive_line", "inventory.product.create", "inventory.product.update", "inventory.stock.write_off", "crm.order.deliver_line"]);
     expect(await names(await as("viewer", "/api/v1/actions"))).toEqual([]);
   });
 });
@@ -472,7 +474,7 @@ describe("I-PROP-06: an agent never has more than its creator", () => {
     await purchaseOrder("po-demote");
     const input = receiptOf("po-demote");
     const actions = async () => ((await (await request("/api/v1/actions", { token: mine.token })).json()) as { actions: unknown[] }).actions.length;
-    expect(await actions()).toBe(24);
+    expect(await actions()).toBe(26);
     const role = (value: string | null) => as("owner", `/api/v1/members/${id}/role`, { role: value });
     expect((await role("sales")).status).toBe(200);
     expect((await propose({ action: "purchase.order.receive_line", input }, mine.token)).status).toBe(403);

@@ -72,4 +72,6 @@ export const salesOrderLines = ozeno.table("sales_order_lines", {
   discountBps: integer("discount_bps").notNull(),
   taxRateBps: integer("tax_rate_bps").notNull(),
   revenueAccountId: text("revenue_account_id").notNull(),
+  productId: text("product_id"),
+  deliveredQty: qty("delivered_qty").notNull(),
 });

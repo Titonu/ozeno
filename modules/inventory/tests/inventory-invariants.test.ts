@@ -528,6 +528,38 @@ describe("Adversarial Hardening Regressions", () => {
     ).toThrow(InsufficientStockError);
   });
 
+  it("never leaves FIFO stock without value, so very cheap stock can always go out", () => {
+    for (const unitCost of [1n, 3n]) {
+      const move = { tenantId: TENANT, companyId: COMPANY, productId: "prod-widget", moveDate: "2026-04-10" };
+      const valuation = { accounts: VALUATION_ACCOUNTS, periods: OPEN_PERIODS };
+      let state = postStockMoveWithValuation(
+        makeBaseState(),
+        { ...move, id: "in", sourceLocationId: "loc-vendor", destLocationId: "loc-wh-a-bin1", quantity: toDecimalString("10") },
+        { ...valuation, entryId: "e-in", layerId: "cheap", unitCost: createMoney(unitCost, USD, 2) },
+      ).state;
+      const ship = (quantity: string, id: string) =>
+        postStockMoveWithValuation(
+          state,
+          { ...move, id, sourceLocationId: "loc-wh-a-bin1", destLocationId: "loc-cust", quantity: toDecimalString(quantity) },
+          { ...valuation, entryId: `e-${id}` },
+        );
+      let shipped = 0;
+      for (; shipped < 20; shipped++) {
+        try {
+          ({ state } = ship("0.5", `out-${shipped}`));
+        } catch (err) {
+          expect(err).toEqual(new StockMoveError("What is left is worth too little to split, so it can only go out all at once"));
+          break;
+        }
+        expect(state.valuationLayers.every((layer) => layer.remainingValue!.minorUnits > 0n)).toBe(true);
+      }
+      expect(shipped).toBeGreaterThan(0);
+      expect(shipped).toBeLessThan(20);
+      const last = ship(String(10 - shipped / 2), "rest");
+      expect(last.state.valuationLayers).toEqual([]);
+    }
+  });
+
   it("exhausts fractional FIFO layers with zero residual Inventory Asset drift", () => {
     const base = makeBaseState();
     const in1 = postStockMoveWithValuation(

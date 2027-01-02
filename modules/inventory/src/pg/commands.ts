@@ -107,14 +107,14 @@ async function persistLayers(db: OzenoDb, ctx: Actor, before: InventoryState, af
   }
 }
 
-export interface StockLink {
-  readonly purchaseOrderId: string;
-  readonly purchaseLineId: string;
-}
+/** The order line a move receives or delivers. */
+export type StockLink =
+  | { readonly purchaseOrderId: string; readonly purchaseLineId: string }
+  | { readonly salesOrderId: string; readonly salesLineNo: number };
 
 /**
  * Persists one pure stock movement: the journal entry first (the move row's trigger requires it), then the
- * move, then the layer differences. Shared by inventory commands and purchase receipts.
+ * move, then the layer differences. Shared by inventory commands, purchase receipts and deliveries.
  */
 export async function persistStockResult(
   db: OzenoDb,
@@ -122,6 +122,8 @@ export async function persistStockResult(
   before: InventoryState,
   result: PostStockMoveResult,
   link?: StockLink,
+  /** What the journal entry is about. */
+  memo?: string,
 ): Promise<void> {
   const move = result.move;
   if (result.entry !== undefined) {
@@ -130,6 +132,7 @@ export async function persistStockResult(
       entryDate: move.moveDate,
       sourceType: "stock_move",
       sourceId: move.id,
+      ...(memo === undefined ? {} : { memo }),
       lines: entryLines(result.entry),
     });
   }
@@ -145,8 +148,7 @@ export async function persistStockResult(
     lotNumber: move.lotNumber ?? null,
     reference: move.reference ?? null,
     entryId: result.entry?.id ?? null,
-    purchaseOrderId: link?.purchaseOrderId ?? null,
-    purchaseLineId: link?.purchaseLineId ?? null,
+    ...link,
   });
   await persistLayers(db, ctx, before, result.state);
 }
@@ -406,6 +408,8 @@ export interface PostStockMoveInput {
   /** Required for valued inbound moves (external to stock). */
   readonly unitCost?: Money;
   readonly layerId?: string;
+  /** What the journal entry is about. */
+  readonly memo?: string;
 }
 
 export async function postStockMove(db: OzenoDb, ctx: Actor, input: PostStockMoveInput): Promise<PostStockMoveResult> {
@@ -436,7 +440,7 @@ export async function postStockMove(db: OzenoDb, ctx: Actor, input: PostStockMov
     layerId: input.layerId ?? randomUUID(),
     ...(input.unitCost === undefined ? {} : { unitCost: input.unitCost }),
   });
-  await persistStockResult(db, ctx, before, result);
+  await persistStockResult(db, ctx, before, result, undefined, input.memo);
   await appendAuditRow(db, ctx, { entity: "stock_move", recordId: move.id, action: "post", payload: { productId: move.productId } });
   return result;
 }

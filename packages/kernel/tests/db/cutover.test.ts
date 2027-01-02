@@ -18,6 +18,18 @@ let admin: Pool;
 let owner: Pool;
 let dbName: string;
 
+/** pool.end() resolves before the server's side has closed; a forced drop before that kills live sockets. */
+async function dropDatabase(name: string): Promise<void> {
+  for (let attempt = 0; attempt < 200; attempt++) {
+    const open = await admin.query("SELECT 1 FROM pg_stat_activity WHERE datname = $1", [name]);
+    if (open.rowCount === 0) {
+      break;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  await admin.query(`DROP DATABASE IF EXISTS "${name}" WITH (FORCE)`);
+}
+
 beforeAll(async () => {
   const databaseUrl = env["DATABASE_URL"];
   if (databaseUrl === undefined) {
@@ -39,14 +51,7 @@ beforeAll(async () => {
 afterAll(async () => {
   await owner?.end();
   if (admin !== undefined) {
-    for (let attempt = 0; attempt < 200; attempt++) {
-      const open = await admin.query("SELECT 1 FROM pg_stat_activity WHERE datname = $1", [dbName]);
-      if (open.rowCount === 0) {
-        break;
-      }
-      await new Promise((resolve) => setTimeout(resolve, 50));
-    }
-    await admin.query(`DROP DATABASE IF EXISTS "${dbName}" WITH (FORCE)`);
+    await dropDatabase(dbName);
     await admin.end();
   }
 }, 120_000);
@@ -108,12 +113,12 @@ describe("0006_hardening: a database with old audit events keeps them valid", ()
       expect(verifyAuditChain(chain)).toBe(true);
     } finally {
       await pool.end();
-      await admin.query(`DROP DATABASE IF EXISTS "${name}" WITH (FORCE)`);
+      await dropDatabase(name);
     }
   }, 60_000);
 });
 
-describe("0009_orders: a database with old orders", () => {
+describe("0009_orders and 0010_deliveries: a database with old orders", () => {
   it("numbers them in date order per company, as an owner that is not a superuser, and goes on from there", async () => {
     const suffix = randomBytes(6).toString("hex");
     const name = `ozeno_numbers_${suffix}`;
@@ -147,10 +152,13 @@ describe("0009_orders: a database with old orders", () => {
       await order("a", "z-early", "2026-04-01");
       await order("a", "a-late", "2026-05-01");
       await order("b", "only", "2026-06-01");
+      await root.query("INSERT INTO ozeno.accounts (tenant_id, company_id, id, code, name, type) VALUES ('t', 'a', 'rev', '4000', 'Sales', 'revenue')");
+      await root.query(`INSERT INTO ozeno.sales_order_lines (tenant_id, company_id, order_id, line_no, description, quantity, unit_price, discount_bps, tax_rate_bps, revenue_account_id) VALUES ('t', 'a', 'z-early', 1, 'Work', 2, 5, 0, 0, 'rev')`);
       await root.query("INSERT INTO ozeno.purchase_orders (tenant_id, company_id, id, vendor_party_id, currency, scale, order_date, status) VALUES ('t', 'a', 'po', 'p', 'USD', 2, '2026-04-01', 'rfq')");
 
       await migrator.query("BEGIN");
       await migrator.query(await readFile(new URL("0009_orders.sql", dir), "utf8"));
+      await migrator.query(await readFile(new URL("0010_deliveries.sql", dir), "utf8"));
       await migrator.query("COMMIT");
 
       const numbers = async () => (await root.query<{ n: string }>("SELECT company_id || ' ' || id || ' ' || number AS n FROM ozeno.sales_orders ORDER BY company_id, number")).rows.map((row) => row.n);
@@ -158,6 +166,8 @@ describe("0009_orders: a database with old orders", () => {
       await root.query("SELECT set_config('app.tenant_id', 't', false), set_config('app.company_id', 'a', false)");
       await order("a", "new", "2026-01-01");
       expect(await numbers()).toContain("a new 4");
+      const old = await root.query("SELECT product_id, delivered_qty::text FROM ozeno.sales_order_lines");
+      expect(old.rows).toEqual([{ product_id: null, delivered_qty: "0.000000" }]);
       const forced = await root.query<{ relname: string }>(
         "SELECT relname FROM pg_class WHERE relname IN ('sales_orders', 'purchase_orders', 'number_counters') AND relrowsecurity AND relforcerowsecurity ORDER BY 1",
       );
@@ -166,7 +176,7 @@ describe("0009_orders: a database with old orders", () => {
     } finally {
       await migrator.end();
       await root.end();
-      await admin.query(`DROP DATABASE IF EXISTS "${name}" WITH (FORCE)`);
+      await dropDatabase(name);
       await admin.query(`DROP ROLE IF EXISTS "${role}"`);
     }
   }, 60_000);

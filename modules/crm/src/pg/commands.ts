@@ -3,7 +3,9 @@ import { and, eq } from "drizzle-orm";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import { toDecimalString, trimDecimalZeros, type CurrencyCode, type Money, type SecurityContext } from "@ozeno/kernel";
 import { appendAuditRow, requireActiveAccounts, requireActiveParty, toDecimal, type OzenoDb } from "@ozeno/kernel/db";
-import { createDraftInvoice } from "@ozeno/accounting/pg";
+import { createDraftInvoice, loadPeriods } from "@ozeno/accounting/pg";
+import { loadInventoryState, persistStockResult, requireActiveProducts, requireValuationAccounts } from "@ozeno/inventory/pg";
+import type { StockMove } from "@ozeno/inventory";
 import type { Invoice } from "@ozeno/accounting";
 import {
   advanceOpportunityStage,
@@ -11,6 +13,7 @@ import {
   convertOrderToDraftInvoice,
   cancelSalesOrder,
   createDefaultPipelineStages,
+  deliverOrderLine,
   registerPipelineStage,
   sendSalesOrder,
   validateSalesOrder,
@@ -198,12 +201,13 @@ export async function createSalesOrder(
     scale: input.scale,
     orderDate: input.orderDate,
     ...(input.validUntil === undefined ? {} : { validUntil: input.validUntil }),
-    lines: input.lines.map((line) => ({ ...line, quantity: toDecimalString(trimDecimalZeros(line.quantity)) })),
+    lines: input.lines.map((line) => ({ ...line, quantity: toDecimalString(trimDecimalZeros(line.quantity)), ...(line.productId === undefined ? {} : { deliveredQty: "0" }) })),
     status: "draft",
   };
   validateSalesOrder(order);
   await requireActiveParty(db, ctx, input.partyId);
   await requireActiveAccounts(db, ctx, input.lines.map((line) => line.revenueAccountId));
+  await requireActiveProducts(db, ctx, input.lines.flatMap((line) => line.productId ?? []));
   const [inserted] = await db.insert(salesOrders).values({
     tenantId: ctx.tenantId,
     companyId: ctx.companyId,
@@ -232,6 +236,8 @@ export async function createSalesOrder(
       discountBps: line.discountBps,
       taxRateBps: line.taxRateBps,
       revenueAccountId: line.revenueAccountId,
+      productId: line.productId ?? null,
+      deliveredQty: "0",
     })),
   );
   await appendAuditRow(db, ctx, { entity: "sales_order", recordId: id, action: "create", payload: { partyId: input.partyId } });
@@ -260,6 +266,49 @@ export async function confirmSalesOrderCommand(db: OzenoDb, ctx: Actor, input: {
 export async function cancelSalesOrderCommand(db: OzenoDb, ctx: Actor, orderId: string): Promise<SalesOrder> {
   const current = await loadSalesOrder(db, ctx, orderId);
   return moveOrder(db, ctx, orderId, cancelSalesOrder(current), "cancel");
+}
+
+export interface DeliveredLine {
+  readonly order: SalesOrder;
+  readonly move: StockMove;
+  /** The entry that books the cost of what was sold. */
+  readonly entryId: string | undefined;
+}
+
+export async function deliverLineCommand(
+  db: OzenoDb,
+  ctx: Actor,
+  input: {
+    readonly orderId: string;
+    readonly lineNo: number;
+    readonly quantity: string;
+    readonly deliveryDate: string;
+    readonly moveId: string;
+    readonly sourceLocationId: string;
+    readonly customerLocationId: string;
+  },
+): Promise<DeliveredLine> {
+  const order = await loadSalesOrder(db, ctx, input.orderId);
+  const accounts = await requireValuationAccounts(db, ctx);
+  const periods = await loadPeriods(db, ctx);
+  // A line without a product is refused below, by deliverOrderLine.
+  const inventory = await loadInventoryState(db, ctx, { productId: order.lines[input.lineNo - 1]?.productId ?? "", moveId: input.moveId });
+  const { order: next, stock } = deliverOrderLine(order, inventory, {
+    lineNo: input.lineNo,
+    quantity: toDecimalString(trimDecimalZeros(input.quantity)),
+    deliveryDate: input.deliveryDate,
+    moveId: input.moveId,
+    sourceLocationId: input.sourceLocationId,
+    customerLocationId: input.customerLocationId,
+    valuation: { accounts, periods, entryId: randomUUID() },
+  });
+  await persistStockResult(db, ctx, inventory, stock, { salesOrderId: order.id, salesLineNo: input.lineNo }, `Delivery of SO ${order.number}`);
+  await db
+    .update(salesOrderLines)
+    .set({ deliveredQty: next.lines[input.lineNo - 1]!.deliveredQty! })
+    .where(and(scoped(salesOrderLines, ctx), eq(salesOrderLines.orderId, order.id), eq(salesOrderLines.lineNo, input.lineNo)));
+  await appendAuditRow(db, ctx, { entity: "sales_order", recordId: order.id, action: "deliver", payload: { lineNo: input.lineNo } });
+  return { order: next, move: stock.move, entryId: stock.entry?.id };
 }
 
 /** Converts a confirmed order to a draft invoice (posting stays a separate accounting command). */

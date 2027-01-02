@@ -972,7 +972,7 @@ export function postStockMoveWithValuation(
     );
   }
   if (!product.isActive) {
-    throw new ProductError(`Product "${product.id}" is inactive`);
+    throw new ProductError(`${product.sku} ${product.name} is inactive`);
   }
 
   const sourceLoc = state.locations.find(
@@ -1036,7 +1036,7 @@ export function postStockMoveWithValuation(
     const availDec = new HighPrecisionDecimal(availability.available);
     if (qtyDec.gt(availDec)) {
       throw new InsufficientStockError(
-        `Insufficient available stock for "${move.productId}" at "${move.sourceLocationId}" (requested: ${move.quantity}, available: ${availability.available})`,
+        `Only ${availability.available} ${product.name} available at ${sourceLoc.name}, so ${move.quantity} cannot go out`,
       );
     }
   }
@@ -1348,7 +1348,7 @@ export function postStockMoveWithValuation(
       if (consumedMinor >= pool.totalValMinor) {
         if (pool.totalValMinor <= 1n) {
           throw new StockMoveError(
-            "Remaining valuation pool (<= 1 minor unit) cannot be split across a partial outbound issue",
+            "What is left is worth too little to split, so it can only go out all at once",
           );
         }
         consumedMinor = pool.totalValMinor - 1n;
@@ -1357,7 +1357,7 @@ export function postStockMoveWithValuation(
 
     if (consumedMinor <= 0n) {
       throw new StockMoveError(
-        `Outbound ${product.costingMethod.toUpperCase()} valuation amount must be strictly positive`,
+        "This is worth less than the smallest amount of the currency, so there is nothing to post",
       );
     }
 
@@ -1390,8 +1390,6 @@ export function postStockMoveWithValuation(
       destLoc.type === "inventory_loss"
         ? options.accounts.inventoryLossAccountId
         : options.accounts.cogsAccountId;
-    const costLabel =
-      product.costingMethod === "avco" ? "AVCO" : "Standard";
 
     const entry = validateAndPostEntry({
       id: options.entryId.trim(),
@@ -1405,8 +1403,8 @@ export function postStockMoveWithValuation(
           credit: zero,
           memo:
             destLoc.type === "inventory_loss"
-              ? `Inventory Loss ${frozenMove.id}`
-              : `${costLabel} COGS ${frozenMove.id}`,
+              ? "Stock loss"
+              : "Cost of goods sold",
         },
         {
           accountId: options.accounts.inventoryAssetAccountId,
@@ -1434,6 +1432,7 @@ export function postStockMoveWithValuation(
 
   // Outbound (internal/transit -> external): chronological FIFO consumption with zero-drift remainingValue
   let remainingToConsume = qtyDec;
+  let tooLittleToSplit = false;
   let totalValuationMinor = 0n;
   let valuationCurrency: CurrencyCode | undefined;
   let valuationScale: number | undefined;
@@ -1513,8 +1512,10 @@ export function postStockMoveWithValuation(
       consumedValueMinor = roundHalfUpToBigInt(
         consume.mul(new HighPrecisionDecimal(layer.unitCost.minorUnits.toString())),
       );
-      if (layerRemainingValMinor > 1n && consumedValueMinor >= layerRemainingValMinor) {
-        consumedValueMinor = layerRemainingValMinor - 1n;
+      // What stays must keep some value, or it could never leave.
+      if (consumedValueMinor >= layerRemainingValMinor) {
+        consumedValueMinor = layerRemainingValMinor > 0n ? layerRemainingValMinor - 1n : 0n;
+        tooLittleToSplit = true;
       }
     }
 
@@ -1556,8 +1557,11 @@ export function postStockMoveWithValuation(
       `Insufficient FIFO valuation layers for "${move.productId}" (short by ${formatDecimalString(remainingToConsume)})`,
     );
   }
+  if (totalValuationMinor <= 0n && tooLittleToSplit) {
+    throw new StockMoveError("What is left is worth too little to split, so it can only go out all at once");
+  }
   if (totalValuationMinor <= 0n) {
-    throw new StockMoveError("Outbound FIFO valuation amount must be strictly positive");
+    throw new StockMoveError("This is worth less than the smallest amount of the currency, so there is nothing to post");
   }
 
   const valuationAmount = createMoney(
@@ -1583,8 +1587,8 @@ export function postStockMoveWithValuation(
         credit: zero,
         memo:
           destLoc.type === "inventory_loss"
-            ? `Inventory Loss ${frozenMove.id}`
-            : `FIFO COGS ${frozenMove.id}`,
+            ? "Stock loss"
+            : "Cost of goods sold",
       },
       {
         accountId: options.accounts.inventoryAssetAccountId,

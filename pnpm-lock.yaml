@@ -152,6 +152,9 @@ importers:
       '@ozeno/accounting':
         specifier: workspace:*
         version: link:../accounting
+      '@ozeno/inventory':
+        specifier: workspace:*
+        version: link:../inventory
       '@ozeno/kernel':
         specifier: workspace:*
         version: link:../../packages/kernel

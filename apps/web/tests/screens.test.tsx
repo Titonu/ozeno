@@ -13,6 +13,7 @@ import { Sales } from "../src/screens/Sales";
 import { Settings } from "../src/screens/Settings";
 import { Setup } from "../src/screens/Setup";
 import { changedFields } from "../src/screens/shared";
+import { DeliveryForm, inStock, WriteOffForm } from "../src/screens/StockForms";
 import { Today } from "../src/screens/Today";
 
 const money = { minorUnits: "1000", currency: "USD", scale: 2 };
@@ -236,5 +237,52 @@ describe("forms for new documents", () => {
     for (const Form of [SalesOrderForm, PurchaseOrderForm, JournalForm]) {
       expect(html(<Form data={books} onSaved={props.onSaved} onClose={close} />)).not.toMatch(/--posted|--proposed|oz-proposed/);
     }
+  });
+});
+
+describe("stock going out", () => {
+  const delivery = { orderId: "so-uuid", orderNumber: "5", lineNo: 1, orderDate: "2026-07-10", customer: "Acme", productId: "p", sku: "S-1", product: "Sensor", uom: "unit", ordered: "8", delivered: "2", remaining: "6" };
+  const data = { ...limited, deliveries: [delivery, { ...delivery, lineNo: 2, productId: "gone", product: "Cable" }] };
+  const place = limited.inventoryAvailability[0]!;
+
+  it("lists what to send without ids, and offers only what is in stock to those who may move it", () => {
+    const shown = html(<Inventory {...props} data={data} can={only("inventory:write")} />);
+    expect(shown).toMatch(/SO 5.*Acme.*S-1 Sensor.*>8<.*>6<.*>5</s);
+    expect(shown.match(/aria-label="Deliver [^"]+"/g)).toEqual(['aria-label="Deliver Sensor, SO 5"']);
+    expect(shown).not.toContain("so-uuid");
+    const reader = html(<Inventory {...props} data={data} can={only()} />);
+    expect(reader).toContain("SO 5");
+    expect(reader).not.toMatch(/Deliver Sensor|Write off stock/);
+  });
+
+  it("starts a delivery with what is left, and asks for the place only when there is a choice", () => {
+    const one = html(<DeliveryForm line={delivery} data={data} onSaved={props.onSaved} onClose={() => undefined} />);
+    expect(one).toContain('value="6"');
+    expect(one).toContain("5 available at Main.");
+    expect(one).not.toContain("<select");
+    const two = { ...data, inventoryAvailability: [place, { ...place, locationId: "l2", locationName: "Shop", available: "3" }] };
+    expect(html(<DeliveryForm line={delivery} data={two} onSaved={props.onSaved} onClose={() => undefined} />)).toMatch(/<select.*Main.*Shop/s);
+    expect(inStock(two, "p")).toBe("5 at Main and 3 at Shop");
+    expect(inStock(two, "gone")).toBe("None");
+  });
+
+  it("writes off only what is there", () => {
+    const idle = { id: "q", sku: "S-2", name: "Cable", uom: "unit", costingMethod: "fifo", isActive: true };
+    const form = html(<WriteOffForm data={{ ...data, inventory: { ...data.inventory, products: [...data.inventory.products, idle] } }} onSaved={props.onSaved} onClose={() => undefined} />);
+    expect(form).toContain("S-1 Sensor");
+    expect(form).not.toContain("S-2 Cable");
+  });
+
+  it("shows on the order what was delivered, and no cancel once something was", () => {
+    const line = { description: "Sensor", quantity: "8", unitPrice: money, discountBps: 0, taxRateBps: 0 };
+    const order = (deliveredQty: string) => ({ id: "so-uuid", number: "5", partyId: "v", currency: "USD", scale: 2, orderDate: "2026-07-10", status: "confirmed", total: money, lines: [{ ...line, productId: "p", deliveredQty }, { ...line, description: "Advice" }] });
+    const page = (deliveredQty: string, ...permissions: string[]) => html(<SalesOrderPage {...props} data={data} order={order(deliveredQty)} onClose={() => undefined} can={only(...permissions)} />);
+    expect(page("2", "crm:write")).toMatch(/>Delivered<.*>2<.*No delivery/s);
+    expect(page("2", "crm:write")).not.toMatch(/Cancel order|Deliver Sensor/);
+    expect(page("0", "crm:write", "inventory:write")).toMatch(/Cancel order.*Deliver Sensor, SO 5/s);
+  });
+
+  it("lets a sales line name a product or none", () => {
+    expect(html(<SalesOrderForm data={data} onSaved={props.onSaved} onClose={() => undefined} />)).toMatch(/aria-label="Product, line 1"><option value="" selected="">None<\/option><option value="p">S-1 Sensor/);
   });
 });

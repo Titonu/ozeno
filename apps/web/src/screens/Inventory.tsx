@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { newId, runAction, type ProductDto, type ValuationLayerDto } from "../api";
+import { newId, runAction, type DeliveryDto, type ProductDto, type ValuationLayerDto } from "../api";
+import { saleName } from "../documents";
 import { moneyColumn } from "../money";
 import { COSTING } from "../preview";
 import { inWords } from "../status";
@@ -8,18 +9,56 @@ import { Field } from "../ui/Field";
 import { FormPage } from "../ui/FormPage";
 import { LedgerTable } from "../ui/LedgerTable";
 import { ActiveField, activeWord, changedFields, type ScreenProps } from "./shared";
+import { DeliveryForm, inStock, placesOf, WriteOffForm } from "./StockForms";
 
 const costing = (method: string) => COSTING.get(method) ?? inWords(method);
 
 export function Inventory({ data, can, onSaved }: ScreenProps) {
-  const [open, setOpen] = useState<ProductDto | "new" | null>(null);
+  const [open, setOpen] = useState<ProductDto | "new" | "write-off" | { readonly deliver: DeliveryDto } | null>(null);
   const { products, valuationLayers: layers } = data.inventory;
+  const close = () => setOpen(null);
+  if (open === "write-off") {
+    return <WriteOffForm data={data} onSaved={onSaved} onClose={close} />;
+  }
+  if (open !== null && open !== "new" && "deliver" in open) {
+    return <DeliveryForm line={open.deliver} data={data} onSaved={onSaved} onClose={close} />;
+  }
   if (open !== null) {
-    return <ProductForm product={open === "new" ? null : open} onSaved={onSaved} onClose={() => setOpen(null)} />;
+    return <ProductForm product={open === "new" ? null : open} onSaved={onSaved} onClose={close} />;
   }
   return (
     <>
       <h1 className="oz-title">Inventory</h1>
+      <section>
+        <h2 className="oz-section">To deliver</h2>
+        <LedgerTable
+          label="To deliver"
+          rows={data.deliveries}
+          rowKey={(line) => JSON.stringify([line.orderId, line.lineNo])}
+          empty="Nothing to deliver. Confirmed sales orders with products appear here."
+          columns={[
+            { head: "Order", cell: (line) => saleName({ number: line.orderNumber }) },
+            { head: "Customer", cell: (line) => line.customer },
+            { head: "Product", cell: (line) => `${line.sku} ${line.product}` },
+            { head: "Ordered", num: true, cell: (line) => line.ordered },
+            { head: "To deliver", num: true, cell: (line) => line.remaining },
+            { head: "In stock", num: true, cell: (line) => inStock(data, line.productId) },
+            ...(can("inventory:write")
+              ? [
+                  {
+                    head: "Action",
+                    cell: (line: DeliveryDto) =>
+                      placesOf(data, line.productId).length > 0 && (
+                        <Button aria-label={`Deliver ${line.product}, ${saleName({ number: line.orderNumber })}`} onClick={() => setOpen({ deliver: line })}>
+                          Deliver
+                        </Button>
+                      ),
+                  },
+                ]
+              : []),
+          ]}
+        />
+      </section>
       <section>
         <div className="oz-section-head">
           <h2 className="oz-section">Products</h2>
@@ -57,7 +96,10 @@ export function Inventory({ data, can, onSaved }: ScreenProps) {
         />
       </section>
       <section>
-        <h2 className="oz-section">Stock by location</h2>
+        <div className="oz-section-head">
+          <h2 className="oz-section">Stock by location</h2>
+          {can("inventory:write") && data.inventoryAvailability.some((row) => row.available !== "0") && <Button onClick={() => setOpen("write-off")}>Write off stock</Button>}
+        </div>
         <LedgerTable
           label="Stock by location"
           rows={data.inventoryAvailability}

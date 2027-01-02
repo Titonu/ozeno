@@ -20,6 +20,7 @@ import {
   ACCOUNTING_INVOICE_ZENBLOCK,
 } from "@ozeno/accounting";
 import { CRM_SALES_ZENBLOCK } from "@ozeno/crm";
+import { listDeliveries } from "@ozeno/crm/pg";
 import { INVENTORY_ZENBLOCK } from "@ozeno/inventory";
 import { PURCHASE_ZENBLOCK } from "@ozeno/purchase";
 import { loadPurchaseSettings } from "@ozeno/purchase/pg";
@@ -531,6 +532,19 @@ export function createOzenoApp(options: OzenoAppOptions): { readonly app: Hono<{
       const memberships = c.get("agent") === undefined ? c.get("session").memberships : [];
       const role = memberships.find((m) => m.tenantId === ctx.tenantId && m.companyId === ctx.companyId)?.role;
       return c.json(toJsonSafe({ ...section, role }));
+    } catch (err) {
+      return failed(c, err);
+    }
+  });
+
+  /** What the warehouse still has to send, without prices. */
+  app.get("/api/v1/deliveries", async (c) => {
+    try {
+      const ctx = companyContext(c);
+      if (ctx instanceof Response) {
+        return ctx;
+      }
+      return c.json({ deliveries: await authorizedRead(pool, ctx, ["inventory:read"], "all", (db) => listDeliveries(db, ctx)) });
     } catch (err) {
       return failed(c, err);
     }

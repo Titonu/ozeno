@@ -32,7 +32,7 @@ import {
   PeriodClosedError,
 } from "@ozeno/accounting";
 import { FunctionalCurrencyOnlyError, SubledgerError } from "@ozeno/accounting/pg";
-import { InvalidSalesOrderStateError, OpportunityError, SalesOrderError } from "@ozeno/crm";
+import { InvalidSalesOrderStateError, OpportunityError, OverDeliveryError, SalesOrderError } from "@ozeno/crm";
 import { InsufficientStockError, LocationError, ProductError, StockMoveError } from "@ozeno/inventory";
 import { InvalidPurchaseOrderStateError, OverReceiptError, PurchaseOrderError, ThreeWayMatchError } from "@ozeno/purchase";
 
@@ -139,6 +139,7 @@ export function mapDomainError(c: Context, err: unknown, report: (err: unknown) 
   if (
     err instanceof ThreeWayMatchError ||
     err instanceof OverReceiptError ||
+    err instanceof OverDeliveryError ||
     err instanceof OverpaymentError ||
     err instanceof InsufficientStockError ||
     err instanceof PeriodClosedError ||

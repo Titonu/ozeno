@@ -128,6 +128,10 @@ it("calls documents and entries by their numbers, never by an id", () => {
   expect(fieldValue("journal_entries", "source_id", "i", known, 2)).toBe("Bill 4");
   expect(fieldValue("journal_entries", "reversal_of_id", "e", known, 2)).toBe("Entry 31");
   expect(fieldValue("settlements", "amount", "1200.000000", known, 2)).toBe("1,200.00");
+  // Warehouse staff cannot read sales, but know the orders they deliver.
+  const warehouse = namesIn({ ...data, deliveries: [{ orderId: "s", orderNumber: "12" }] as unknown as typeof data.deliveries });
+  expect(fieldValue("stock_moves", "sales_order_id", "s", warehouse, 2)).toBe("SO 12");
+  expect(fieldValue("sales_order_lines", "delivered_qty", "2.500000", warehouse, 2)).toBe("2.5");
   const lines = [1, 2].map((n) => ({ ...received, operation: "insert" as const, record: { order_id: "new #1", line_id: `new #1-L${n}` } }));
   expect(recordName(lines[0]!, known, true)).toBe("New purchase order lines, new #1");
 });

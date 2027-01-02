@@ -49,7 +49,7 @@ async function refuseDocumentAccounts(db: OzenoDb, ctx: AuthorizedContext, lines
 }
 
 /** A second try of a request that was saved says so, whatever has changed since. */
-async function refuseRepeat(db: OzenoDb, ctx: AuthorizedContext, table: typeof journalEntries | typeof stockMoves, id: string | undefined): Promise<string> {
+export async function refuseRepeat(db: OzenoDb, ctx: AuthorizedContext, table: typeof journalEntries | typeof stockMoves, id: string | undefined): Promise<string> {
   if (id !== undefined && (await db.$count(table, and(eq(table.tenantId, ctx.tenantId), eq(table.companyId, ctx.companyId), eq(table.id, id)))) > 0) {
     throw new SubledgerError("This record already exists");
   }

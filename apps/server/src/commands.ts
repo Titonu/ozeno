@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import type { Invoice } from "@ozeno/accounting";
+import type { StockLocation } from "@ozeno/inventory";
 import { createMoney, toDecimalString } from "@ozeno/kernel";
 import {
   defineCommand,
@@ -18,7 +19,7 @@ import { isoDate, minorUnits, quantity } from "./inputs.js";
 const nonEmpty = z.string().trim().min(1);
 
 /** The posted entry, only for callers who can read the ledger. */
-async function entryOf(db: OzenoDb, ctx: AuthorizedContext, entryId: string | null | undefined) {
+export async function entryOf(db: OzenoDb, ctx: AuthorizedContext, entryId: string | null | undefined) {
   if (!ctx.permissions.has("accounting:read") || entryId === undefined || entryId === null) {
     return {};
   }
@@ -102,10 +103,10 @@ const receiveInput = z
   })
   .strict();
 
-export async function defaultLocation(db: OzenoDb, ctx: AuthorizedContext, type: "vendor" | "internal"): Promise<string> {
+export async function defaultLocation(db: OzenoDb, ctx: AuthorizedContext, type: StockLocation["type"]): Promise<string> {
   const id = await findDefaultLocation(db, ctx, type);
   if (id === undefined) {
-    throw new SubledgerError(`No active ${type} location is configured`);
+    throw new SubledgerError(`No active ${type.replaceAll("_", " ")} location is configured`);
   }
   return id;
 }
