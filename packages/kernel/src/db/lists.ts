@@ -18,16 +18,43 @@ export interface ListedParty {
   readonly isActive: boolean;
 }
 
-/** By name. It selects no email and no phone number, so none can slip out. */
-export async function pageParties(db: OzenoDb, ctx: Scope, filter: PageRequest & { readonly search?: string | undefined; readonly isActive?: boolean | undefined }): Promise<Page<ListedParty>> {
+export type PartyFilter = PageRequest & { readonly search?: string | undefined; readonly isActive?: boolean | undefined };
+
+/** Which contacts a page holds, and in what order. Both reads below share it, so people and agents get the same rows. */
+function partyPaging(ctx: Scope, filter: PartyFilter) {
   const pages = paging("contact", [[parties.name, "text"], [parties.id, "text"]], "asc", filter);
+  return { pages, where: and(inCompany(parties, ctx), containsText([parties.name], filter.search), filter.isActive === undefined ? undefined : eq(parties.isActive, filter.isActive), pages.after) };
+}
+
+/** By name. It selects no email and no phone number, so none can slip out. */
+export async function pageParties(db: OzenoDb, ctx: Scope, filter: PartyFilter): Promise<Page<ListedParty>> {
+  const { pages, where } = partyPaging(ctx, filter);
   const rows = await db
     .select({ id: parties.id, name: parties.name, kind: parties.kind, isActive: parties.isActive, position: pages.position })
     .from(parties)
-    .where(and(inCompany(parties, ctx), containsText([parties.name], filter.search), filter.isActive === undefined ? undefined : eq(parties.isActive, filter.isActive), pages.after))
+    .where(where)
     .orderBy(...pages.orderBy)
     .limit(pages.limit);
   return pages.page(rows);
+}
+
+export interface ListedContact extends ListedParty {
+  readonly email?: string;
+  readonly phone?: string;
+}
+
+/** The same rows with email and phone, for signed-in people only. An agent's read never calls this. */
+export async function pageContacts(db: OzenoDb, ctx: Scope, filter: PartyFilter): Promise<Page<ListedContact>> {
+  const { pages, where } = partyPaging(ctx, filter);
+  const { rows, ...rest } = pages.page(
+    await db
+      .select({ id: parties.id, name: parties.name, kind: parties.kind, isActive: parties.isActive, email: parties.email, phone: parties.phone, position: pages.position })
+      .from(parties)
+      .where(where)
+      .orderBy(...pages.orderBy)
+      .limit(pages.limit),
+  );
+  return { ...rest, rows: rows.map(({ email, phone, ...row }) => ({ ...row, ...(email === null ? {} : { email }), ...(phone === null ? {} : { phone }) })) };
 }
 
 export interface ListedAccount {

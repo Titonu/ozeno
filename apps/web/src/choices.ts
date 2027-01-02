@@ -15,10 +15,10 @@ export const contactOptions = (data: DashboardData): readonly Option[] =>
 export const productOptions = (data: DashboardData): readonly Option[] =>
   data.inventory.products.filter((product) => product.isActive).map((product) => ({ value: product.id, label: `${product.sku} ${product.name}` })).sort(byLabel);
 
-const accountOptions = (data: DashboardData, fits: (account: AccountDto) => boolean): readonly Option[] =>
+const accountOptions = (data: Pick<DashboardData, "accounts">, fits: (account: AccountDto) => boolean): readonly Option[] =>
   data.accounts.filter((account) => account.isActive && fits(account)).map((account) => ({ value: account.id, label: `${account.code} ${account.name}` })).sort(byLabel);
 
-export const accountsOfType = (data: DashboardData, type: string): readonly Option[] => accountOptions(data, (account) => account.type === type);
+export const accountsOfType = (data: Pick<DashboardData, "accounts">, type: string): readonly Option[] => accountOptions(data, (account) => account.type === type);
 
 /** Bank and cash: where money can come in or go out. */
 export function moneyAccounts(data: DashboardData): readonly Option[] {

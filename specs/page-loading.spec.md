@@ -137,6 +137,8 @@ If one is missed, the PR says so and by how much.
 - **A can start now.** It changes only read functions in `modules/accounting`, `modules/crm` and `modules/purchase`, and adds one small helper to `packages/kernel` that groups rows.
 - **B waits for the Trail** (record-page PR C), which changes `App.tsx` and the record pages. Before B, the uses of the dashboard are listed again on `main`, and a new one is added to this spec first.
 - `docs/ARCHITECTURE.md` changes with each PR.
+- **Added with B (2027-01-02, approved by the founder):** a first `products` list comes with B, because the opening stock form on Settings chooses a product. It gives the code, name, unit and whether the product is active, by code, with `search` and `isActive`, for `inventory:read`. D adds the costing method, the barcode and `inStock`. Reports moves with B too: it needs only the currency.
+- **Dashboard uses found on `main` before B:** the Trail on the pages of an order, an invoice and a journal entry loads again when the dashboard does. Those pages move in C and D, and the Trail then reloads with its page.
 
 **Frozen specs this changes:**
 

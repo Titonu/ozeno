@@ -1,68 +1,75 @@
 import { formatMinorUnits } from "@ozeno/zenui";
-import { useEffect, useState } from "react";
-import { ApiError, fetchBrief, type BriefDto } from "../api";
+import { ApiError, fetchBrief, fetchTrialBalance, type BriefDto, type TrialBalanceDto } from "../api";
 import { localToday } from "../dates";
 import { errorText, UNREACHABLE } from "../errors";
+import type { Loaded } from "../loading";
 import { mayOpen, WORKSPACES, type WorkspaceId } from "../Menu";
+import { useLoaded } from "../useLoading";
+import { Button } from "../ui/Button";
 import { Notice } from "../ui/Notice";
 import { StateMark } from "../ui/StateMark";
 import { briefTitle, Figures, Findings } from "./Brief";
-import type { ScreenProps } from "./shared";
+import type { MovedProps } from "./shared";
 
-type TodayProps = ScreenProps & { readonly open: (id: WorkspaceId) => void };
+type TodayProps = MovedProps & { readonly open: (id: WorkspaceId) => void };
 
 /** The date is the only thing this page sends, so a refused field means the device's clock is wrong. */
 export const loadError = (err: unknown): string =>
   err instanceof ApiError && err.fields["today"] !== undefined ? "The date on this device is more than a day off. Correct its clock and load the page again." : errorText(err, UNREACHABLE);
 
-/** Loads the brief again whenever the company's data was loaded again, so the two never disagree for long. */
+/** The brief and the ledger check are two sections: each loads, fails and tries again on its own. */
 export function Today(props: TodayProps) {
-  const [brief, setBrief] = useState<BriefDto | null>(null);
-  const [failed, setFailed] = useState<string | null>(null);
+  // A failed reload drops the old figures: without a date on them they would be taken for today's.
+  const brief = useLoaded(() => fetchBrief(localToday()), [], props.version);
+  const ledger = props.can("accounting:read");
+  const balance = useLoaded(() => (ledger ? fetchTrialBalance() : Promise.resolve(null)), [ledger], props.version);
 
-  useEffect(() => {
-    let current = true;
-    fetchBrief(localToday()).then(
-      (loaded) => {
-        if (current) {
-          setBrief(loaded);
-          setFailed(null);
-        }
-      },
-      (err: unknown) => {
-        if (current) {
-          // Old figures without a date on them would be taken for today's.
-          setBrief(null);
-          setFailed(loadError(err));
-        }
-      },
-    );
-    return () => {
-      current = false;
-    };
-  }, [props.data]);
-
-  return <TodayPage {...props} brief={brief} failed={failed} />;
+  return <TodayPage {...props} brief={brief.state} balance={balance.state} onRetryBrief={brief.reload} onRetryBalance={balance.reload} />;
 }
 
-export function TodayPage({ data, can, open, brief, failed }: TodayProps & { readonly brief: BriefDto | null; readonly failed: string | null }) {
+interface TodayPageProps extends Pick<TodayProps, "workspace" | "can" | "open"> {
+  readonly brief: Loaded<BriefDto>;
+  /** Null for a role that may not read accounting. */
+  readonly balance: Loaded<TrialBalanceDto | null>;
+  readonly onRetryBrief: () => void;
+  readonly onRetryBalance: () => void;
+}
+
+function Failed({ title, detail, onRetry }: { readonly title: string; readonly detail: string; readonly onRetry: () => void }) {
+  return (
+    <>
+      <Notice state="stopped" title={title} detail={detail} />
+      <div className="oz-actions">
+        <Button onClick={onRetry}>Try again</Button>
+      </div>
+    </>
+  );
+}
+
+export function TodayPage({ workspace, can, open, brief: loadedBrief, balance, onRetryBrief, onRetryBalance }: TodayPageProps) {
   const pageName = (id: WorkspaceId) => WORKSPACES.find((page) => page.id === id && mayOpen(page, can))?.label;
-  const { trialBalance: balance, currency, scale } = data;
+  const { currency, scale } = workspace;
+  const brief = loadedBrief.status === "ready" ? loadedBrief.value : null;
   return (
     <>
       <h1 className="oz-display">{brief === null ? "Today" : briefTitle(brief, can("accounting:read") || can("inventory:read"))}</h1>
-      {failed !== null && <Notice state="stopped" title="Today's figures could not be loaded" detail={failed} />}
-      {brief === null && failed === null && <p className="oz-muted">Loading today's figures…</p>}
+      {loadedBrief.status === "failed" && <Failed title="Today's figures could not be loaded" detail={loadError(loadedBrief.error)} onRetry={onRetryBrief} />}
+      {loadedBrief.status === "loading" && <p className="oz-muted">Loading today's figures…</p>}
       {brief !== null && <Findings brief={brief} pageName={pageName} onOpen={open} />}
-      {can("accounting:read") && (
-        <p>
-          {balance.isBalanced ? (
-            <StateMark state="posted">The ledger balances at {formatMinorUnits(balance.totalDebits, currency, scale)}</StateMark>
-          ) : (
-            <StateMark state="stopped">The ledger does not balance</StateMark>
-          )}
-        </p>
-      )}
+      {can("accounting:read") &&
+        (balance.status === "failed" ? (
+          <Failed title="The trial balance could not be loaded" detail={errorText(balance.error, UNREACHABLE)} onRetry={onRetryBalance} />
+        ) : balance.status === "loading" || balance.value === null ? (
+          <p className="oz-muted">Loading…</p>
+        ) : (
+          <p>
+            {balance.value.isBalanced ? (
+              <StateMark state="posted">The ledger balances at {formatMinorUnits(balance.value.totalDebits, currency, scale)}</StateMark>
+            ) : (
+              <StateMark state="stopped">The ledger does not balance</StateMark>
+            )}
+          </p>
+        ))}
       {brief !== null && <Figures brief={brief} currency={currency} />}
     </>
   );

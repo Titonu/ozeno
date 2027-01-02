@@ -1,5 +1,6 @@
 
 import { localToday } from "./dates";
+import type { Page, PageRequest } from "./loading";
 
 export interface MoneyDto {
   readonly minorUnits: string;
@@ -315,6 +316,28 @@ export interface DashboardData {
   readonly auditChainValid: boolean;
 }
 
+/** What every page needs (specs/page-loading.spec.md section 3). A list the role may not read is absent, and so is one named in `tooLong`. */
+export interface WorkspaceDto extends Pick<DashboardData, "tenantId" | "companyId" | "role" | "currency" | "scale" | "needsSetup" | "settingAccounts" | "stockInterimAccountId"> {
+  readonly accounts?: readonly AccountDto[];
+  readonly fiscalPeriods?: readonly FiscalPeriodDto[];
+  readonly pipelineStages?: readonly PipelineStageDto[];
+  readonly locations?: readonly {
+    readonly id: string;
+    readonly code: string;
+    readonly name: string;
+    readonly type: string;
+    readonly parentLocationId?: string;
+    readonly isActive: boolean;
+  }[];
+  /** The short lists with more than 2,000 rows. */
+  readonly tooLong: readonly string[];
+}
+
+export interface ContactsQuery {
+  readonly search?: string;
+  readonly isActive?: boolean;
+}
+
 export type Role = "owner" | "accountant" | "sales" | "warehouse" | "viewer";
 
 export interface MembershipDto {
@@ -480,6 +503,12 @@ export interface Scope {
 }
 
 let activeScope: Scope | undefined;
+let signedOut: (() => void) | undefined;
+
+/** Told when any request is refused because the session is over. The sign-in routes answer 401 for other reasons. */
+export function setSignedOutHandler(handler: (() => void) | undefined): void {
+  signedOut = handler;
+}
 
 /** The company every company-scoped request names. Set from the membership the user picked. */
 export function setScope(scope: Scope | undefined): void {
@@ -511,6 +540,9 @@ async function apiRequest<T>(path: string, init?: RequestInit): Promise<T> {
     }
   }
   if (!res.ok) {
+    if (res.status === 401 && !path.startsWith("/api/v1/auth/")) {
+      signedOut?.();
+    }
     const errorMessage =
       typeof parsed === "object" &&
       parsed !== null &&
@@ -534,6 +566,43 @@ async function apiRequest<T>(path: string, init?: RequestInit): Promise<T> {
 
 export function fetchDashboard(): Promise<DashboardData> {
   return apiRequest<DashboardData>(`/api/v1/dashboard?today=${encodeURIComponent(localToday())}`);
+}
+
+export function fetchWorkspace(): Promise<WorkspaceDto> {
+  return apiRequest("/api/v1/workspace");
+}
+
+export function fetchTrialBalance(): Promise<TrialBalanceDto> {
+  return apiRequest("/api/v1/trial-balance");
+}
+
+/** The server refuses a key it does not know, and an empty value, so only what is set is sent. */
+function queryString(values: Readonly<Record<string, string | number | boolean | undefined>>): string {
+  const params = new URLSearchParams();
+  for (const [key, value] of Object.entries(values)) {
+    if (value !== undefined && value !== "") {
+      params.set(key, String(value));
+    }
+  }
+  const text = params.toString();
+  return text === "" ? "" : `?${text}`;
+}
+
+/** A product as the forms that choose one need it. */
+export interface ListedProductDto {
+  readonly id: string;
+  readonly sku: string;
+  readonly name: string;
+  readonly uom: string;
+  readonly isActive: boolean;
+}
+
+export function fetchProducts(query: ContactsQuery, page: PageRequest): Promise<Page<ListedProductDto>> {
+  return apiRequest(`/api/v1/lists/products${queryString({ limit: page.limit, cursor: page.cursor, search: query.search?.trim(), isActive: query.isActive })}`);
+}
+
+export function fetchContacts(query: ContactsQuery, page: PageRequest): Promise<Page<PartyDto>> {
+  return apiRequest(`/api/v1/lists/contacts${queryString({ limit: page.limit, cursor: page.cursor, search: query.search?.trim(), isActive: query.isActive })}`);
 }
 
 /** A report question. The names come from the fixed lists in `Reports.tsx`; the server refuses any other. */

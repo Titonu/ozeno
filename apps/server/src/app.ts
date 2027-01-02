@@ -42,6 +42,7 @@ import { BRIEF_PERMISSIONS, briefQuery, readBrief, serverToday } from "./brief.j
 import { ANY_REPORT, reportQuestion, runReport } from "./reports.js";
 import { savePurchasingSettings } from "./commands.js";
 import { DASHBOARD_READ_PERMISSIONS, readDashboard } from "./dashboard.js";
+import { LISTS, readTrialBalance, readWorkspace } from "./pages.js";
 import { answerMcp, SERVER_VERSION, submission } from "./mcp.js";
 import { InvalidTextError, mapDomainError } from "./errors.js";
 import { logFailure, type Log } from "./log.js";
@@ -576,6 +577,31 @@ const trailQuery = z
       return failed(c, err);
     }
   });
+
+  /** What every page needs. Each page reads the rest for itself (specs/page-loading.spec.md §3). */
+  app.get("/api/v1/workspace", (c) =>
+    inCompany(c, async (ctx) => {
+      const workspace = await authorizedRead(pool, ctx, DASHBOARD_READ_PERMISSIONS, "any", (db) => readWorkspace(db, ctx));
+      const role = c.get("session").memberships.find((m) => m.tenantId === ctx.tenantId && m.companyId === ctx.companyId)?.role;
+      return c.json(toJsonSafe({ ...workspace, role }));
+    }),
+  );
+
+  app.get("/api/v1/trial-balance", (c) =>
+    inCompany(c, async (ctx) => c.json(toJsonSafe(await authorizedRead(pool, ctx, ["accounting:read"], "all", (db) => readTrialBalance(db, ctx))))),
+  );
+
+  app.get("/api/v1/lists/:list", (c) =>
+    inCompany(c, async (ctx) => {
+      const list = Object.hasOwn(LISTS, c.req.param("list")) ? LISTS[c.req.param("list")] : undefined;
+      if (list === undefined) {
+        return c.json({ error: "There is no such list" }, 404);
+      }
+      const query = c.req.query();
+      assertNoNul(query);
+      return c.json(toJsonSafe(await authorizedRead(pool, ctx, list.permissions, "any", (db) => list.run(db, ctx, query))));
+    }),
+  );
 
   /** The figures and what needs a look, holding only what the reader may see. */
   app.get("/api/v1/brief", async (c) => {

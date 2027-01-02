@@ -1,5 +1,5 @@
 import { Field } from "../ui/Field";
-import type { DashboardData } from "../api";
+import type { DashboardData, WorkspaceDto } from "../api";
 import type { RecordKind, RecordTarget } from "../records";
 
 export interface ScreenProps {
@@ -16,6 +16,13 @@ export interface ScreenProps {
   readonly mayOpenRecord: (kind: RecordKind) => boolean;
   /** The record this screen was opened for, if any. */
   readonly target?: RecordTarget;
+}
+
+/** For the pages that load their own sections and never read the dashboard. */
+export interface MovedProps extends Pick<ScreenProps, "can" | "onSaved"> {
+  readonly workspace: WorkspaceDto;
+  /** Goes up after every save, so that the sections on screen load again. */
+  readonly version: number;
 }
 
 export interface Message {

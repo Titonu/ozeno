@@ -10,7 +10,7 @@ import { Field } from "../ui/Field";
 import { DateInput } from "../ui/inputs";
 import { LedgerTable, type Column } from "../ui/LedgerTable";
 import { Notice } from "../ui/Notice";
-import type { ScreenProps } from "./shared";
+import type { MovedProps, ScreenProps } from "./shared";
 
 /** One question at a time, from fixed lists (specs/pulse-slice2.spec.md §5, §7). The server adds everything up. */
 
@@ -352,7 +352,7 @@ export function ReportForm({ can, value, busy, onChange, onAsk }: FormProps) {
   );
 }
 
-export function Reports({ data, can }: ScreenProps) {
+export function Reports({ workspace, can }: Pick<MovedProps, "workspace" | "can">) {
   const ready = readyFor(can);
   const [value, setValue] = useState<Choices>(() => ready[0]?.choices ?? choices("invoices", {}));
   const [answer, setAnswer] = useState<Answered | null>(null);
@@ -429,7 +429,7 @@ export function Reports({ data, can }: ScreenProps) {
       </p>
       <div ref={shown}>
         {failed !== null && <Notice state="stopped" title="The report could not be made" detail={failed} />}
-        {answer !== null && <Answer {...answer} currency={data.currency} onMore={() => ask({ ...answer.question, limit: MOST_ROWS })} />}
+        {answer !== null && <Answer {...answer} currency={workspace.currency} onMore={() => ask({ ...answer.question, limit: MOST_ROWS })} />}
       </div>
     </>
   );
