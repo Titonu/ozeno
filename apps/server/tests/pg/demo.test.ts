@@ -12,9 +12,11 @@ import { contextOf, runSteps, type Scope, type Step } from "../../src/demo/runne
 import { hashNewPassword } from "../../src/password.js";
 import { companyMembers, createCompanyWithMembers, type PasswordRecord } from "../../src/provision.js";
 
-/** specs/demo-company.spec.md §10, for PR A: the cast, the step runner and the Base chapter. */
+/** specs/demo-company.spec.md §10: the cast, the step runner and the Base chapter. The other chapters are in demo-chapters.test.ts. */
 
 const TODAY = "2026-10-15";
+/** The chapters have their own file. Here the Base chapter stands for the build. */
+const BASE = { today: TODAY, chapters: ["base"] } as const;
 let test: TestDatabase;
 let second: TestDatabase | undefined;
 let record: PasswordRecord;
@@ -92,7 +94,7 @@ describe("the demo company, PT Kayu Raya", () => {
 
   it("builds the Base chapter into a new company, and the ledger balances", async () => {
     built = await provision(test);
-    expect(await buildDemo(test.app, built.scope, built.ids, { today: TODAY })).toBe("built");
+    expect(await buildDemo(test.app, built.scope, built.ids, BASE)).toBe("built");
 
     const ctx = { ...built.scope, actorType: "human" as const, actorId: built.ids.sari };
     const trial = computeTrialBalance(await tx(test, ctx, (db) => loadJournalEntries(db, ctx)));
@@ -122,8 +124,8 @@ describe("the demo company, PT Kayu Raya", () => {
 
   it("DEMO-03: a second run answers already-present and changes no row", async () => {
     const before = await exact(test, built.scope);
-    expect(await buildDemo(test.app, built.scope, built.ids, { today: TODAY })).toBe("already-present");
-    expect(await buildDemo(test.app, built.scope, built.ids, { today: "2026-11-20" })).toBe("already-present");
+    expect(await buildDemo(test.app, built.scope, built.ids, BASE)).toBe("already-present");
+    expect(await buildDemo(test.app, built.scope, built.ids, { today: "2026-11-20", chapters: ["base"] })).toBe("already-present");
     expect(await exact(test, built.scope)).toBe(before);
   });
 
@@ -135,7 +137,7 @@ describe("the demo company, PT Kayu Raya", () => {
 
   it("builds the same on the application login alone", async () => {
     const fresh = await provision(test);
-    expect(await buildDemo(test.app, fresh.scope, fresh.ids, { today: TODAY })).toBe("built");
+    expect(await buildDemo(test.app, fresh.scope, fresh.ids, BASE)).toBe("built");
     expect(await content(test, fresh.scope, true)).toBe(await content(test, built.scope, true));
   });
 
@@ -151,7 +153,7 @@ describe("the demo company, PT Kayu Raya", () => {
       expect([table, await count(test, fresh.scope, table)]).toEqual([table, 0]);
     }
 
-    expect(await buildDemo(test.app, fresh.scope, fresh.ids, { today: TODAY })).toBe("built");
+    expect(await buildDemo(test.app, fresh.scope, fresh.ids, BASE)).toBe("built");
     expect(await content(test, fresh.scope, true)).toBe(await content(test, built.scope, true));
   });
 
@@ -161,13 +163,13 @@ describe("the demo company, PT Kayu Raya", () => {
     expect(setup[0]!.action).toBe("company.setup");
     await withCompanyTransaction(test.app, fresh.scope, (db) => runSteps(db, fresh.scope, fresh.ids, setup));
     const before = await exact(test, fresh.scope);
-    await expect(buildDemo(test.app, fresh.scope, fresh.ids, { today: TODAY })).rejects.toThrow(DemoRefusedError);
+    await expect(buildDemo(test.app, fresh.scope, fresh.ids, BASE)).rejects.toThrow(DemoRefusedError);
     expect(await exact(test, fresh.scope)).toBe(before);
   });
 
   it.each(["2027-01-02", "2026-12-31", "2028-02-29", "2027-04-30"])("builds and balances when today is %s", async (today) => {
     const fresh = await provision(test);
-    expect(await buildDemo(test.app, fresh.scope, fresh.ids, { today })).toBe("built");
+    expect(await buildDemo(test.app, fresh.scope, fresh.ids, { today, chapters: ["base"] })).toBe("built");
     const ctx = { ...fresh.scope, actorType: "human" as const, actorId: fresh.ids.sari };
     const trial = computeTrialBalance(await tx(test, ctx, (db) => loadJournalEntries(db, ctx)));
     expect(trial.totalDebits.toString()).toBe(trial.totalCredits.toString());
@@ -181,29 +183,29 @@ describe("the demo company, PT Kayu Raya", () => {
     const fresh = await provision(test);
     const empty = await exact(test, fresh.scope);
     for (const today of ["2026-02-30", "1999-06-01", "2000-02-01", "2100-01-01"]) {
-      await expect(buildDemo(test.app, fresh.scope, fresh.ids, { today })).rejects.toThrow(/YYYY-MM-DD/);
+      await expect(buildDemo(test.app, fresh.scope, fresh.ids, { today, chapters: ["base"] })).rejects.toThrow(/YYYY-MM-DD/);
     }
     expect(await exact(test, fresh.scope)).toBe(empty);
   });
 
   it("still knows its own company after the first contact is renamed", async () => {
     const fresh = await provision(test);
-    expect(await buildDemo(test.app, fresh.scope, fresh.ids, { today: TODAY })).toBe("built");
+    expect(await buildDemo(test.app, fresh.scope, fresh.ids, BASE)).toBe("built");
     const dewi = contextOf(fresh.scope, fresh.ids, "dewi");
     const rename = COMMANDS.get("crm.contact.update")!;
     await tx(test, dewi, (db) => rename.run(db, dewi, rename.input.parse({ contactId: MARKER_CONTACT.id, name: "Nusa Indah Resort" })));
     const before = await exact(test, fresh.scope);
-    expect(await buildDemo(test.app, fresh.scope, fresh.ids, { today: TODAY })).toBe("already-present");
+    expect(await buildDemo(test.app, fresh.scope, fresh.ids, BASE)).toBe("already-present");
     expect(await exact(test, fresh.scope)).toBe(before);
   });
 
   // Last, because the application login has one password for the whole cluster: a second database takes it over.
-  it("DEMO-02: another database built for the same day holds the same records", async () => {
+  it("DEMO-02, for the Base chapter: another database built for the same day holds the same records", async () => {
     const here = await content(test, built.scope);
     expect(here.length).toBeGreaterThan(10_000);
     second = await createTestDatabase();
     const other = await provision(second, built.scope.companyId);
-    expect(await buildDemo(second.app, other.scope, other.ids, { today: TODAY })).toBe("built");
+    expect(await buildDemo(second.app, other.scope, other.ids, BASE)).toBe("built");
     expect(await content(second, other.scope)).toBe(here);
   });
 });

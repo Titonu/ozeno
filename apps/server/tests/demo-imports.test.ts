@@ -12,7 +12,12 @@ const FILES = readdirSync(DEMO_DIR).filter((name) => name.endsWith(".ts"));
 
 /** What the kernel's database entry offers that is neither a table nor a module command. */
 const KERNEL_DB_VALUES = new Set(["assertPermitted", "ROLE_PERMISSIONS", "runCommand", "withCompanyTransaction"]);
-const ALLOWED_MODULES = [/^node:crypto$/, /^zod$/, /^\.\/[a-z]+\.js$/, /^\.\.\/actions\.js$/, /^\.\.\/reads\.js$/, /^@ozeno\/kernel$/, /^@ozeno\/kernel\/db$/];
+/** Modules a demo file may take only these names from. The purchasing limits are an action with a route of its own. */
+const NAMED_ONLY: Readonly<Record<string, ReadonlySet<string>>> = {
+  "@ozeno/kernel/db": KERNEL_DB_VALUES,
+  "../commands.js": new Set(["savePurchasingSettings"]),
+};
+const ALLOWED_MODULES = [/^node:crypto$/, /^zod$/, /^\.\/[a-z]+\.js$/, /^\.\.\/actions\.js$/, /^\.\.\/commands\.js$/, /^\.\.\/reads\.js$/, /^@ozeno\/kernel$/, /^@ozeno\/kernel\/db$/];
 const IMPORT = /import\s+(type\s+)?(?:\{([^}]*)\}|[\w*\s,]+)\s+from\s+"([^"]+)"/g;
 
 describe("DEMO-01: the demo only uses actions and reads", () => {
@@ -30,9 +35,10 @@ describe("DEMO-01: the demo only uses actions and reads", () => {
       if (!ALLOWED_MODULES.some((pattern) => pattern.test(from!))) {
         problems.push(`imports ${from}`);
       }
-      if (from === "@ozeno/kernel/db") {
+      const allowedNames = NAMED_ONLY[from!];
+      if (allowedNames !== undefined) {
         const values = (names ?? "").split(",").map((name) => name.trim()).filter((name) => name.length > 0 && !name.startsWith("type "));
-        problems.push(...values.filter((name) => !KERNEL_DB_VALUES.has(name)).map((name) => `uses ${name} from the kernel`));
+        problems.push(...values.filter((name) => !allowedNames.has(name)).map((name) => `uses ${name} from ${from}`));
       }
     }
     if (/\bimport\s*\*|\bimport\s*\(|\bexport\s+[*{][^;]*\bfrom\b|\brequire\s*\(/.test(source)) {

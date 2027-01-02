@@ -2,14 +2,33 @@ import { z } from "zod";
 import { withCompanyTransaction } from "@ozeno/kernel/db";
 import type { Pool } from "pg";
 import { baseSteps, MARKER_CONTACT } from "./base.js";
+import { booksSteps } from "./books.js";
+import { buyingSteps } from "./buying.js";
 import type { CastIds } from "./cast.js";
 import { isDemoDay } from "./dates.js";
 import { contextOf, readAs, runSteps, type Scope, type Step } from "./runner.js";
+import { sellingSteps } from "./selling.js";
+import { stockSteps } from "./stock.js";
 
-/** Each chapter is one part of the business, told as dated steps (specs/demo-company.spec.md §4). */
-export const CHAPTERS = { base: baseSteps } as const satisfies Readonly<Record<string, (today: string) => readonly Step[]>>;
+/**
+ * Each chapter is one part of the business, told as dated steps (specs/demo-company.spec.md §4). A
+ * chapter needs the ones named with it: nothing is sold before it was bought.
+ */
+export const CHAPTERS = {
+  base: { steps: baseSteps, needs: [] },
+  buying: { steps: buyingSteps, needs: ["base"] },
+  stock: { steps: stockSteps, needs: ["base", "buying"] },
+  selling: { steps: sellingSteps, needs: ["base", "buying"] },
+  books: { steps: booksSteps, needs: ["base", "buying", "selling"] },
+} as const satisfies Readonly<Record<string, { readonly steps: (today: string) => readonly Step[]; readonly needs: readonly string[] }>>;
 export type Chapter = keyof typeof CHAPTERS;
 export const CHAPTER_NAMES = Object.keys(CHAPTERS) as readonly Chapter[];
+
+/** The steps of the chosen chapters and of those they need, in chapter order. Left out, every chapter. */
+export function stepsFor(today: string, chosen: readonly Chapter[] = CHAPTER_NAMES): readonly Step[] {
+  const wanted = new Set<Chapter>(chosen.flatMap((name) => [name, ...CHAPTERS[name].needs]));
+  return CHAPTER_NAMES.filter((name) => wanted.has(name)).flatMap((name) => CHAPTERS[name].steps(today));
+}
 
 export type BuildResult = "built" | "already-present";
 
@@ -26,7 +45,7 @@ const rowsOf = z.object({ rows: z.array(z.object({ id: z.string() })), nextCurso
 export interface BuildOptions {
   /** The day every date is counted from, as YYYY-MM-DD. */
   readonly today: string;
-  /** Left out, every chapter. The base chapter is always built. */
+  /** Left out, every chapter. The chapters a chosen one needs are built with it. */
   readonly chapters?: readonly Chapter[];
 }
 
@@ -68,6 +87,5 @@ export async function buildDemo(pool: Pool, scope: Scope, ids: CastIds, options:
   if (!isDemoDay(options.today)) {
     throw new Error("Give today as YYYY-MM-DD, from 2000-05-01 to 2099-12-31");
   }
-  const chapters = new Set<Chapter>(["base", ...(options.chapters ?? CHAPTER_NAMES)]);
-  return buildSteps(pool, scope, ids, CHAPTER_NAMES.filter((name) => chapters.has(name)).flatMap((name) => CHAPTERS[name](options.today)));
+  return buildSteps(pool, scope, ids, stepsFor(options.today, options.chapters));
 }

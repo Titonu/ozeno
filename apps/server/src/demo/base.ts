@@ -24,7 +24,7 @@ export async function accountId(read: Read, code: string): Promise<string> {
 export const contactId = (slug: string): string => demoId(`contact/${slug}`);
 export const productId = (sku: string): string => demoId(`product/${sku}`);
 
-const slugOf = (name: string): string =>
+export const slugOf = (name: string): string =>
   name
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "-")
@@ -118,6 +118,9 @@ const OPENING_INVOICES = [
   ["customer_invoice", "Toko Perabot Sentosa", "Invoice KR/0415 from the old books", "42750000", 6],
   ["vendor_bill", "CV Jati Makmur", "Bill JM-2291 from the old books", "27300000", 9],
 ] as const;
+
+/** The ids of those documents, for the chapter that books their payment. */
+export const OPENING_DOCUMENTS = OPENING_INVOICES.map(([, , description]) => ({ id: demoId(`opening-invoice/${slugOf(description)}`) }));
 
 const OPENING_BANK = "385000000";
 
