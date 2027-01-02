@@ -123,7 +123,7 @@ It asks for one password and gives it to five accounts, one for each role:
 | `agus@kayuraya.example` | warehouse |
 | `rina@kayuraya.example` | viewer |
 
-You should see `Demo company demo/kayu-raya: built`. Its dates are counted from the day you create it. Running the command again changes nothing.
+You should see `Demo company demo/kayu-raya: built`. Its dates are counted from the day you create it. Running the command again changes nothing. [The demo guide](./demo.md) says what is in it and where to look.
 
 ## Invite people
 
