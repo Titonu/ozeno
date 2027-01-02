@@ -1,0 +1,9 @@
+# Who is asked to review. With one maintainer this enforces nothing: see PIP-06 in docs/assurance.md.
+/packages/kernel/                @Titonu
+**/migrations/                   @Titonu
+/apps/server/src/auth.ts         @Titonu
+/apps/server/src/password.ts     @Titonu
+/apps/server/src/agents.ts       @Titonu
+/apps/server/src/mcp.ts          @Titonu
+/.github/                        @Titonu
+/.agents/hooks/                  @Titonu
