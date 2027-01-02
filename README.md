@@ -23,6 +23,7 @@
 - **CRM and sales:** pipeline stages, opportunities with an audit trail of stage changes, sales orders that are delivered from stock, in full or in parts, and convert to posted invoices. A delivery posts the cost of what was sold.
 - **Inventory and purchasing:** FIFO, average-cost and standard-cost valuation with purchase price variance, transfers, stock reservations, reorder rules, purchase orders, goods receipts, and three-way matched vendor bills, stock write-offs, and a delivery list without prices for warehouse staff.
 - **AI proposals.** An owner gives an external agent a token with chosen permissions. The agent can read and propose, never write or approve. The server runs the proposed action and rolls it back to record its exact changes, a person approves them, and the server runs it again and commits only if the changes are the same.
+- **MCP server:** AI apps that speak the Model Context Protocol connect to `/mcp` with an agent's token. Every action the agent may propose is a tool, and nothing is saved until a person approves it. There is no tool to approve. Reading records over MCP is not built yet; agents still read through the HTTP API.
 - **HTTP API:** a dashboard snapshot, one route that runs every action (`POST /api/v1/actions/:name`: company setup, contacts, products, accounts, periods, deals, orders, receipts, deliveries, write-offs, invoices and bills, payments, corrections, journal entries and opening balances), the same actions for agents to propose, and a health check that reports PostgreSQL status.
 - **Web app:** screens for sales, inventory, purchasing, contacts, accounting and settings, with the same actions, an Approvals screen that shows every change a proposal would make, and an Agents screen where owners create and revoke agents and see what agents can do. The menu groups the pages as work, setup and people, and on a phone it is one bar that opens on request. Only a button that saves or decides is filled.
 - **Demo data:** `seed` loads a small company through the same commands the API uses.
@@ -30,7 +31,7 @@
 ## What is planned, not built
 
 - Typed RPC and OpenAPI (`oRPC`). The API is plain JSON over `Hono`.
-- A runtime MCP server. The API lists the 24 compiled MCP tool definitions; nothing serves them yet.
+- MCP tools that read records, and OAuth sign-in for AI apps that cannot send a token. The Agents screen still lists 24 older definitions that nothing serves; they will be removed.
 - Background job queues (`PgBoss`), full-text and vector search (`tsvector`, `pgvector`).
 - Two-factor sign-in, SSO, email password reset, custom roles, and autopilot governance.
 - HTTP routes for bank reconciliation and FX (the modules exist).
@@ -75,6 +76,20 @@ pnpm --filter @ozeno/web run dev                           # web app on :5173, p
 Passwords go inside URLs, so use letters and digits only. The API refuses to start if `DATABASE_URL` logs in as a superuser or a role with `BYPASSRLS`, or if the schema is missing or behind.
 
 **Plain HTTP and Safari.** Session cookies are `Secure` by default, and browsers store `Secure` cookies only over HTTPS (localhost is accepted by Chrome and Firefox; Safari does not store them over plain HTTP). For local plain-HTTP use, set `OZENO_INSECURE_COOKIES=true`. Do not use that setting on a network.
+
+**Connecting an AI app.** An owner creates an agent on the Agents screen and copies its token, which is shown once. Any MCP client that can send a header can use it. With Claude Code, and the token in `OZENO_AGENT_TOKEN`, put this in `.mcp.json`:
+
+```json
+{
+  "mcpServers": {
+    "ozeno": {
+      "type": "http",
+      "url": "http://localhost:4000/mcp",
+      "headers": { "Authorization": "Bearer ${OZENO_AGENT_TOKEN}" }
+    }
+  }
+}
+```
 
 **Administration.** `admin` runs with the owner login only. It creates companies and owners, and resets a user's password (prompted from the terminal, or piped on stdin). Owners invite members, change roles and create reset links from the Members panel. Invitations and resets are one-time links that you send yourself; there is no email delivery.
 

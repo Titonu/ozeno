@@ -19,6 +19,7 @@
   },
   "dependencies": {
     "@hono/node-server": "^2.2.0",
+    "@modelcontextprotocol/server": "2.6.0",
     "@ozeno/accounting": "workspace:*",
     "@ozeno/crm": "workspace:*",
     "@ozeno/inventory": "workspace:*",
@@ -30,6 +31,7 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@modelcontextprotocol/client": "2.6.0",
     "@types/node": "^24.0.0",
     "@types/pg": "^8.11.11",
     "fast-check": "^3.23.2",

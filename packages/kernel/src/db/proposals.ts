@@ -147,7 +147,7 @@ async function oneAtATime<T>(pool: Pool, agentId: string, work: () => Promise<T>
   const running = submitting.get(pool) ?? new Set<string>();
   submitting.set(pool, running);
   if (running.has(agentId)) {
-    throw new TooManyProposalsError("This agent already has a submission running");
+    throw new TooManyProposalsError("This agent already has a submission running. Wait for it to finish, then send this one again");
   }
   running.add(agentId);
   try {

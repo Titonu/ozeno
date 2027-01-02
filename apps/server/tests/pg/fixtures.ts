@@ -1,3 +1,4 @@
+import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import type { createOzenoApp } from "../../src/app.js";
 import { createCompany, withCompanyTransaction } from "@ozeno/kernel/db";
 import type { TestDatabase } from "@ozeno/kernel/db/testing";
@@ -93,4 +94,26 @@ export async function call(app: AppHandle, path: string, options: CallOptions = 
     headers,
     ...(options.body === undefined ? {} : { body: typeof options.body === "string" ? options.body : JSON.stringify(options.body) }),
   });
+}
+
+/** A real MCP client, connected with an agent's token. `legacy` speaks a 2025 version of the protocol. */
+export async function mcpClient(app: AppHandle, token: string, version: "current" | "legacy" = "current"): Promise<Client> {
+  const client = new Client({ name: "test", version: "1" }, version === "legacy" ? {} : { versionNegotiation: { mode: "auto" } });
+  await client.connect(
+    new StreamableHTTPClientTransport(new URL(`${TEST_ORIGIN}/mcp`), {
+      fetch: async (url, init) => app.request(new Request(url, init)),
+      requestInit: { headers: { authorization: `Bearer ${token}` } },
+    }),
+  );
+  return client;
+}
+
+/** Calls a tool and returns its text, parsed when it is an answer and as written when it is an error. */
+export async function callTool(client: Client, name: string, args: Record<string, unknown> = {}): Promise<{ readonly error: string } | { readonly value: unknown }> {
+  const { content, isError } = await client.callTool({ name, arguments: args });
+  const [first] = content;
+  if (content.length !== 1 || first?.type !== "text") {
+    throw new Error("expected one text");
+  }
+  return isError === true ? { error: first.text } : { value: JSON.parse(first.text) as unknown };
 }

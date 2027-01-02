@@ -16,7 +16,7 @@ import type { PurchaseOrder } from "@ozeno/purchase";
 import { cancelPurchaseOrderCommand, confirmPurchaseOrderCommand, createPurchaseOrder } from "@ozeno/purchase/pg";
 import { proposedByAgent } from "./commands.js";
 import { withoutPurchaseCost } from "./costs.js";
-import { basisPoints, isoDate, linesOf, minorUnits, newId, quantity, recordId, text } from "./inputs.js";
+import { amountOf, dateOf, idOf, linesOf, minorUnits, newId, percentOf, quantity, text } from "./inputs.js";
 
 /**
  * Deals and orders (specs/setup.spec.md §4). An order starts as a draft and its lines never change: a
@@ -29,12 +29,12 @@ export const addOpportunity = defineCommand({
   input: z
     .object({
       id: newId,
-      partyId: recordId,
-      title: text(200),
-      expectedRevenueMinor: minorUnits,
-      stageId: recordId.optional(),
-      probabilityBps: basisPoints.optional(),
-      expectedCloseDate: isoDate.optional(),
+      partyId: idOf("the contact the deal is with"),
+      title: text(200).describe("A short name for the deal."),
+      expectedRevenueMinor: amountOf(minorUnits, "What the deal is expected to bring in"),
+      stageId: idOf("the open stage it starts in", "Left out, it starts in the first one.").optional(),
+      probabilityBps: percentOf("Chance of winning", "Left out, the stage's own chance is used.").optional(),
+      expectedCloseDate: dateOf("When a decision is expected").optional(),
     })
     .strict(),
   async run(db, ctx, input) {
@@ -62,8 +62,9 @@ export const addOpportunity = defineCommand({
 
 /* ---- Sales orders ---- */
 
-const orderIdInput = z.object({ orderId: recordId }).strict();
-const confirmInput = z.object({ orderId: recordId, confirmedDate: isoDate }).strict();
+const orderId = idOf("the order");
+const orderIdInput = z.object({ orderId }).strict();
+const confirmInput = z.object({ orderId, confirmedDate: dateOf("The day the order was agreed") }).strict();
 
 export const addSalesOrder = defineCommand({
   name: "crm.order.create",
@@ -71,11 +72,22 @@ export const addSalesOrder = defineCommand({
   input: z
     .object({
       id: newId,
-      partyId: recordId,
-      opportunityId: recordId.optional(),
-      orderDate: isoDate,
-      validUntil: isoDate.optional(),
-      lines: linesOf(z.object({ productId: recordId.optional(), description: text(500), quantity, unitPriceMinor: minorUnits, discountBps: basisPoints.default(0), taxRateBps: basisPoints }).strict()),
+      partyId: idOf("the customer"),
+      opportunityId: idOf("the deal it comes from", "The deal must be with the same customer.").optional(),
+      orderDate: dateOf("Date of the order"),
+      validUntil: dateOf("Last day the offer stands").optional(),
+      lines: linesOf(
+        z
+          .object({
+            productId: idOf("the product", "Needed for goods that will be delivered from stock. Leave out for a service.").optional(),
+            description: text(500).describe("What is sold, in words for the customer."),
+            quantity,
+            unitPriceMinor: amountOf(minorUnits, "Price of one unit before discount and tax"),
+            discountBps: percentOf("Discount on this line").default(0),
+            taxRateBps: percentOf("Tax added to this line"),
+          })
+          .strict(),
+      ),
     })
     .strict(),
   async run(db, ctx, input) {
@@ -133,11 +145,21 @@ export const addPurchaseOrder = defineCommand({
   input: z
     .object({
       id: newId,
-      vendorPartyId: recordId,
-      orderDate: isoDate,
-      expectedDate: isoDate.optional(),
+      vendorPartyId: idOf("the supplier"),
+      orderDate: dateOf("Date of the order"),
+      expectedDate: dateOf("When the goods are expected").optional(),
       /** The product's name is used when a line has no description of its own. */
-      lines: linesOf(z.object({ productId: recordId, description: text(500).optional(), quantity, unitPriceMinor: minorUnits, taxRateBps: basisPoints }).strict()),
+      lines: linesOf(
+        z
+          .object({
+            productId: idOf("the product"),
+            description: text(500).describe("What is bought. Left out, the product's name.").optional(),
+            quantity,
+            unitPriceMinor: amountOf(minorUnits, "Price of one unit before tax"),
+            taxRateBps: percentOf("Tax added to this line"),
+          })
+          .strict(),
+      ),
     })
     .strict(),
   async run(db, ctx, input) {

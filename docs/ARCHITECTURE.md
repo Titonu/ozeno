@@ -9,11 +9,12 @@
 | PostgreSQL ledger, triggers, RLS, numbering, audit hash chain | Built (`packages/kernel/migrations/0001`–`0004`) |
 | Accounting, CRM, inventory, purchasing module logic | Built: pure TypeScript functions plus PostgreSQL command layers (`modules/*/src/pg`) |
 | Sign-in: local accounts (scrypt), sessions, lockout, roles and enforced permissions, invitation and reset links | Built (`0005_identity.sql`, `apps/server/src/auth.ts`, `permissions.ts`) |
-| HTTP API (`Hono`): dashboard, one route for every action, health, MCP discovery | Built (`apps/server/src/app.ts`) |
+| HTTP API (`Hono`): dashboard, one route for every action, health | Built (`apps/server/src/app.ts`) |
 | Web app (`Vite` + `React 19`) | Built: setup, contacts, products, accounts, periods, deals, orders, deliveries, stock write-offs, bills, payments, journal entries, opening balances, approvals |
 | Demo seed | Built (`apps/server/src/seed.ts`) |
 | Typed RPC and OpenAPI (`oRPC`) | Planned |
-| Runtime MCP server and generated tools | Planned (the API lists 24 compiled definitions only) |
+| MCP server at `/mcp`: one tool per action an agent may propose, and its own proposals | Built (`apps/server/src/mcp.ts`, `specs/mcp-server.spec.md`) |
+| MCP tools that read records, OAuth for AI apps | Planned |
 | Background queues (`PgBoss` / `DBOS`) | Planned |
 | `pgvector`, `tsvector` search | Planned |
 | AI proposals: agent tokens, recorded previews, approval by re-running | Built (`0007_proposals.sql`, `packages/kernel/src/db/proposals.ts`, `apps/web/src/screens/Approvals.tsx`) |
@@ -26,7 +27,7 @@
 
 ## 1. Core Architectural Pillars
 
-1. **Strict TypeScript:** Module logic is TypeScript; the HTTP API uses `Zod` for input validation. Typed RPC, OpenAPI and generated MCP tools are planned (see section 0).
+1. **Strict TypeScript:** Module logic is TypeScript; the HTTP API uses `Zod` for input validation. Each action's schema is also its MCP tool, so every field needs a description. Typed RPC and OpenAPI are planned (see section 0).
 2. **Two-Container Self-Hosting (`ozeno` + `postgres`):** PostgreSQL 17 holds the ledgers (`NUMERIC(20,6)`) and enforces tenant and company isolation with row-level security. Search, vector memory and background queues are planned. No Redis, Kafka or Elasticsearch.
 3. **Financial Math Invariant:** Never use IEEE 754 JS `number` for money, tax rates, or stock quantities. Enforce branded `Money` / `Decimal` (`BigInt` minor units + `decimal.js`) in TypeScript and `NUMERIC(20, 6)` with DB-level `CHECK` constraints (`Debits = Credits`) in PostgreSQL.
 
@@ -38,7 +39,7 @@ Business modules define their rules as pure TypeScript functions and `Zenblock` 
 
 - **Migrations (plain SQL, `packages/kernel/migrations/`)** applied in order, each in its own transaction, with checksums. Drizzle is the query layer.
 - **Scoped transactions (`withCompanyTransaction`, `withCompanyRead`, `executeCommand`)** that set the tenant and company for row-level security and serialize writes per company.
-- **Planned:** typed RPC and OpenAPI, and generated MCP tools with permission scopes.
+- **Planned:** typed RPC and OpenAPI.
 - **Postgres `SAVEPOINT` Diff & Proposal Engine** (API built; see `specs/proposals.spec.md`):
   - An agent submits a registered action and its input. The server runs it after a `SAVEPOINT`, checks the commit-time rules, records every row change with database triggers, and rolls it back.
   - On approval the same action runs again as the person who approved. It commits only if its changes equal the preview; otherwise nothing is saved and a new preview is shown.
