@@ -24,6 +24,7 @@ import {
   loadJournalEntries,
   loadJournalLines,
   migrateDatabase,
+  refreshStatistics,
   postEntry,
   reverseEntry,
   ScopeError,
@@ -887,6 +888,25 @@ describe("migrations", () => {
     expect(result.skipped).toEqual(["0001_foundation.sql", "0002_subledger.sql", "0003_operations.sql", "0004_drop_legacy.sql", "0005_identity.sql", "0006_hardening.sql", "0007_proposals.sql", "0008_setup.sql", "0009_orders.sql", "0010_deliveries.sql", "0011_void_date.sql", "0012_paging.sql", "0013_cash_accounts.sql", "0014_reorder_rule_per_product.sql", "0015_invoice_discount.sql", "0016_trail.sql", "0017_invoice_order.sql"]);
     const rows = await owner.query<{ n: string }>("SELECT count(*)::text AS n FROM ozeno.schema_migrations");
     expect(rows.rows[0]?.n).toBe("17");
+  });
+
+  it("leaves every table counted, so the first reads after a large load are planned on facts", async () => {
+    // -1 is what PostgreSQL holds for a table it has never counted.
+    const counted = async () => (await owner.query<{ n: number }>("SELECT reltuples::float8 AS n FROM pg_class WHERE oid = 'ozeno.parties'::regclass")).rows[0]!.n;
+    await owner.query("CREATE TABLE ozeno.never_counted (id int)");
+    await owner.query("INSERT INTO ozeno.never_counted SELECT generate_series(1, 300)");
+    const fresh = async () => (await owner.query<{ n: number }>("SELECT reltuples::float8 AS n FROM pg_class WHERE oid = 'ozeno.never_counted'::regclass")).rows[0]!.n;
+    try {
+      expect(await fresh()).toBe(-1);
+      await migrateDatabase(owner, { appPassword: appPassword });
+      expect(await fresh()).toBe(300);
+      expect(await counted()).toBeGreaterThanOrEqual(0);
+      // A refresh that fails says why and throws nothing, so a start never stops for it.
+      expect(await refreshStatistics({ query: () => Promise.reject(new Error("canceling statement due to statement timeout")) })).toBe("canceling statement due to statement timeout");
+      expect(await refreshStatistics(owner)).toBeUndefined();
+    } finally {
+      await owner.query("DROP TABLE ozeno.never_counted");
+    }
   });
 
   it("throws when an applied migration's checksum has changed", async () => {

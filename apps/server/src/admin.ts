@@ -1,6 +1,7 @@
 import { parseArgs } from "node:util";
 import process, { env, stderr, stdin, stdout } from "node:process";
 import type { Pool, PoolClient } from "pg";
+import { refreshStatistics } from "@ozeno/kernel/db";
 import { assistantComplete, DemoAssistantGoneError, DemoNotReadyError, DemoSignInError, runAssistant } from "./demo/assistant.js";
 import { buildDemo, CHAPTER_NAMES, DemoRefusedError, wantsAssistant, type Chapter } from "./demo/build.js";
 import { CAST, CAST_KEYS, DEMO_COMPANY, type CastIds, type CastKey } from "./demo/cast.js";
@@ -190,8 +191,13 @@ async function createDemoCommand(owner: Pool, values: Record<string, string | un
       const added = await runAssistant(app, scope, ids, password ?? (await readPassword(`Password of ${CAST.sari.email}: `)), today);
       result = result === "built" || !added ? result : "already-present, and the assistant's chapter was added";
     }
+    // A few thousand records arrived at once. PostgreSQL plans the first pages well only once it has counted them.
+    const statisticsError = await refreshStatistics(owner);
     stdout.write(`Demo company ${scope.tenantId}/${scope.companyId}: ${result}\n`);
     stdout.write(`Sign in as ${CAST_KEYS.map((key) => `${CAST[key].email} (${CAST[key].role})`).join(", ")}\n`);
+    if (statisticsError !== undefined) {
+      stdout.write(`The database's statistics could not be refreshed (${statisticsError}). The demo is complete; large lists may open slowly for a minute.\n`);
+    }
   } catch (error) {
     if (error instanceof DemoRefusedError || error instanceof DemoSignInError || error instanceof DemoAssistantGoneError || error instanceof DemoNotReadyError) {
       fail(error.message);

@@ -1,8 +1,9 @@
-import { and, asc, eq, inArray, or, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, or, sql, type SQL } from "drizzle-orm";
+import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import { createMoney, type Money, type SecurityContext } from "../index.js";
 import { toMinorUnits } from "./ledger.js";
 import { getCompany } from "./masters.js";
-import { betweenDays, containsText, hasNumber, inCompany, paging, outer, valueOf, type Page, type PageRequest } from "./page.js";
+import { betweenDays, containsText, hasNumber, inCompany, paging, valueOf, type Page, type PageRequest } from "./page.js";
 import { accounts, fiscalPeriods, journalEntries, journalLines, parties } from "./schema.js";
 import type { OzenoDb } from "./tx.js";
 
@@ -109,6 +110,39 @@ export async function pageAccounts(
   };
 }
 
+/**
+ * The names of these contacts, by id, in one read for a whole page. A lookup inside the page's query would run
+ * once for every row, and PostgreSQL can pick a poor index for it while a table has no statistics yet.
+ */
+export async function partyNames(db: OzenoDb, ctx: Scope, ids: readonly string[]): Promise<ReadonlyMap<string, string>> {
+  const wanted = [...new Set(ids)];
+  const rows = wanted.length === 0 ? [] : await db.select({ id: parties.id, name: parties.name }).from(parties).where(and(inCompany(parties, ctx), inArray(parties.id, wanted)));
+  return new Map(rows.map((row) => [row.id, row.name]));
+}
+
+/** More contacts than this can match a search before the list looks each row's contact up by itself. */
+const MOST_MATCHING_PARTIES = 5000;
+
+/**
+ * Whether the contact a row points to has the text in its name. The contacts are found first, in one read, and
+ * the list then keeps the rows of those contacts. Undefined when there is no text to search for.
+ */
+export async function partyNamed(db: OzenoDb, ctx: Scope, party: AnyPgColumn, text: string | undefined): Promise<SQL | undefined> {
+  if (text === undefined) {
+    return undefined;
+  }
+  const found = await db
+    .select({ id: parties.id })
+    .from(parties)
+    .where(and(inCompany(parties, ctx), containsText([parties.name], text)))
+    .limit(MOST_MATCHING_PARTIES + 1);
+  if (found.length > MOST_MATCHING_PARTIES) {
+    // Too many to name one by one in a query: each row's own contact is read.
+    return containsText([valueOf(parties.name, parties, ctx, party)], text);
+  }
+  return found.length === 0 ? sql`false` : inArray(party, found.map((row) => row.id));
+}
+
 export interface ListedEntry {
   readonly id: string;
   readonly number: string;
@@ -139,8 +173,7 @@ export async function pageJournalEntries(
         memo: journalEntries.memo,
         sourceType: journalEntries.sourceType,
         sourceId: journalEntries.sourceId,
-        // The same table under another name, which `valueOf` cannot give it.
-        reversalOf: sql<bigint | null>`(SELECT o.number FROM ${journalEntries} o WHERE o.tenant_id = ${ctx.tenantId} AND o.company_id = ${ctx.companyId} AND o.id = ${outer(journalEntries.reversalOfId)})`.mapWith(journalEntries.number),
+        reversalOfId: journalEntries.reversalOfId,
         position: pages.position,
       })
       .from(journalEntries)
@@ -155,6 +188,10 @@ export async function pageJournalEntries(
       .orderBy(...pages.orderBy)
       .limit(pages.limit),
   );
+  // The numbers of the entries these ones take back, in one read for the page.
+  const reversed = rows.flatMap((row) => (row.reversalOfId === null ? [] : [row.reversalOfId]));
+  const originals = reversed.length === 0 ? [] : await db.select({ id: journalEntries.id, number: journalEntries.number }).from(journalEntries).where(and(inCompany(journalEntries, ctx), inArray(journalEntries.id, reversed)));
+  const numberOf = new Map(originals.map((row) => [row.id, row.number.toString()]));
   const lines = await db
     .select({
       entryId: journalLines.entryId,
@@ -171,10 +208,10 @@ export async function pageJournalEntries(
     .orderBy(asc(journalLines.entryId), asc(journalLines.lineNo));
   return {
     ...rest,
-    rows: rows.map((row) => ({
+    rows: rows.map(({ reversalOfId, ...row }) => ({
       ...row,
       number: row.number.toString(),
-      reversalOf: row.reversalOf?.toString() ?? null,
+      reversalOf: reversalOfId === null ? null : (numberOf.get(reversalOfId) ?? null),
       lines: lines
         .filter((line) => line.entryId === row.id)
         .map((line) => {
