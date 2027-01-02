@@ -15,6 +15,7 @@ import {
 import { ACTION_UNCERTAIN, errorText, UNREACHABLE } from "./errors";
 import { Account } from "./Account";
 import { mayOpen, Menu, WORKSPACES, type Workspace, type WorkspaceId } from "./Menu";
+import { demoPerson } from "./demo";
 import { inTopBar, usePreference, useWide, type LayoutMode } from "./preferences";
 import { RECORD_WORKSPACE, type RecordKind, type RecordTarget } from "./records";
 import { Accounting } from "./screens/Accounting";
@@ -23,7 +24,7 @@ import { Approvals } from "./screens/Approvals";
 import { Contacts } from "./screens/Contacts";
 import { Inventory } from "./screens/Inventory";
 import { LinkPage, readLink } from "./screens/LinkPage";
-import { Login } from "./screens/Login";
+import { DemoBand, SignIn, WaitingNotice } from "./screens/Demo";
 import { Members } from "./screens/Members";
 import { Purchasing } from "./screens/Purchasing";
 import { Reports } from "./screens/Reports";
@@ -221,11 +222,23 @@ export function App() {
     return () => window.removeEventListener("focus", onFocus);
   }, [me, scope, loadProposals]);
 
+  /** What began as one person is not reported to the next one (`showChanged`). */
+  const latestMe = useRef(me);
+  latestMe.current = me;
+  const say = useCallback((next: Message | null) => {
+    if (latestMe.current === me) {
+      setMessage(next);
+    }
+  }, [me]);
+
   /** Reloads the data after something was saved, then says what was done. */
   const showSaved = async (done: string, posts: boolean) => {
+    if (latestMe.current !== me) {
+      return;
+    }
     setVersion((count) => count + 1);
     const fresh = await loadCompany();
-    setMessage({
+    say({
       title: done,
       ...(posts ? { state: "posted" } : {}),
       ...(fresh ? {} : { detail: "This page could not be refreshed, so it may show old figures. Reload it before you do anything else." }),
@@ -241,7 +254,7 @@ export function App() {
     } catch (err) {
       // A session that is over has signed the person out already.
       if (!(err instanceof ApiError && err.status === 401)) {
-        setMessage(stopped(errorText(err, ACTION_UNCERTAIN)));
+        say(stopped(errorText(err, ACTION_UNCERTAIN)));
       }
     } finally {
       setBusy(false);
@@ -249,8 +262,8 @@ export function App() {
   };
 
   // Stable identities: Members reloads whenever these change.
-  const showError = useCallback((title: string) => setMessage(stopped(title)), []);
-  const showDone = useCallback((title: string) => setMessage({ title }), []);
+  const showError = useCallback((title: string) => say(stopped(title)), [say]);
+  const showDone = useCallback((title: string) => say({ title }), [say]);
 
   const activeWorkspace = WORKSPACES.find((w) => w.id === active)!;
   const currentMembership = me?.memberships.find(
@@ -319,11 +332,27 @@ export function App() {
   }
 
   if (!authChecked) {
-    return <main className="oz-auth">Loading…</main>;
+    return (
+      <main className="oz-auth">
+        <WaitingNotice />
+        Loading…
+      </main>
+    );
   }
   if (me === null) {
-    return <Login onSignedIn={() => void loadSession()} />;
+    return <SignIn onSignedIn={() => void loadSession()} />;
   }
+
+  const person = demoPerson(me);
+  /** Another session is open in this browser: nothing of the last one stays on screen. */
+  const showChanged = async (said: string, unfinished: boolean) => {
+    signOutLocally();
+    setBusy(false);
+    setAuthChecked(false);
+    headingNext.current = true;
+    await loadSession();
+    setMessage((held) => held ?? { title: said, ...(unfinished ? { detail: "Something was still being saved, and may not have been. Check it before you do it again." } : {}) });
+  };
 
   const Moved = MOVED[active];
   const waiting = waitingCount(proposals.list);
@@ -388,7 +417,9 @@ export function App() {
       </nav>
 
       <div className="oz-main">
+        {person !== null && <DemoBand key={`${companyKey}|${person}`} person={person} onChanged={(said, unfinished) => void showChanged(said, unfinished)} />}
         <main className="oz-content">
+          <WaitingNotice />
           {message !== null && <Notice {...message} onDismiss={() => setMessage(null)} />}
           {company !== null ? (
             <>
@@ -405,10 +436,10 @@ export function App() {
                 )
               )}
               {active === "approvals" && (
-                <Approvals key={`${companyKey}|${target?.kind === "proposal" ? target.id : ""}`} {...(target?.kind === "proposal" ? { opened: target.id } : {})} workspace={company} {...proposals} onMessage={setMessage} onSaved={showSaved} onStale={loadProposals} />
+                <Approvals key={`${companyKey}|${target?.kind === "proposal" ? target.id : ""}`} {...(target?.kind === "proposal" ? { opened: target.id } : {})} workspace={company} {...proposals} onMessage={say} onSaved={showSaved} onStale={loadProposals} />
               )}
               {active === "agents" && <Agents key={companyKey} onError={showError} onDone={showDone} />}
-              {active === "members" && <Members key={companyKey} onError={showError} onDone={showDone} />}
+              {active === "members" && <Members key={companyKey} demo={person !== null} onError={showError} onDone={showDone} />}
             </>
           ) : scope === undefined ? (
             <Notice state="attention" title="You do not belong to a company yet" detail="Ask an owner to invite you." />

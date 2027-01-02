@@ -347,7 +347,9 @@ export function createOzenoApp(options: OzenoAppOptions): { readonly app: Hono<{
     }
     const token = getCookie(c, SESSION_COOKIE);
     const session = token === undefined ? undefined : await sessionUser(pool, token);
-    if (token !== undefined && session === undefined) {
+    // On the demo site a request sent just before the person changed can arrive after it. Its answer must not
+    // take the new person's cookie away.
+    if (token !== undefined && session === undefined && site === undefined) {
       deleteCookie(c, SESSION_COOKIE, { path: "/" });
     }
     if (token === undefined || session === undefined) {

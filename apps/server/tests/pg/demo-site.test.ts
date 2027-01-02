@@ -370,6 +370,29 @@ describe("coming in", () => {
     first = { ...first, cookie: sari };
   });
 
+  it("SITE-05: what is asked with the last person's cookie does not take the next one's away", async () => {
+    const old = first.cookie;
+    first = { ...first, cookie: await switchTo(old, "sari") };
+    const late = await ask(site, "/api/v1/workspace", { cookie: old, company: first.sandbox });
+    expect([late.status, late.headers.get("set-cookie")]).toEqual([401, null]);
+    // Anywhere else a dead cookie is cleared, as before.
+    expect((await ask(plain, "/api/v1/workspace", { cookie: old })).headers.get("set-cookie")).toMatch(/^ozeno_session=;/);
+  });
+
+  it("SITE-05: an error after the new session opened hands out no cookie", async () => {
+    const query = test.app.query.bind(test.app) as (...args: unknown[]) => unknown;
+    const spy = vi.spyOn(test.app, "query").mockImplementation(((...args: unknown[]) => (String(args[0]).includes("ozeno_auth.logout") ? Promise.reject(new Error("no connection")) : query(...args))));
+    try {
+      const res = await ask(site, "/api/v1/demo/switch", { method: "POST", body: { as: "budi" }, cookie: first.cookie });
+      expect([res.status >= 500, res.headers.get("set-cookie")]).toEqual([true, null]);
+    } finally {
+      spy.mockRestore();
+    }
+    expect((await who(first.cookie))?.email).toBe(sandboxEmail("sari", first.sandbox));
+    // The session nobody holds.
+    await test.owner.query("DELETE FROM ozeno_auth.sessions s USING ozeno_auth.users u WHERE u.id = s.user_id AND u.email = $1", [sandboxEmail("budi", first.sandbox)]);
+  });
+
   it("SITE-05: a switch that fails leaves the old session live", async () => {
     // This server holds another secret, so its password for the company is wrong.
     for (const path of ["/api/v1/demo/switch", "/api/v1/demo/start"]) {
@@ -688,7 +711,7 @@ describe("coming in", () => {
 
     const full = { error: "This demo company is full. Start a new one" };
     const over = await ask(site, "/api/v1/actions/no.such.action", { method: "POST", cookie: sari, company: sandbox });
-    expect([over.status, await over.json()]).toEqual([429, full]);
+    expect([over.status, await over.json(), over.headers.get("retry-after")]).toEqual([429, { ...full, full: true }, null]);
     expect(await callTool(mcp, "crm.contact.create", { input: { id: randomUUID(), kind: "organization", name: "Toko" }, reason: "One more than a demo company holds." })).toEqual({ error: full.error });
     // A day later it is still full: this limit has no period.
     later += 24 * 60 * MINUTE;

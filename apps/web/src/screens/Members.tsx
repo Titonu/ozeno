@@ -8,8 +8,11 @@ import { LedgerTable } from "../ui/LedgerTable";
 
 const ROLES: readonly Role[] = ["owner", "accountant", "sales", "warehouse", "viewer"];
 
-/** Owner-only: members, pending invitations, and one-time links. */
-export function Members({ onError, onDone }: { readonly onError: (text: string) => void; readonly onDone: (text: string) => void }) {
+/**
+ * Owner-only: members, pending invitations, and one-time links.
+ * In a demo company the list is only shown: the server refuses the rest (specs/demo-site.spec.md §7).
+ */
+export function Members({ demo = false, onError, onDone }: { readonly demo?: boolean; readonly onError: (text: string) => void; readonly onDone: (text: string) => void }) {
   const [members, setMembers] = useState<readonly MemberDto[]>([]);
   const [invitations, setInvitations] = useState<readonly InvitationDto[]>([]);
   const [email, setEmail] = useState("");
@@ -55,9 +58,30 @@ export function Members({ onError, onDone }: { readonly onError: (text: string) 
     </option>
   ));
 
+  const actionsOf = (member: MemberDto) => (
+    <div className="oz-actions">
+      <Button
+        kind="link"
+        aria-label={`Create reset link for ${member.email}`}
+        onClick={() =>
+          void run(`Reset link created for ${member.email}`, async () => {
+            const created = await createResetLink(member.userId);
+            setLink({ label: `Password reset link for ${member.email}, valid for 1 hour`, url: created.link });
+          })
+        }
+      >
+        Create reset link
+      </Button>
+      <Button kind="danger" aria-label={`Remove ${member.email}`} onClick={() => void run(`${member.email} removed`, () => setMemberRole(member.userId, null))}>
+        Remove
+      </Button>
+    </div>
+  );
+
   return (
     <>
       <h1 className="oz-title">Members</h1>
+      {demo && <p>These five people are the whole company. Invitations, role changes and reset links are off in the demo. To see what another person sees, use Switch person above.</p>}
       <LedgerTable
         label="Members"
         rows={members}
@@ -67,34 +91,16 @@ export function Members({ onError, onDone }: { readonly onError: (text: string) 
           { head: "Email", cell: (member) => member.email },
           {
             head: "Role",
-            cell: (member) => (
-              <select aria-label={`Role for ${member.email}`} value={member.role} onChange={(e) => void run(`Role for ${member.email} set to ${e.target.value}`, () => setMemberRole(member.userId, e.target.value as Role))}>
-                {roleOptions}
-              </select>
-            ),
+            cell: (member) =>
+              demo ? (
+                inWords(member.role)
+              ) : (
+                <select aria-label={`Role for ${member.email}`} value={member.role} onChange={(e) => void run(`Role for ${member.email} set to ${e.target.value}`, () => setMemberRole(member.userId, e.target.value as Role))}>
+                  {roleOptions}
+                </select>
+              ),
           },
-          {
-            head: "Action",
-            cell: (member) => (
-              <div className="oz-actions">
-                <Button
-                  kind="link"
-                  aria-label={`Create reset link for ${member.email}`}
-                  onClick={() =>
-                    void run(`Reset link created for ${member.email}`, async () => {
-                      const created = await createResetLink(member.userId);
-                      setLink({ label: `Password reset link for ${member.email}, valid for 1 hour`, url: created.link });
-                    })
-                  }
-                >
-                  Create reset link
-                </Button>
-                <Button kind="danger" aria-label={`Remove ${member.email}`} onClick={() => void run(`${member.email} removed`, () => setMemberRole(member.userId, null))}>
-                  Remove
-                </Button>
-              </div>
-            ),
-          },
+          ...(demo ? [] : [{ head: "Action", cell: actionsOf }]),
         ]}
       />
       {link !== null && (
@@ -105,23 +111,25 @@ export function Members({ onError, onDone }: { readonly onError: (text: string) 
           <Button onClick={() => setLink(null)}>Done</Button>
         </div>
       )}
-      <section>
-        <h2 className="oz-section">Invite a member</h2>
-        <form className="oz-row-form" onSubmit={invite}>
-          <Field label="Email">{(control) => <input {...control} type="email" required value={email} onChange={(e) => setEmail(e.target.value)} />}</Field>
-          <Field label="Role">
-            {(control) => (
-              <select {...control} value={role} onChange={(e) => setRole(e.target.value as Role)}>
-                {roleOptions}
-              </select>
-            )}
-          </Field>
-          <Button type="submit" kind="main">
-            Create invitation
-          </Button>
-        </form>
-      </section>
-      {invitations.length > 0 && (
+      {!demo && (
+        <section>
+          <h2 className="oz-section">Invite a member</h2>
+          <form className="oz-row-form" onSubmit={invite}>
+            <Field label="Email">{(control) => <input {...control} type="email" required value={email} onChange={(e) => setEmail(e.target.value)} />}</Field>
+            <Field label="Role">
+              {(control) => (
+                <select {...control} value={role} onChange={(e) => setRole(e.target.value as Role)}>
+                  {roleOptions}
+                </select>
+              )}
+            </Field>
+            <Button type="submit" kind="main">
+              Create invitation
+            </Button>
+          </form>
+        </section>
+      )}
+      {!demo && invitations.length > 0 && (
         <section>
           <h2 className="oz-section">Open invitations</h2>
           <LedgerTable

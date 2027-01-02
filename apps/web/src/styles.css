@@ -280,6 +280,90 @@ code,
   max-width: 400px;
 }
 
+/* The public demo site: its sign-in page, and the band above every page */
+.oz-demo-start {
+  max-width: 520px;
+  padding-top: 8vh;
+}
+
+.oz-demo-people, .oz-demo-others {
+  display: flex;
+  flex-direction: column;
+  gap: var(--oz-space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.oz-demo-person {
+  display: flex;
+  flex-direction: column;
+  gap: var(--oz-space-1);
+  width: 100%;
+  min-height: 44px;
+  padding: var(--oz-space-3) var(--oz-space-4);
+  border: 1px solid var(--oz-edge);
+  border-radius: var(--oz-radius-control);
+  background: var(--oz-surface);
+  color: var(--oz-ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.oz-demo-person:hover:not(:disabled) {
+  background: var(--oz-sunken);
+}
+
+.oz-demo-person:disabled {
+  cursor: default;
+}
+
+.oz-demo-band {
+  display: flex;
+  flex-direction: column;
+  gap: var(--oz-space-3);
+  padding: var(--oz-space-3) var(--oz-space-10);
+  border-bottom: 1px dashed var(--oz-edge);
+  background: var(--oz-sunken);
+}
+
+.oz-demo-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--oz-space-1) var(--oz-space-2);
+}
+
+.oz-demo-line .oz-act {
+  margin-left: auto;
+}
+
+.oz-demo-mark {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--oz-space-2);
+  font-weight: 600;
+}
+
+.oz-demo-mark svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+
+.oz-demo-others {
+  flex-direction: row;
+  flex-wrap: wrap;
+}
+
+.oz-demo-full {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--oz-space-3);
+}
+
 .oz-form {
   display: flex;
   flex-direction: column;
@@ -1217,6 +1301,24 @@ section > .oz-choice {
 }
 
 @media (max-width: 900px) {
+  .oz-demo-band {
+    padding-inline: var(--oz-space-4);
+  }
+
+  /* The line breaks here, so there is nothing to keep apart. */
+  .oz-demo-dot {
+    display: none;
+  }
+
+  .oz-demo-line .oz-act {
+    min-height: 44px;
+    margin-left: 0;
+  }
+
+  .oz-demo-others .oz-btn {
+    min-height: 44px;
+  }
+
   .oz-findings li {
     grid-template-columns: minmax(0, 1fr);
   }
