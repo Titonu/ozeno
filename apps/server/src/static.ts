@@ -11,9 +11,13 @@ const MIME_TYPES: Readonly<Record<string, string>> = {
   ".png": "image/png",
   ".ico": "image/x-icon",
   ".json": "application/json; charset=utf-8",
+  ".webmanifest": "application/manifest+json; charset=utf-8",
   ".woff2": "font/woff2",
   ".txt": "text/plain; charset=utf-8",
 };
+
+/** The service worker's file, at the root so that it covers the whole app (specs/phone.spec.md §5). */
+const SERVICE_WORKER = "sw.js";
 
 /** Serves the built SPA from `staticDir`; blocks traversal and keeps /api/* JSON. */
 export function registerStaticRoutes<E extends Env>(app: Hono<E>, staticDir: string): void {
@@ -76,11 +80,9 @@ export function registerStaticRoutes<E extends Env>(app: Hono<E>, staticDir: str
           const ext = path.extname(realFile).toLowerCase();
           const contentType = MIME_TYPES[ext] ?? "application/octet-stream";
           const isAsset = realFile.startsWith(path.join(realRoot, "assets") + path.sep);
-          const cacheControl = isAsset
-            ? "public, max-age=31536000, immutable"
-            : ext === ".html"
-              ? "no-cache"
-              : "public, max-age=3600";
+          // A browser must always ask for the page, and for the service worker: an old worker would keep running for as long as its file is cached.
+          const alwaysFresh = ext === ".html" || realFile === path.join(realRoot, SERVICE_WORKER);
+          const cacheControl = isAsset ? "public, max-age=31536000, immutable" : alwaysFresh ? "no-cache" : "public, max-age=3600";
           return new Response(new Uint8Array(bytes), {
             status: 200,
             headers: {

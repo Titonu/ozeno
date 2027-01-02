@@ -20,21 +20,79 @@ interface Callbacks {
   readonly onStale: () => Promise<unknown>;
 }
 
+/** Where the chosen proposal comes from. The shell keeps it in the address (specs/phone.spec.md §4). */
+interface Choice {
+  /** The proposal the address names, or the person chose. Null for none. */
+  readonly chosen: string | null;
+  /** True when the address itself asked for `chosen`, and nobody picked it from the list. */
+  readonly arrived?: boolean;
+  /** The phone layout: the list first, then one proposal alone. */
+  readonly phone?: boolean;
+  /** Stands above a proposal on a phone, where the company choice is inside the closed menu. */
+  readonly companyName?: string;
+  readonly onChoose: (id: string) => void;
+  /** Back to the list. */
+  readonly onClose: () => void;
+  /** The proposal the address asked for is not there for this person. */
+  readonly onCannotOpen: (id: string) => void;
+}
+
+/** The same page for a broken address, an unknown proposal, one this person may not read and another company. It does not say which. */
+export function CannotOpenProposal({ onApprovals }: { readonly onApprovals: () => void }) {
+  return (
+    <>
+      <h1 className="oz-title">This proposal cannot be opened</h1>
+      <div className="oz-actions">
+        <Button onClick={onApprovals}>Open Approvals</Button>
+      </div>
+    </>
+  );
+}
+
 /** What agents propose, for the people who could do it themselves. */
-export function Approvals({ workspace, list, failure, opened, ...callbacks }: { readonly workspace: WorkspaceDto; /** The proposal another page opened. */ readonly opened?: string } & ProposalsState & Callbacks) {
-  // Chosen once and then only by the person: the page must not move on to another proposal under their pointer.
-  const [chosen, setChosen] = useState<string | null>(opened ?? null);
+export function Approvals({ workspace, list, failure, chosen, arrived = false, phone = false, companyName, onChoose, onClose, onCannotOpen, ...callbacks }: { readonly workspace: WorkspaceDto } & Choice & ProposalsState & Callbacks) {
   const proposals = list?.proposals ?? [];
   const waiting = proposals.filter((proposal) => proposal.status === "pending");
   const decided = proposals.filter((proposal) => proposal.status !== "pending");
   const first = waiting[0]?.id;
   const beside = useRef<HTMLDivElement>(null);
-
+  // At a desk the first waiting proposal is on screen before anyone chooses. It is taken once: the page
+  // must not move on to another proposal under the person's pointer.
+  const [opening, setOpening] = useState<string | null>(null);
   useEffect(() => {
-    if (chosen === null && first !== undefined) {
-      setChosen(first);
+    if (opening === null && first !== undefined) {
+      setOpening(first);
     }
-  }, [chosen, first]);
+  }, [opening, first]);
+  // On a phone nothing is chosen until the person taps.
+  const shown = chosen ?? (phone ? null : opening);
+  const alone = phone && shown !== null;
+
+  /** The proposal on screen now, for a decision that finishes after the person has moved on. */
+  const onScreen = useRef(shown);
+  onScreen.current = shown;
+  /** Set when a decision brings the list back, so that the list starts at the message of what was done. */
+  const justDecided = useRef(false);
+
+  // A proposal that replaces the list starts at its top. So does the list after a decision: the browser would
+  // otherwise put it back where it was scrolled to, with the message out of sight.
+  useEffect(() => {
+    if (alone || justDecided.current) {
+      justDecided.current = false;
+      window.scrollTo(0, 0);
+      const later = requestAnimationFrame(() => window.scrollTo(0, 0));
+      return () => cancelAnimationFrame(later);
+    }
+    return undefined;
+  }, [alone, shown]);
+
+  /** Back to the list after a decision, unless the person is reading another proposal by now. */
+  const closeDecided = (id: string) => {
+    if (onScreen.current === id) {
+      justDecided.current = true;
+      onClose();
+    }
+  };
 
   const items = (proposals: readonly ProposalDto[]) => (
     <ul>
@@ -43,11 +101,11 @@ export function Approvals({ workspace, list, failure, opened, ...callbacks }: { 
           <button
             type="button"
             className="oz-item"
-            aria-current={proposal.id === chosen ? "true" : undefined}
+            aria-current={proposal.id === shown ? "true" : undefined}
             onClick={() => {
               callbacks.onMessage(null);
-              setChosen(proposal.id);
-              // On a narrow screen the proposal is below the list, out of sight.
+              onChoose(proposal.id);
+              // On a narrow window that is not a phone the proposal is below the list, out of sight.
               const place = beside.current;
               if (place !== null && place.offsetTop > (place.previousElementSibling as HTMLElement).offsetTop) {
                 place.scrollIntoView();
@@ -88,10 +146,40 @@ export function Approvals({ workspace, list, failure, opened, ...callbacks }: { 
   // "None yet" is said only of a list that just loaded.
   const none = list !== null && proposals.length === 0;
 
+  const decision = shown !== null && (
+    <Decision
+      key={shown}
+      id={shown}
+      scale={workspace.scale}
+      {...callbacks}
+      {...(alone ? { onDecided: () => closeDecided(shown) } : {})}
+      {...(arrived && shown === chosen ? { onGone: () => onCannotOpen(shown) } : {})}
+    />
+  );
+
+  if (alone) {
+    return (
+      <>
+        <h1 className="oz-title">Approvals</h1>
+        <div className="oz-decision oz-decision--alone">
+          <div className="oz-actions">
+            <Button onClick={onClose}>Back to approvals</Button>
+          </div>
+          {companyName !== undefined && (
+            <p className="oz-company">
+              <span className="oz-muted">Company</span> <strong>{companyName}</strong>
+            </p>
+          )}
+          {decision}
+        </div>
+      </>
+    );
+  }
+
   return (
     <>
       <h1 className="oz-title">Approvals</h1>
-      {proposals.length === 0 && (list === null ? chosen === null : true) ? (
+      {proposals.length === 0 && (list === null ? shown === null : true) ? (
         <>
           {listState}
           {none && failure === null && <p className="oz-muted">No proposals yet. When an agent proposes a change, you check it and decide here.</p>}
@@ -115,7 +203,7 @@ export function Approvals({ workspace, list, failure, opened, ...callbacks }: { 
             {list?.more === true && <p className="oz-muted">Older proposals are not listed.</p>}
           </div>
           <div className="oz-decision" ref={beside}>
-            {chosen !== null && <Decision key={chosen} id={chosen} scale={workspace.scale} {...callbacks} />}
+            {decision}
           </div>
         </div>
       )}
@@ -138,8 +226,27 @@ export function DecisionView({ state, onRetry, children }: { readonly state: Loa
   return <Failed title="This proposal could not be loaded" error={state.error} onRetry={onRetry} />;
 }
 
-function Decision({ id, scale, onMessage, onSaved, onStale }: { readonly id: string; readonly scale: number } & Callbacks) {
+/** True when the server says the proposal is not there for this person. It gives one answer for unknown and for not allowed. */
+export const isGone = (error: unknown): boolean => error instanceof ApiError && (error.status === 404 || error.status === 403);
+
+interface DecisionProps extends Callbacks {
+  readonly id: string;
+  readonly scale: number;
+  /** Called after a decision was saved and said. On a phone the list returns then. */
+  readonly onDecided?: () => void;
+  /** Called instead of showing why, when the proposal an address asked for is not there. */
+  readonly onGone?: () => void;
+}
+
+function Decision({ id, scale, onMessage, onSaved, onStale, onDecided, onGone }: DecisionProps) {
   const { state, reload } = useLoaded(() => fetchProposal(id), [id]);
+  const gone = onGone !== undefined && state.status === "failed" && isGone(state.error);
+  useEffect(() => {
+    if (gone) {
+      onGone();
+    }
+    // Once for each proposal: the shell then shows its own page in place of this one.
+  }, [gone, id]);
   /** What came after the first load: the preview as it is now, after a decision or instead of one. */
   const [newer, setNewer] = useState<ProposalDetailDto | null>(null);
   const proposal = newer ?? (state.status === "ready" ? state.value : null);
@@ -150,8 +257,9 @@ function Decision({ id, scale, onMessage, onSaved, onStale }: { readonly id: str
   const [rejecting, setRejecting] = useState(false);
   const [reason, setReason] = useState("");
 
-  // The buttons stay in view while the page is scrolled, so the answer must come into view too. Without
-  // this, a person could approve again without noticing that the result is a new one.
+  // At a desk the buttons stay in view while the page is scrolled, and on a phone they are at the end of the
+  // changes. Either way the answer must come into view. Without this, a person could approve again without
+  // noticing that the result is a new one.
   useEffect(() => {
     if (changedTo !== null) {
       top.current?.scrollIntoView();
@@ -201,6 +309,7 @@ function Decision({ id, scale, onMessage, onSaved, onStale }: { readonly id: str
           return false;
         }
         await saved(`Approved: ${proposal.title}`, posts(proposal));
+        onDecided?.();
         return true;
       });
 
@@ -209,6 +318,7 @@ function Decision({ id, scale, onMessage, onSaved, onStale }: { readonly id: str
       void decide(async () => {
         await rejectProposal(id, reason.trim() === "" ? undefined : reason.trim());
         await saved(`Rejected: ${proposal.title}`, false);
+        onDecided?.();
         return true;
       });
     };
@@ -252,6 +362,9 @@ function Decision({ id, scale, onMessage, onSaved, onStale }: { readonly id: str
     );
   };
 
+  if (gone) {
+    return null;
+  }
   return (
     <DecisionView state={proposal === null ? state : { status: "ready", value: proposal, reloading: false }} onRetry={reload}>
       {actions}

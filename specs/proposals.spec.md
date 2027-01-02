@@ -3,6 +3,7 @@
 > **Status:** Frozen (Human Gate #1 — 2027-01-02) • **Packages:** `packages/kernel`, `apps/server`, `apps/web` (`AGPLv3`)
 > **Amended by [setup](./setup.spec.md):** people run every action through `POST /api/v1/actions/:name`, more actions can be proposed than the four named here, and each proposal records what it is about (`subject`).
 > **Amended by [record-page](./record-page.spec.md) section 4:** an action states the existing orders, invoices and bills it is about, each with the step it would change. Submitting writes them to `proposal_subjects`, so `I-PROP-01` allows those rows too.
+> **Amended by [phone](./phone.spec.md) sections 3 and 4:** below 900px the list and the proposal are two steps, and Approve and Reject come after the changes and do not stay in view. A proposal has an address, `/#proposal=<tenantId>/<companyId>/<proposalId>`.
 > **Depends On:** [foundation](./foundation.spec.md), [identity](./identity.spec.md), [hardening](./hardening.spec.md)
 
 ## 1. Problem

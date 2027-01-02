@@ -1291,6 +1291,256 @@ section > .oz-choice {
   }
 }
 
+/* Only a phone shows this. */
+.oz-change-count {
+  display: none;
+}
+
+/*
+ * A phone (specs/phone.spec.md §3). These rules are a block of their own: the block above is repeated for the
+ * top layout between 901 and 1279px, and these are not.
+ */
+@media (max-width: 900px) {
+  /* As high as the visible screen, also while the browser's bars come and go. */
+  .oz-app {
+    min-height: 100dvh;
+  }
+
+  /* Nothing under the notch, the rounded corners or the home bar. */
+  .oz-side {
+    padding-top: max(var(--oz-space-2), env(safe-area-inset-top));
+    padding-left: max(var(--oz-space-4), env(safe-area-inset-left));
+    padding-right: max(var(--oz-space-4), env(safe-area-inset-right));
+  }
+
+  .oz-content {
+    padding-left: max(var(--oz-space-4), env(safe-area-inset-left));
+    padding-right: max(var(--oz-space-4), env(safe-area-inset-right));
+    padding-bottom: calc(var(--oz-space-16) + env(safe-area-inset-bottom));
+  }
+
+  .oz-auth {
+    padding-bottom: calc(var(--oz-space-8) + env(safe-area-inset-bottom));
+  }
+
+  /* Every control is at least 44px high for a thumb, whatever row height was chosen. */
+  .oz-btn,
+  .oz-act,
+  .oz-lines .oz-act,
+  .oz-choice label,
+  .oz-checks label,
+  .oz-search-popup li,
+  input:not([type="checkbox"]):not([type="radio"]),
+  select {
+    min-height: 44px;
+  }
+
+  input:not([type="checkbox"]):not([type="radio"]),
+  select {
+    height: auto;
+  }
+
+  /* A row of a table keeps the chosen height, unless a link or a control in it needs the room. */
+  .oz-act {
+    height: auto;
+  }
+
+  .oz-table .oz-btn,
+  .oz-table input:not([type="checkbox"]):not([type="radio"]),
+  .oz-table select {
+    height: auto;
+    min-height: 44px;
+  }
+
+  /* From 16px a phone does not zoom in when a field is tapped. */
+  input,
+  select,
+  textarea,
+  [data-density="compact"] .oz-table input,
+  [data-density="compact"] .oz-table select {
+    font-size: max(16px, 1em);
+  }
+
+  /* A table that stacks: each row is a block, and each column a line with its heading before it. */
+  .oz-table--stack,
+  .oz-table--stack tbody,
+  .oz-table--stack tfoot,
+  .oz-table--stack tr,
+  .oz-table--stack td {
+    display: block;
+  }
+
+  /* The headings are said by the cells, so the row of headings is only for screen readers. */
+  .oz-table--stack thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .oz-table--stack tr {
+    padding: var(--oz-space-2) var(--oz-space-4);
+    border-top: 1px solid var(--oz-line);
+  }
+
+  .oz-table--stack tbody tr:first-child {
+    border-top: 0;
+  }
+
+  .oz-table--stack td,
+  .oz-table--stack .oz-cellmark {
+    display: flex;
+    justify-content: space-between;
+    gap: var(--oz-space-4);
+    width: auto;
+    height: auto;
+    min-height: 28px;
+    padding: var(--oz-space-1) 0;
+    border-top: 0;
+    text-align: right;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .oz-table--stack td::before {
+    content: attr(data-label);
+    flex: none;
+    max-width: 50%;
+    color: var(--oz-muted);
+    text-align: left;
+  }
+
+  /* A table of a name and one number: both on one line, and the name breaks when they do not fit. */
+  .oz-table--fit th,
+  .oz-table--fit td {
+    padding-block: var(--oz-space-2);
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .oz-table--fit .oz-num {
+    white-space: nowrap;
+  }
+
+  /* The state of the row heads its block, at the left like every state mark. */
+  .oz-table--stack td.oz-cellmark {
+    justify-content: flex-start;
+  }
+
+  /* A cell with nothing in it is no line. */
+  .oz-table--stack td:empty {
+    display: none;
+  }
+
+  /* The figure's name heads its block. */
+  .oz-table--figures td:first-child {
+    font-weight: 600;
+    text-align: left;
+  }
+
+  .oz-table--figures td:first-child::before {
+    content: none;
+  }
+
+  .oz-table--stack tbody tr:hover td {
+    background: none;
+  }
+
+  /* A proposal's changes: each field is a block, with the value now and the value if approved under its name. */
+  .oz-changes,
+  .oz-changes tbody,
+  .oz-changes tr,
+  .oz-changes th,
+  .oz-changes td {
+    display: block;
+  }
+
+  .oz-changes thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .oz-changes tr {
+    padding: var(--oz-space-2) var(--oz-space-4);
+    border-top: 1px solid var(--oz-line);
+  }
+
+  .oz-changes tbody:first-of-type tr:first-child {
+    border-top: 0;
+  }
+
+  .oz-changes th,
+  .oz-changes td {
+    padding: var(--oz-space-1) 0;
+    border-top: 0;
+  }
+
+  .oz-changes tbody th {
+    padding-top: var(--oz-space-1);
+  }
+
+  .oz-changes td:first-child:not([colspan]) {
+    font-weight: 600;
+  }
+
+  .oz-changes .oz-num {
+    display: flex;
+    align-items: baseline;
+    gap: var(--oz-space-3);
+    width: auto;
+    min-width: 0;
+    text-align: left;
+  }
+
+  .oz-changes .oz-num::before {
+    content: attr(data-label);
+    flex: none;
+    width: 96px;
+    color: var(--oz-muted);
+  }
+
+  /* Nothing was there before: the heading of the record already says that it is new. */
+  .oz-changes .oz-none {
+    display: none;
+  }
+
+  .oz-change-count {
+    display: block;
+    font-weight: 600;
+  }
+
+  /* Approve and Reject come after the last change and do not follow the screen: to reach them a person passes everything that will change. */
+  .oz-bar {
+    position: static;
+  }
+
+  /* A word of any length breaks: the subject and the names of records are text an agent or a person wrote. */
+  .oz-decision--alone {
+    display: flex;
+    flex-direction: column;
+    gap: var(--oz-space-5);
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .oz-company {
+    overflow-wrap: anywhere;
+  }
+
+  /* A notice's button goes under its words, where both have room. */
+  .oz-notice {
+    flex-wrap: wrap;
+  }
+
+  .oz-notice-text {
+    flex: 1 1 200px;
+  }
+}
+
 /* The trail beside the record: from 1440px with the menu at the side, from 1280px with it at the top. */
 @media (min-width: 1440px) {
   .oz-record {
