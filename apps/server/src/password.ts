@@ -1,4 +1,5 @@
 import { createHash, randomBytes, scrypt as scryptCallback } from "node:crypto";
+import { passwordHashes } from "./hash-gate.js";
 
 /** The only scrypt parameters the server will derive with or accept from storage. */
 export const PASSWORD_PARAMS = "scrypt:32768:8:3";
@@ -60,17 +61,17 @@ export interface PasswordRecord {
   readonly key: Buffer;
 }
 
-/** A fresh salt and key for a policy-checked password. */
-export async function hashNewPassword(password: string): Promise<PasswordRecord> {
+/** A fresh salt and key for a policy-checked password. `address` is whose turn it takes, when addresses are limited. */
+export async function hashNewPassword(password: string, address?: string): Promise<PasswordRecord> {
   assertNewPassword(password);
   const salt = randomBytes(SALT_BYTES);
-  return { salt, params: PASSWORD_PARAMS, key: await deriveKey(password, salt) };
+  return { salt, params: PASSWORD_PARAMS, key: await passwordHashes.run(address, () => deriveKey(password, salt)) };
 }
 
 /** Derives the key for a stored challenge. Refuses any stored parameter set we do not support. */
-export async function deriveWithParams(password: string, salt: Buffer, params: string): Promise<Buffer> {
+export async function deriveWithParams(password: string, salt: Buffer, params: string, address?: string): Promise<Buffer> {
   assertSupportedParams(params);
-  return deriveKey(password, salt);
+  return passwordHashes.run(address, () => deriveKey(password, salt));
 }
 
 export function sha256(bytes: Buffer): Buffer {

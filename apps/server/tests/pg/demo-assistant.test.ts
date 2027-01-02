@@ -195,7 +195,8 @@ describe("the demo company's assistant", () => {
     await expect(runAssistant(test.app, other.scope, other.ids, "not the password at all", TODAY)).rejects.toThrow(DemoSignInError);
     expect(await content(test, other.scope)).toBe(before);
     expect(await agents(test, other.scope)).toEqual([]);
-    // The failed tries are forgotten by the next good sign-in, and the chapter is then built whole.
+    // Once the wait after the wrong password is over, the chapter is built whole.
+    await test.owner.query("UPDATE ozeno_auth.login_failures SET wait_until = now()");
     await runAssistant(test.app, other.scope, other.ids, PASSWORD, TODAY);
     expect(await assistantComplete(test.app, other.scope, other.ids)).toBe(true);
   }, 180_000);

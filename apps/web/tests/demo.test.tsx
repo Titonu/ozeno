@@ -36,6 +36,7 @@ describe("who is in a demo company", () => {
   const me = (email: string, ...companies: [string, string][]): MeResponse => ({
     user: { id: "u", email },
     memberships: companies.map(([tenantId, companyId]) => ({ tenantId, companyId, companyName: "PT Kayu Raya", role: "owner" as const, permissions: [] })),
+    resetNotices: [],
   });
   const BOX: [string, string] = ["demo", "kr-k7f3q9x2m4t8w1zc"];
 

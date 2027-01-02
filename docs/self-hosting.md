@@ -6,7 +6,7 @@ Install Ozeno on one machine with Docker, create your company, and keep the inst
 
 Ozeno is pre-alpha. Use it to try the product, not to keep a real company's books.
 
-It is also not ready to face the internet on its own. Sign-in has no two-factor step, no single sign-on and no password reset by email, and the only limit on guessing is a lockout per email address. If you put it on a public address, follow [Put it behind HTTPS](#put-it-behind-https) and review it first. The [architecture page](./ARCHITECTURE.md#0-status-built-vs-planned) lists what is built and what is planned.
+It is also not ready to face the internet on its own. Sign-in has no two-factor step, no single sign-on and no password reset by email, and guessing a password is slowed, not stopped: a growing wait for each email, and a limit for each address once Ozeno sees visitors' addresses. If you put it on a public address, follow [Put it behind HTTPS](#put-it-behind-https) and review it first. The [architecture page](./ARCHITECTURE.md#0-status-built-vs-planned) lists what is built and what is planned.
 
 ## What you need
 
@@ -149,11 +149,12 @@ The proxy has to do three things: accept HTTPS on your domain, hold a valid cert
 
 This example uses [Caddy](https://caddyserver.com/docs/install), which gets and renews certificates by itself. It assumes a domain, here `ozeno.example.com`, that already points at your server, and that ports `80` and `443` are open.
 
-First tell Ozeno its public address, and make the app listen only on the machine itself, so that the proxy is the only way in. Add these two lines to `.env`:
+First tell Ozeno its public address, and make the app listen only on the machine itself, so that the proxy is the only way in. Also tell it that one proxy stands in front, so that it reads each visitor's own address from the proxy. Add these three lines to `.env`:
 
 ```sh
 OZENO_PUBLIC_ORIGIN=https://ozeno.example.com
 OZENO_PORT=127.0.0.1:4000
+OZENO_TRUSTED_PROXIES=1
 ```
 
 Apply them:
@@ -171,6 +172,8 @@ ozeno.example.com {
 ```
 
 Reload Caddy and open `https://ozeno.example.com`.
+
+Ozeno refuses sign-ins from an address after 50 failed ones in 15 minutes. Behind Docker or a proxy, every visitor seems to come from one private address, so **without the `OZENO_TRUSTED_PROXIES` line that limit is off**, and the app's log says so when it starts. Set it to the number of proxies in front, and never higher: with a higher number, a visitor can make up an address.
 
 Without the `OZENO_PORT` line, port `4000` stays open to the network over plain HTTP, and Docker publishes ports in a way that many host firewalls do not block.
 
@@ -241,7 +244,9 @@ docker compose run --rm migrate ./apps/server/node_modules/.bin/tsx apps/server/
   reset-password --email owner@example.com
 ```
 
-It asks for the new password, again at least 12 characters. That person is signed out everywhere.
+It asks for the new password, again at least 12 characters. That person is signed out everywhere, and sees on their account page that the password was reset from the command line.
+
+After a wrong password Ozeno makes the next attempt wait: 1 second, then 2, 4 and so on, up to 15 minutes. Waiting, or a reset, ends it.
 
 ## Stop or remove
 
@@ -280,5 +285,16 @@ docker compose logs ozeno
 **Sign-in works, then you are back at the sign-in screen.** The browser did not keep the session cookie, because the page is not on HTTPS. See [Put it behind HTTPS](#put-it-behind-https), or for your own machine, [Plain HTTP on your own machine](#plain-http-on-your-own-machine).
 
 **Saving fails with "Request origin or content type refused".** The address in your browser is not the one Ozeno expects. Set `OZENO_PUBLIC_ORIGIN` in `.env` to the exact address you open, including `https://`, then run `docker compose up -d`.
+
+**You think someone else tried to sign in.** Owners see sign-ins, refusals and changes to members and agents under **Settings**. The list leaves out the sign-ins and password events of people who also belong to another tenant, because it would show what they do there. From the terminal you see every event, the newest first:
+
+```sh
+docker compose run --rm migrate ./apps/server/node_modules/.bin/tsx apps/server/src/admin.ts \
+  security-events --limit 50
+```
+
+`--email` shows one person. `refusal-counts` in place of `security-events --limit 50` shows refused attempts by callers Ozeno does not know: how many, in which hour and from which address.
+
+These events hold people's email and network addresses. They are kept for at least 400 days, and nothing in Ozeno can change them or remove them earlier. To remove the older ones, run the same command with `prune-events`, for example once a month.
 
 **Port `4000` is taken.** Add `OZENO_PORT=4100` to `.env`, or any free port, run `docker compose up -d`, and open that port instead.

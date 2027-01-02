@@ -2,6 +2,7 @@ import { sql } from "drizzle-orm";
 import type { Pool } from "pg";
 import { ROLE_PERMISSIONS, isRole, withCompanyTransaction, type AuthorizedContext, type Permission } from "@ozeno/kernel/db";
 import { sessionHash, type Scope } from "./auth.js";
+import { nameCaller, type Caller } from "./caller.js";
 import { newSessionToken, tokenHash } from "./password.js";
 
 /**
@@ -48,14 +49,16 @@ export async function createAgent(
   scope: Scope,
   name: string,
   permissions: readonly AgentPermission[],
+  caller?: Caller,
 ): Promise<{ readonly id: string; readonly token: string }> {
   const hash = sessionHash(sessionToken);
   const secret = newSessionToken();
-  const result = await withCompanyTransaction(pool, scope, (db) =>
-    db.execute<{ id: string }>(
+  const result = await withCompanyTransaction(pool, scope, async (db) => {
+    await nameCaller(db, caller);
+    return db.execute<{ id: string }>(
       sql`SELECT ozeno_auth.create_agent(${hash}, ${scope.tenantId}, ${scope.companyId}, ${name}, ${sql.param([...new Set(permissions)])}::text[], ${secret.hash}) AS id`,
-    ),
-  );
+    );
+  });
   const id = result.rows[0]?.id;
   if (id === undefined) {
     throw new Error("Agent was not created");
@@ -84,11 +87,12 @@ export async function listAgents(pool: Pool, sessionToken: string, scope: Scope)
 }
 
 /** False when there is no such agent in this company, or it was already revoked. */
-export async function revokeAgent(pool: Pool, sessionToken: string, scope: Scope, id: string): Promise<boolean> {
+export async function revokeAgent(pool: Pool, sessionToken: string, scope: Scope, id: string, caller?: Caller): Promise<boolean> {
   const hash = sessionHash(sessionToken);
-  const result = await withCompanyTransaction(pool, scope, (db) =>
-    db.execute<{ ok: boolean }>(sql`SELECT ozeno_auth.revoke_agent(${hash}, ${scope.tenantId}, ${scope.companyId}, ${id}) AS ok`),
-  );
+  const result = await withCompanyTransaction(pool, scope, async (db) => {
+    await nameCaller(db, caller);
+    return db.execute<{ ok: boolean }>(sql`SELECT ozeno_auth.revoke_agent(${hash}, ${scope.tenantId}, ${scope.companyId}, ${id}) AS ok`);
+  });
   return result.rows[0]?.ok === true;
 }
 

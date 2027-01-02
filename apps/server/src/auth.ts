@@ -1,6 +1,7 @@
 import { sql } from "drizzle-orm";
 import type { Pool } from "pg";
 import { ROLE_PERMISSIONS, isRole, withCompanyTransaction, type Permission, type Role } from "@ozeno/kernel/db";
+import { asCaller, hashAddress, nameCaller, type Caller } from "./caller.js";
 import { deriveWithParams, hashNewPassword, newSessionToken, tokenHash } from "./password.js";
 
 export interface SessionMembership {
@@ -42,25 +43,44 @@ export function sessionHash(token: string): Buffer {
   return hash;
 }
 
-/** Returns a session token on success and undefined for any failure, unknown email included. */
-export async function loginUser(pool: Pool, email: string, password: string): Promise<string | undefined> {
+/** Seconds to wait: the address failed too often, or this email failed a moment ago. */
+export interface SignInWait {
+  readonly retryAfter: number;
+}
+
+/**
+ * Returns a session token, how long to wait, or undefined for any failure, unknown email included. While
+ * waiting no hash is computed (specs/assurance.spec.md §6).
+ */
+export async function signIn(pool: Pool, email: string, password: string, caller?: Caller): Promise<string | SignInWait | undefined> {
   const address = normalizeEmail(email);
-  const challenge = await pool.query<{ salt: Buffer; params: string }>(
-    "SELECT salt, params FROM ozeno_auth.login_challenge($1)",
-    [address],
+  const limited = caller?.limited === true;
+  const opened = await asCaller(pool, caller, (client) =>
+    client.query<{ retry_after: number | null; salt: Buffer; params: string }>("SELECT retry_after, salt, params FROM ozeno_auth.login_open($1, $2)", [address, limited]),
   );
-  const row = challenge.rows[0];
+  const row = opened.rows[0];
   if (row === undefined) {
     return undefined;
   }
-  const key = await deriveWithParams(password, row.salt, row.params);
+  if (row.retry_after !== null) {
+    return { retryAfter: row.retry_after };
+  }
+  const key = await deriveWithParams(password, row.salt, row.params, hashAddress(caller));
   const session = newSessionToken();
-  const result = await pool.query<{ user: string | null }>("SELECT ozeno_auth.login($1, $2, $3) AS user", [
-    address,
-    key,
-    session.hash,
-  ]);
-  return typeof result.rows[0]?.user === "string" ? session.token : undefined;
+  const result = await asCaller(pool, caller, (client) =>
+    client.query<{ user_id: string | null; retry_after: number | null }>("SELECT user_id, retry_after FROM ozeno_auth.login($1, $2, $3, $4)", [address, key, session.hash, limited]),
+  );
+  const answer = result.rows[0];
+  if (answer === undefined || answer.user_id === null) {
+    return answer === undefined || answer.retry_after === null ? undefined : { retryAfter: answer.retry_after };
+  }
+  return session.token;
+}
+
+/** For the server's own sign-ins, which have no caller. Returns a session token, or undefined for any refusal. */
+export async function loginUser(pool: Pool, email: string, password: string): Promise<string | undefined> {
+  const result = await signIn(pool, email, password);
+  return typeof result === "string" ? result : undefined;
 }
 
 /** The signed-in user and every membership, or undefined when the session is unknown, expired or revoked. */
@@ -86,24 +106,30 @@ export async function sessionUser(pool: Pool, token: string): Promise<SessionUse
   return { userId: first.user_id, email: first.email, memberships };
 }
 
-export async function logoutSession(pool: Pool, token: string): Promise<void> {
+export async function logoutSession(pool: Pool, token: string, caller?: Caller): Promise<void> {
   const hash = tokenHash(token);
   if (hash !== undefined) {
-    await pool.query("SELECT ozeno_auth.logout($1)", [hash]);
+    await asCaller(pool, caller, (client) => client.query("SELECT ozeno_auth.logout($1)", [hash]));
   }
 }
 
-/** Returns false when the current password is wrong. Other sessions of the user are revoked. */
+export type PasswordChange = "changed" | "wrong" | "signed_out";
+
+/**
+ * Other sessions of the user are revoked by a change. The fifth wrong current password in a row ends this
+ * session too, which answers "signed_out".
+ */
 export async function changeOwnPassword(
   pool: Pool,
   token: string,
   email: string,
   currentPassword: string,
   newPassword: string,
-): Promise<boolean> {
+  caller?: Caller,
+): Promise<PasswordChange> {
   const hash = tokenHash(token);
   if (hash === undefined) {
-    return false;
+    return "signed_out";
   }
   const challenge = await pool.query<{ salt: Buffer; params: string }>(
     "SELECT salt, params FROM ozeno_auth.login_challenge($1)",
@@ -111,18 +137,14 @@ export async function changeOwnPassword(
   );
   const row = challenge.rows[0];
   if (row === undefined) {
-    return false;
+    return "signed_out";
   }
-  const currentKey = await deriveWithParams(currentPassword, row.salt, row.params);
-  const next = await hashNewPassword(newPassword);
-  const result = await pool.query<{ ok: boolean }>("SELECT ozeno_auth.change_password($1, $2, $3, $4, $5) AS ok", [
-    hash,
-    currentKey,
-    next.salt,
-    next.params,
-    next.key,
-  ]);
-  return result.rows[0]?.ok === true;
+  const currentKey = await deriveWithParams(currentPassword, row.salt, row.params, hashAddress(caller));
+  const next = await hashNewPassword(newPassword, hashAddress(caller));
+  const result = await asCaller(pool, caller, (client) =>
+    client.query<{ outcome: PasswordChange }>("SELECT ozeno_auth.change_password($1, $2, $3, $4, $5) AS outcome", [hash, currentKey, next.salt, next.params, next.key]),
+  );
+  return result.rows[0]?.outcome ?? "signed_out";
 }
 
 export interface Scope {
@@ -152,14 +174,15 @@ export interface InvitationRow {
 }
 
 /** Returns the one-time token. Only its hash is stored. */
-export async function createInvitation(pool: Pool, token: string, scope: Scope, email: string, role: Role): Promise<string> {
+export async function createInvitation(pool: Pool, token: string, scope: Scope, email: string, role: Role, caller?: Caller): Promise<string> {
   const hash = sessionHash(token);
   const link = newSessionToken();
-  await withCompanyTransaction(pool, scope, (db) =>
-    db.execute(
+  await withCompanyTransaction(pool, scope, async (db) => {
+    await nameCaller(db, caller);
+    return db.execute(
       sql`SELECT ozeno_auth.create_invitation(${hash}, ${scope.tenantId}, ${scope.companyId}, ${normalizeEmail(email)}, ${role}, ${link.hash})`,
-    ),
-  );
+    );
+  });
   return link.token;
 }
 
@@ -175,13 +198,14 @@ export async function listInvitations(pool: Pool, token: string, scope: Scope): 
   );
 }
 
-export async function revokeInvitation(pool: Pool, token: string, scope: Scope, id: string): Promise<boolean> {
+export async function revokeInvitation(pool: Pool, token: string, scope: Scope, id: string, caller?: Caller): Promise<boolean> {
   const hash = sessionHash(token);
-  const result = await withCompanyTransaction(pool, scope, (db) =>
-    db.execute<{ ok: boolean }>(
+  const result = await withCompanyTransaction(pool, scope, async (db) => {
+    await nameCaller(db, caller);
+    return db.execute<{ ok: boolean }>(
       sql`SELECT ozeno_auth.revoke_invitation(${hash}, ${scope.tenantId}, ${scope.companyId}, ${id}) AS ok`,
-    ),
-  );
+    );
+  });
   return result.rows[0]?.ok === true;
 }
 
@@ -209,55 +233,56 @@ export async function inspectInvitation(pool: Pool, inviteToken: string): Promis
 }
 
 /** Creates the account with the invitee's own password. Returns a session token, or undefined. */
-export async function acceptAsNewUser(pool: Pool, inviteToken: string, password: string): Promise<string | undefined> {
+export async function acceptAsNewUser(pool: Pool, inviteToken: string, password: string, caller?: Caller): Promise<string | undefined> {
   const hash = tokenHash(inviteToken);
   if (hash === undefined) {
     return undefined;
   }
-  const record = await hashNewPassword(password);
+  const record = await hashNewPassword(password, hashAddress(caller));
   const session = newSessionToken();
-  const result = await pool.query<{ user: string | null }>(
-    "SELECT ozeno_auth.accept_invitation_new($1, $2, $3, $4, $5) AS user",
-    [hash, record.salt, record.params, record.key, session.hash],
+  const result = await asCaller(pool, caller, (client) =>
+    client.query<{ user: string | null }>("SELECT ozeno_auth.accept_invitation_new($1, $2, $3, $4, $5) AS user", [hash, record.salt, record.params, record.key, session.hash]),
   );
   return typeof result.rows[0]?.user === "string" ? session.token : undefined;
 }
 
 /** False unless the session belongs to exactly the invited email. */
-export async function acceptAsSignedIn(pool: Pool, sessionToken: string, inviteToken: string): Promise<boolean> {
+export async function acceptAsSignedIn(pool: Pool, sessionToken: string, inviteToken: string, caller?: Caller): Promise<boolean> {
   const session = tokenHash(sessionToken);
   const invite = tokenHash(inviteToken);
   if (session === undefined || invite === undefined) {
     return false;
   }
-  const result = await pool.query<{ ok: boolean }>("SELECT ozeno_auth.accept_invitation($1, $2) AS ok", [session, invite]);
+  const result = await asCaller(pool, caller, (client) => client.query<{ ok: boolean }>("SELECT ozeno_auth.accept_invitation($1, $2) AS ok", [session, invite]));
   return result.rows[0]?.ok === true;
 }
 
 /** `role` null removes the member. Returns false when the user is not a member of this company. */
-export async function setMemberRole(pool: Pool, token: string, scope: Scope, userId: string, role: Role | null): Promise<boolean> {
+export async function setMemberRole(pool: Pool, token: string, scope: Scope, userId: string, role: Role | null, caller?: Caller): Promise<boolean> {
   const hash = sessionHash(token);
-  const result = await withCompanyTransaction(pool, scope, (db) =>
-    db.execute<{ ok: boolean }>(
+  const result = await withCompanyTransaction(pool, scope, async (db) => {
+    await nameCaller(db, caller);
+    return db.execute<{ ok: boolean }>(
       sql`SELECT ozeno_auth.set_member_role(${hash}, ${scope.tenantId}, ${scope.companyId}, ${userId}, ${role}) AS ok`,
-    ),
-  );
+    );
+  });
   return result.rows[0]?.ok === true;
 }
 
 /** Returns a one-time token, or undefined when the user is not a member of this company alone. */
-export async function createPasswordReset(pool: Pool, token: string, scope: Scope, userId: string): Promise<string | undefined> {
+export async function createPasswordReset(pool: Pool, token: string, scope: Scope, userId: string, caller?: Caller): Promise<string | undefined> {
   const hash = sessionHash(token);
   const link = newSessionToken();
-  const result = await withCompanyTransaction(pool, scope, (db) =>
-    db.execute<{ ok: boolean }>(
+  const result = await withCompanyTransaction(pool, scope, async (db) => {
+    await nameCaller(db, caller);
+    return db.execute<{ ok: boolean }>(
       sql`SELECT ozeno_auth.create_password_reset(${hash}, ${scope.tenantId}, ${scope.companyId}, ${userId}, ${link.hash}) AS ok`,
-    ),
-  );
+    );
+  });
   return result.rows[0]?.ok === true ? link.token : undefined;
 }
 
-export async function redeemPasswordReset(pool: Pool, resetToken: string, password: string): Promise<boolean> {
+export async function redeemPasswordReset(pool: Pool, resetToken: string, password: string, caller?: Caller): Promise<boolean> {
   const hash = tokenHash(resetToken);
   if (hash === undefined) {
     return false;
@@ -267,13 +292,10 @@ export async function redeemPasswordReset(pool: Pool, resetToken: string, passwo
   if (open.rows[0]?.ok !== true) {
     return false;
   }
-  const record = await hashNewPassword(password);
-  const result = await pool.query<{ ok: boolean }>("SELECT ozeno_auth.redeem_password_reset($1, $2, $3, $4) AS ok", [
-    hash,
-    record.salt,
-    record.params,
-    record.key,
-  ]);
+  const record = await hashNewPassword(password, hashAddress(caller));
+  const result = await asCaller(pool, caller, (client) =>
+    client.query<{ ok: boolean }>("SELECT ozeno_auth.redeem_password_reset($1, $2, $3, $4) AS ok", [hash, record.salt, record.params, record.key]),
+  );
   return result.rows[0]?.ok === true;
 }
 

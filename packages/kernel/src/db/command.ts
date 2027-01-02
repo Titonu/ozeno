@@ -35,7 +35,7 @@ export function assertPermitted(
 ): void {
   const held = mode === "all" ? required.every((p) => ctx.permissions.has(p)) : required.some((p) => ctx.permissions.has(p));
   if (!held) {
-    throw new PermissionDeniedError(`Requires ${mode === "all" ? "all" : "one"} of: ${required.join(", ")}`);
+    throw new PermissionDeniedError(`Requires ${mode === "all" ? "all" : "one"} of: ${required.join(", ")}`, required);
   }
 }
 
@@ -115,7 +115,7 @@ export async function executeCommand<I, R>(
   rawInput: unknown,
 ): Promise<R> {
   if (ctx.actorType === "agent") {
-    throw new PermissionDeniedError("An agent can only propose an action");
+    throw new PermissionDeniedError("An agent can only propose an action", command.permissions);
   }
   assertPermitted(ctx, command.permissions, "all");
   const input = command.input.parse(rawInput);

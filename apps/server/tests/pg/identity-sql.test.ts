@@ -39,7 +39,7 @@ async function asApp(sql: string, params: readonly unknown[] = []) {
 
 describe("I-AUTH-04: ozeno_app reaches password hashes and sessions only through narrow functions", () => {
   it("cannot select from any ozeno_auth table, password digests included", async () => {
-    for (const table of ["users", "memberships", "sessions", "login_failures", "auth_events", "settings", "invitations", "password_resets"]) {
+    for (const table of ["users", "memberships", "sessions", "login_failures", "login_addresses", "refusal_counts", "auth_events", "settings", "invitations", "password_resets"]) {
       await expect(asApp(`SELECT * FROM ozeno_auth.${table}`)).rejects.toThrow(/permission denied/);
     }
     await expect(asApp("SELECT password_digest FROM ozeno_auth.users")).rejects.toThrow(/permission denied/);
@@ -48,6 +48,9 @@ describe("I-AUTH-04: ozeno_app reaches password hashes and sessions only through
   it("cannot call the internal owner check or the session lookup directly", async () => {
     await expect(asApp("SELECT ozeno_auth.require_owner($1, 'tenant-a', 'company-a')", [RANDOM_HASH()])).rejects.toThrow(/permission denied/);
     await expect(asApp("SELECT ozeno_auth.session_user_id($1)", [RANDOM_HASH()])).rejects.toThrow(/permission denied/);
+    for (const internal of ["log_account_event('login', 'x', true)", "count_refusal('agent_token')", "wait_key('x')", "address_slot('x')", "address_failed('x')", "sign_in_wait('x', '')"]) {
+      await expect(asApp(`SELECT ozeno_auth.${internal}`)).rejects.toThrow(/permission denied/);
+    }
   });
 
   it("cannot invite or change a role without an owner session, or call the internal helpers", async () => {

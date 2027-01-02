@@ -120,6 +120,33 @@ describe("0006_hardening: a database with old audit events keeps them valid", ()
   }, 60_000);
 });
 
+describe("0019_sign_in_limits: a database with old password resets", () => {
+  it("names the owner of the newest link made before each reset", async () => {
+    const name = `ozeno_resets_${randomBytes(6).toString("hex")}`;
+    await admin.query(`CREATE DATABASE "${name}"`);
+    const url = new URL(env["DATABASE_URL"] ?? "");
+    url.pathname = `/${name}`;
+    const pool = new Pool({ connectionString: url.toString(), max: 1 });
+    try {
+      await pool.query("CREATE SCHEMA ozeno");
+      await pool.query("CREATE TABLE ozeno.schema_migrations (name text PRIMARY KEY, checksum text NOT NULL, applied_at timestamptz NOT NULL DEFAULT now())");
+      const dir = new URL("../../migrations/", import.meta.url);
+      for (const file of (await readdir(dir)).filter((candidate) => candidate.endsWith(".sql") && candidate < "0019").sort()) {
+        await pool.query(await readFile(new URL(file, dir), "utf8"));
+      }
+      await pool.query(`INSERT INTO ozeno_auth.auth_events (action, email, actor_user_id) VALUES
+        ('reset_link_created', 'a@x.test', 'first'), ('reset_link_created', 'a@x.test', 'second'), ('reset_link_created', 'b@x.test', 'other'),
+        ('password_reset', 'a@x.test', 'a'), ('reset_link_created', 'a@x.test', 'later'), ('password_reset', 'c@x.test', 'c')`);
+      await pool.query(await readFile(new URL("0019_sign_in_limits.sql", dir), "utf8"));
+      const made = await pool.query("SELECT email, link_by FROM ozeno_auth.auth_events WHERE action = 'password_reset' OR link_by IS NOT NULL ORDER BY seq");
+      expect(made.rows).toEqual([{ email: "a@x.test", link_by: "second" }, { email: "c@x.test", link_by: null }]);
+    } finally {
+      await pool.end();
+      await dropDatabase(name);
+    }
+  }, 60_000);
+});
+
 describe("0009_orders and 0010_deliveries: a database with old orders", () => {
   it("numbers them in date order per company, as an owner that is not a superuser, and goes on from there", async () => {
     const suffix = randomBytes(6).toString("hex");

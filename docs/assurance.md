@@ -21,19 +21,19 @@ What Ozeno does to protect a company's books, where each control is enforced, wh
 | IDN-04 | The session cookie's name starts with `__Host-` or `__Secure-`. | V3.3.1 | - | - | gap | not planned |
 | IDN-05 | Passwords are hashed with scrypt and a salt per user. The cost is below the one ASVS lists for scrypt, and no invariant covers it. | V11.4.2 | `apps/server/src/password.ts` | - | partly | passkeys slice |
 | IDN-06 | New passwords are checked against lists of common and leaked ones. Today only a minimum of 12 characters applies. | V6.2.4, V6.2.12 | - | - | gap | passkeys slice |
-| IDN-07 | Guessing a password is slowed per account and per address. Today five failures lock the email for 15 minutes, which also lets a stranger lock a person out. | V6.3.1, V2.4.1 | `packages/kernel/migrations/0005_identity.sql` | I-AUTH-05 | partly | assurance PR C |
+| IDN-07 | Guessing a password is slowed: a wait after each failure, per email and address, and at most 50 failures per address in 15 minutes. | V6.3.1, V2.4.1 | `packages/kernel/migrations/0019_sign_in_limits.sql` | I-ASR-05, I-ASR-06, I-ASR-21 | met | - |
 | IDN-08 | Sign-in needs a second factor or a passkey. | V6.3.3 | - | - | gap | passkeys slice |
 | IDN-09 | A person can see and end their sessions, and an owner those of a member. | V7.4.5, V7.5.2 | - | - | gap | passkeys slice |
 | IDN-10 | Invite and reset links are random, stored as hashes, work once and expire. | V6.4.1, V11.5.1 | `packages/kernel/migrations/0005_identity.sql` | I-AUTH-07 | met | - |
-| IDN-11 | A member learns when somebody else resets their password. | V6.4.3 | - | - | gap | assurance PR C |
+| IDN-11 | A member sees every reset of their password that somebody else made: a notice until they confirm it, and a list that keeps it. | V6.4.3 | `packages/kernel/migrations/0019_sign_in_limits.sql`, `apps/server/src/security-events.ts` | I-ASR-22 | met | - |
 | IDN-12 | An invited person proves that the email address is theirs. | V6.4.3 | - | - | gap | not planned |
 | IDN-13 | Single sign-on and automatic removal of people who leave. | V7.4.2 | - | - | gap | not planned |
-| IDN-14 | Wrong current passwords are limited when a password is changed. Today they are not counted, so a stolen session can guess without end. | V6.3.1 | - | - | gap | assurance PR C |
-| IDN-15 | Password hashing is limited, so that sign-in attempts cannot use up the server. Today every attempt costs one hash, even for a locked email. | V2.4.1, V15.2.2 | - | - | gap | assurance PR C |
-| IDN-16 | After PR C: one person's failures never affect another. People behind one office or mobile address still share its limit. | V6.3.1 | - | - | gap | not planned |
-| IDN-17 | After PR C: every install has a limit per address. Behind Docker without a trusted proxy there is none, and one wrong attempt every 15 minutes keeps a person out. | V6.3.1 | - | - | gap | the operator, by setting the trusted proxy |
-| IDN-18 | After PR C: guessing one person's password from many addresses is stopped. It is only slowed per address. | V6.3.1 | - | - | gap | passkeys slice |
-| IDN-19 | After PR C: a takeover by reset link is prevented. Whoever uses the link sees its notice first, and the list on the account page only shows it later. | V6.4.3 | - | - | gap | not planned: needs email delivery |
+| IDN-14 | Five wrong current passwords in a row end the session, so a stolen session cannot guess the password without end. | V6.3.1 | `packages/kernel/migrations/0019_sign_in_limits.sql` | I-ASR-08 | met | - |
+| IDN-15 | At most 4 password hashes run at once in one server, and one per address where addresses are limited. Attempts that are waiting or limited cost none. | V2.4.1, V15.2.2 | `apps/server/src/hash-gate.ts` | I-ASR-07 | met | - |
+| IDN-16 | One person's failures never affect another. People behind one office or mobile address still share its limit. | V6.3.1 | - | - | gap | not planned |
+| IDN-17 | Every install has a limit per address. Behind Docker without a trusted proxy there is none, one wrong attempt every 15 minutes keeps a person out, and each unknown email typed adds a small row for a day, as fast as 4 hashes at once allow. | V6.3.1 | - | - | gap | the operator, by setting the trusted proxy |
+| IDN-18 | Guessing one person's password from many addresses is stopped. It is only slowed per address. | V6.3.1 | - | - | gap | passkeys slice |
+| IDN-19 | A takeover by reset link is prevented. Whoever uses the link sees its notice first, and the list on the account page only shows it later. | V6.4.3 | - | - | gap | not planned: needs email delivery |
 | ACC-01 | Every command and read checks the role's permission on the server and is refused by default. | V8.2.1, V8.3.1 | `packages/kernel/src/db/permissions.ts`, `packages/kernel/src/db/command.ts` | I-AUTH-02, I-SET-04 | met | - |
 | ACC-02 | Costs are left out of every answer to a role that may not see them. | V8.2.3, V15.3.1 | `apps/server/src/costs.ts` | I-AUTH-08, I-SET-10 | met | - |
 | ACC-03 | A change is accepted only as JSON and only from Ozeno's own origin. | V3.5.1, V3.5.2 | `apps/server/src/app.ts` | I-AUTH-06 | met | - |
@@ -56,10 +56,11 @@ What Ozeno does to protect a company's books, where each control is enforced, wh
 | LOG-01 | Each command that commits adds an event with who ran it, its name and its input. | V16.2.1 | `packages/kernel/src/db/command.ts` | I-HRD-02 | met | - |
 | LOG-02 | The application login cannot change an audit event, and changing one any other way breaks the chain. | V16.4.2 | `packages/kernel/src/db/audit.ts`, `packages/kernel/migrations/0001_foundation.sql` | I-FND-01, I-HRD-03 | met | - |
 | LOG-03 | An operator can check the chain from the command line and compare it with a copy kept elsewhere. | V16.4.2 | - | - | gap | assurance PR B |
-| LOG-04 | Sign-ins, refused sign-ins and refused permissions are recorded with address and device. Today sign-ins and failures are, without either. | V16.3.1, V16.3.2 | `packages/kernel/migrations/0005_identity.sql` | - | partly | assurance PR C |
+| LOG-04 | Sign-ins, refused sign-ins and refused permissions are recorded with address and device, and cannot be changed. Callers nobody knows are counted, so a flood cannot fill the table. | V16.3.1, V16.3.2, V16.4.2 | `packages/kernel/migrations/0019_sign_in_limits.sql`, `apps/server/src/security-events.ts` | I-ASR-09, I-ASR-10, I-ASR-11 | met | - |
 | LOG-05 | The login that owns the tables cannot change the security events. | V16.4.2 | - | - | gap | owner-login spec, before the first public release |
 | LOG-06 | No log line holds a password, token, cookie or request body, and the caller sees only a request id. | V16.2.5, V16.5.1 | `apps/server/src/log.ts`, `apps/server/src/errors.ts` | I-HRD-08 | met | - |
 | LOG-07 | Logs are sent to a separate system. | V16.4.3 | - | - | gap | not planned |
+| LOG-08 | An owner sees the sign-ins and password events of every member. Those of a person whose companies are in more than one tenant carry neither, so that no owner learns what they do elsewhere, and only the command line shows them. | V16.3.1 | - | - | gap | not planned |
 | WEB-01 | Every answer forbids framing, outside scripts and content sniffing, and `https` is enforced. Today static files send `nosniff` only. | V3.4.1, V3.4.3, V3.4.4, V3.4.5, V3.4.6 | `apps/server/src/static.ts` | - | partly | assurance PR B |
 | WEB-02 | No answer with company data is cached by the browser. | V14.3.2 | - | - | gap | assurance PR B |
 | WEB-03 | A request for a host name that is not Ozeno's is refused. | V3.5.1 | - | - | gap | assurance PR B |

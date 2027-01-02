@@ -1,4 +1,4 @@
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { createServer, type AddressInfo } from "node:net";
 import { env } from "node:process";
 import { fileURLToPath } from "node:url";
@@ -94,19 +94,41 @@ describe("the server's start", () => {
   const SERVES = "server listening on";
   const ON = "Demo mode is on";
 
-  it("SITE-07: refuses a short secret, and in demo mode a proxy count that is no number", () => {
+  it("SITE-07: refuses a short secret, and with or without demo mode a proxy count that is no number", () => {
     const short = start({ OZENO_DEMO_SECRET: SECRET.slice(2) });
     expect([short.status, short.text.includes("OZENO_DEMO_SECRET must be 64 or more"), short.text.includes(SECRET.slice(2)), short.text.includes(ON)]).toEqual([1, true, false, false]);
-    const proxies = start({ OZENO_DEMO_SECRET: SECRET, OZENO_TRUSTED_PROXIES: "many" });
-    expect([proxies.status, proxies.text.includes("OZENO_TRUSTED_PROXIES must be a number"), proxies.text.includes(SERVES)]).toEqual([1, true, false]);
+    for (const settings of [{ OZENO_DEMO_SECRET: SECRET, OZENO_TRUSTED_PROXIES: "many" }, { OZENO_TRUSTED_PROXIES: "many" }]) {
+      const proxies = start(settings);
+      expect([proxies.status, proxies.text.includes("OZENO_TRUSTED_PROXIES must be a number"), proxies.text.includes(SERVES)]).toEqual([1, true, false]);
+    }
   }, 60_000);
 
-  it("SITE-07: an empty secret leaves demo mode off, and the proxy count is then not looked at", () => {
-    for (const settings of [{ OZENO_DEMO_SECRET: "", OZENO_TRUSTED_PROXIES: "" }, { OZENO_TRUSTED_PROXIES: "many" }]) {
+  it("SITE-07: an empty secret leaves demo mode off, and the server says when sign-ins have no limit per address", () => {
+    for (const settings of [{ OZENO_DEMO_SECRET: "", OZENO_TRUSTED_PROXIES: "" }, { OZENO_TRUSTED_PROXIES: "1" }]) {
       const { text } = start(settings);
-      expect([text.includes(SERVES), text.includes(ON)]).toEqual([true, false]);
+      expect([text.includes(SERVES), text.includes(ON), text.includes("have no limit per address")]).toEqual([true, false, settings.OZENO_TRUSTED_PROXIES === ""]);
     }
     const on = start({ OZENO_DEMO_SECRET: SECRET, OZENO_TRUSTED_PROXIES: "" });
     expect([on.text.includes(SERVES), on.text.includes(ON), on.text.includes(SECRET)]).toEqual([true, true, false]);
+  }, 60_000);
+
+  it("I-ASR-06: counts a sign-in under the address the trusted proxy names", async () => {
+    const settings = Object.assign({}, env, NONE, { DATABASE_URL: appUrl, PORT: port, STATIC_DIR: undefined, OZENO_TRUSTED_PROXIES: "1" }) as Settings;
+    const server = spawn(process.execPath, ["--import", "tsx", file("../../src/main.ts")], { cwd: file("../.."), env: Object.fromEntries(Object.entries(settings).filter(([, value]) => value !== undefined)), stdio: "ignore" });
+    const ended = new Promise((resolve) => server.once("exit", resolve));
+    try {
+      const origin = `http://127.0.0.1:${port}`;
+      await expect.poll(() => fetch(`${origin}/api/v1/health`).then((res) => res.status, () => 0), { timeout: 20_000, interval: 200 }).toBe(200);
+      const res = await fetch(`${origin}/api/v1/auth/login`, {
+        method: "POST",
+        headers: { "content-type": "application/json", origin, "x-forwarded-for": "198.51.100.7" },
+        body: JSON.stringify({ email: "nobody@x.test", password: "wrong wrong wrong" }),
+      });
+      expect(res.status).toBe(401);
+      expect((await test.owner.query("SELECT address FROM ozeno_auth.login_addresses")).rows).toEqual([{ address: "198.51.100.7" }]);
+    } finally {
+      server.kill();
+      await ended;
+    }
   }, 60_000);
 });

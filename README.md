@@ -1,6 +1,6 @@
 # Ozeno
 
-> **🚧 Pre-Alpha — not for production.** Sign-in exists: local accounts with fixed company roles, enforced in the database. It has no SSO, no two-factor sign-in, no email password reset, and no rate limit beyond a per-email lockout. Serve it over HTTPS, and do not expose it publicly until that review is done.
+> **🚧 Pre-Alpha — not for production.** Sign-in exists: local accounts with fixed company roles, enforced in the database. It has no SSO, no two-factor sign-in, no email password reset, and no rate limits other than those on sign-in. Serve it over HTTPS, and do not expose it publicly until that review is done.
 
 **Chaos automated. Clarity elevated.**
 **Ozeno** (`oh-ZEH-noh` / `/oʊˈzɛnoʊ/`) is an open-source business ledger and operations engine. Double-entry accounting, CRM and sales, and inventory and purchasing share one PostgreSQL database, and the database itself enforces the bookkeeping rules.

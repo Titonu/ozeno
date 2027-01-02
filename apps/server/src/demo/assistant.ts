@@ -27,7 +27,7 @@ const ASSISTANT_PERMISSIONS = ["crm:read", "crm:write", "accounting:read", "acco
 /** The password given does not sign the owner in, so the assistant cannot be created. Nothing was changed. */
 export class DemoSignInError extends Error {
   constructor(email: string = CAST.sari.email) {
-    super(`The password does not sign ${email} in, so the assistant's chapter was not built. These accounts keep the password they were first given`);
+    super(`The password does not sign ${email} in, so the assistant's chapter was not built. These accounts keep the password they were first given. After a wrong password, wait a moment before the next try`);
     this.name = "DemoSignInError";
   }
 }

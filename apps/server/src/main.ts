@@ -57,9 +57,13 @@ async function bootstrap(): Promise<void> {
     await pool.end();
     fail(error instanceof DemoSecretError ? error.message : "OZENO_DEMO_SECRET could not be read");
   }
-  if (demoSecret !== undefined && !/^[0-9]$/.test(trustedProxies)) {
+  if (!/^[0-9]$/.test(trustedProxies)) {
     await pool.end();
     fail("OZENO_TRUSTED_PROXIES must be a number from 0 to 9: how many proxies in front may be believed about the caller's address");
+  }
+  const proxies = Number.parseInt(trustedProxies, 10);
+  if (proxies === 0) {
+    console.log("OZENO_TRUSTED_PROXIES is 0: sign-ins that reach the server from a private address, as they do through Docker or a proxy, have no limit per address");
   }
   if (demoSecret !== undefined) {
     console.log("Demo mode is on: password sign-in, invitations and reset links are refused, and each visitor gets a demo company of their own");
@@ -68,7 +72,8 @@ async function bootstrap(): Promise<void> {
   const { app } = createOzenoApp({
     pool,
     secureCookies,
-    ...(demoSecret === undefined ? {} : { demo: { secret: demoSecret, trustedProxies: Number.parseInt(trustedProxies, 10) } }),
+    trustedProxies: proxies,
+    ...(demoSecret === undefined ? {} : { demo: { secret: demoSecret, trustedProxies: proxies } }),
     ...(staticDir && staticDir.length > 0 ? { staticDir } : {}),
     ...(allowCorsOrigin !== undefined ? { allowCorsOrigin } : {}),
     ...(publicOrigin !== undefined && publicOrigin.length > 0 ? { publicOrigin } : {}),

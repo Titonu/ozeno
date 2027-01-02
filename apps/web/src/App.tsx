@@ -2,7 +2,9 @@ import { useCallback, useEffect, useRef, useState, type ComponentType } from "re
 import type { GridDensity, ThemeMode } from "@ozeno/zenui";
 import {
   ApiError,
+  confirmOwnResets,
   fetchMe,
+  fetchOwnResets,
   fetchProposals,
   fetchWorkspace,
   logout,
@@ -27,6 +29,7 @@ import { Inventory } from "./screens/Inventory";
 import { LinkPage, readLink } from "./screens/LinkPage";
 import { DemoBand, SignIn, WaitingNotice } from "./screens/Demo";
 import { Members } from "./screens/Members";
+import { ResetList, ResetNotice } from "./screens/PasswordResets";
 import { Purchasing } from "./screens/Purchasing";
 import { Reports } from "./screens/Reports";
 import { Sales } from "./screens/Sales";
@@ -498,6 +501,7 @@ export function App() {
               email={me.user.email}
               label={topBar ? (currentMembership?.companyName ?? me.user.email) : me.user.email}
               company={topBar ? companyChoice : undefined}
+              {...(person === null ? { resets: <ResetList key={me.user.id} read={fetchOwnResets} /> } : {})}
               density={density}
               theme={theme}
               layout={layout}
@@ -514,6 +518,7 @@ export function App() {
         {person !== null && <DemoBand key={`${companyKey}|${person}`} person={person} onChanged={(said, unfinished) => void showChanged(said, unfinished)} />}
         <main className="oz-content">
           <WaitingNotice />
+          <ResetNotice key={me.user.id} notices={me.resetNotices} confirm={confirmOwnResets} />
           {message !== null && <Notice {...message} onDismiss={() => setMessage(null)} />}
           {cannotOpen ? (
             <CannotOpenProposal onApprovals={() => openPage(visible(approvalsPage) ? "approvals" : "today")} />
