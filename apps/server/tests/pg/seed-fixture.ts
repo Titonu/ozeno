@@ -1,6 +1,3 @@
-import { argv, env } from "node:process";
-import { parseArgs } from "node:util";
-import { pathToFileURL } from "node:url";
 import type { Pool } from "pg";
 import { createMoney, type CurrencyCode, type SecurityContext } from "@ozeno/kernel";
 import {
@@ -21,7 +18,6 @@ import {
   saveInventorySettings,
 } from "@ozeno/inventory/pg";
 import { confirmPurchaseOrderCommand, createPurchaseOrder } from "@ozeno/purchase/pg";
-import { openPool } from "./pool.js";
 
 export const DEMO_TENANT_ID = "tenant-demo";
 export const DEMO_COMPANY_ID = "company-hq";
@@ -32,8 +28,9 @@ const usd = (minor: bigint) => createMoney(minor, USD, 2);
 export type SeedResult = "seeded" | "already-present";
 
 /**
- * Demo data through module commands, in one transaction. The company must already exist (created by
- * the admin tool). A no-op when the demo data is already present.
+ * The small USD company these tests were written against. It was the shipped demo seed until PT Kayu Raya
+ * replaced it (specs/demo-company.spec.md §7), and stays here unchanged because the tests check its ids,
+ * amounts and dates. It writes through module commands, in one transaction, into a company that exists.
  */
 export async function seedDemoWorkspace(pool: Pool, ctx: SecurityContext): Promise<SeedResult> {
   return withCompanyTransaction(pool, ctx, async (db) => {
@@ -199,35 +196,4 @@ async function provisionDemo(db: OzenoDb, ctx: SecurityContext): Promise<void> {
     ],
   });
   await confirmPurchaseOrderCommand(db, ctx, { orderId: "po-demo-1", confirmedDate: "2026-04-06" });
-}
-
-async function main(): Promise<void> {
-  const databaseUrl = env["DATABASE_URL"]?.trim();
-  if (databaseUrl === undefined || databaseUrl.length === 0) {
-    throw new Error("DATABASE_URL is required (the ozeno_app login)");
-  }
-  const { values } = parseArgs({
-    args: argv.slice(2),
-    options: { tenant: { type: "string" }, company: { type: "string" } },
-    strict: true,
-  });
-  const pool = openPool(databaseUrl, 2);
-  try {
-    const result = await seedDemoWorkspace(pool, {
-      tenantId: values["tenant"] ?? DEMO_TENANT_ID,
-      companyId: values["company"] ?? DEMO_COMPANY_ID,
-      actorType: "system",
-      actorId: "system-seed",
-    });
-    console.log(`Demo workspace ${values["tenant"] ?? DEMO_TENANT_ID}/${values["company"] ?? DEMO_COMPANY_ID}: ${result}`);
-  } finally {
-    await pool.end();
-  }
-}
-
-if (argv[1] !== undefined && import.meta.url === pathToFileURL(argv[1]).href) {
-  main().catch((err: unknown) => {
-    console.error("Seed failed:", err);
-    process.exit(1);
-  });
 }

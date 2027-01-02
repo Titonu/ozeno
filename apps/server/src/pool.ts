@@ -1,6 +1,13 @@
 import { Pool } from "pg";
 import { logFailure, type Log } from "./log.js";
 
+/** True when the login is a superuser or has BYPASSRLS, so row-level security would not apply to it. */
+export async function bypassesRowSecurity(pool: Pool): Promise<boolean> {
+  const identity = await pool.query<{ rolsuper: boolean; rolbypassrls: boolean }>("SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = current_user");
+  const who = identity.rows[0];
+  return who === undefined || who.rolsuper || who.rolbypassrls;
+}
+
 /**
  * A pool with the limits of specs/hardening.spec.md §5. The one-shot migration does not use it: its
  * statements may take longer.

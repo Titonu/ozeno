@@ -175,11 +175,14 @@ code="$(curl --silent --output /dev/null --write-out '%{http_code}' --header "Or
   --data "$(jq -n --arg email "$OWNER_EMAIL" --arg password "$OLD_PASSWORD" '{email: $email, password: $password}')" "${BASE}/api/v1/auth/login")"
 [ "$code" = "401" ] || fail "The old password still signs in after a reset (status ${code})."
 
-step "13. Load the demo data into a second company"
-printf '%s\n' "$(secret)" | docker compose run --rm migrate ./apps/server/node_modules/.bin/tsx apps/server/src/admin.ts \
-  create-company --tenant main --company demo --name "Demo Company" \
-  --currency USD --scale 2 --email demo@example.com
-docker compose exec -T ozeno ./apps/server/node_modules/.bin/tsx apps/server/src/seed.ts \
-  --tenant main --company demo | grep -q 'seeded' || fail "The demo data did not load."
+step "13. Create the demo company"
+DEMO_PASSWORD="$(secret)"
+printf '%s\n' "$DEMO_PASSWORD" | docker compose run --rm migrate ./apps/server/node_modules/.bin/tsx apps/server/src/admin.ts \
+  create-demo | grep -q 'demo/kayu-raya: built' || fail "The demo company was not built."
+docker compose run --rm migrate ./apps/server/node_modules/.bin/tsx apps/server/src/admin.ts \
+  create-demo < /dev/null | grep -q 'demo/kayu-raya: already-present' || fail "A second run of create-demo did not leave the demo company alone."
+code="$(curl --silent --output /dev/null --write-out '%{http_code}' --header "Origin: ${BASE}" --header "Content-Type: application/json" \
+  --data "$(jq -n --arg password "$DEMO_PASSWORD" '{email: "budi@kayuraya.example", password: $password}')" "${BASE}/api/v1/auth/login")"
+[ "$code" = "200" ] || fail "The demo company's accountant cannot sign in (status ${code})."
 
 printf '\nThe self-hosting guide works.\n'

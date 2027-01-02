@@ -11,7 +11,7 @@ import { createPurchaseOrder } from "@ozeno/purchase/pg";
 import { COMMANDS } from "../../src/actions.js";
 import { createOzenoApp } from "../../src/app.js";
 import { AGENT_PERMISSIONS } from "../../src/agents.js";
-import { DEMO_COMPANY_ID, DEMO_TENANT_ID, seedDemoWorkspace } from "../../src/seed.js";
+import { DEMO_COMPANY_ID, DEMO_TENANT_ID, seedDemoWorkspace } from "./seed-fixture.js";
 import { call, callTool, createUser, grant, mcpClient, provisionCompany, signIn, type AppHandle } from "./fixtures.js";
 
 /** specs/setup.spec.md §9, over HTTP. */

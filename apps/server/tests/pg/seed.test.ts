@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { computeTrialBalance } from "@ozeno/accounting";
 import { loadJournalEntries } from "@ozeno/kernel/db";
 import { createTestDatabase, disposeTestDatabase, tx, type TestDatabase } from "@ozeno/kernel/db/testing";
-import { DEMO_COMPANY_ID, DEMO_TENANT_ID, seedDemoWorkspace } from "../../src/seed.js";
+import { DEMO_COMPANY_ID, DEMO_TENANT_ID, seedDemoWorkspace } from "./seed-fixture.js";
 import { provisionCompany } from "./fixtures.js";
 import type { SecurityContext } from "@ozeno/kernel";
 
