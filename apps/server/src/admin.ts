@@ -1,7 +1,8 @@
 import { parseArgs } from "node:util";
 import process, { env, stderr, stdin, stdout } from "node:process";
 import type { Pool, PoolClient } from "pg";
-import { buildDemo, CHAPTER_NAMES, DemoRefusedError, type Chapter } from "./demo/build.js";
+import { assistantComplete, DemoAssistantGoneError, DemoNotReadyError, DemoSignInError, runAssistant } from "./demo/assistant.js";
+import { buildDemo, CHAPTER_NAMES, DemoRefusedError, wantsAssistant, type Chapter } from "./demo/build.js";
 import { CAST, CAST_KEYS, DEMO_COMPANY, type CastIds, type CastKey } from "./demo/cast.js";
 import { isDemoDay, serverDay } from "./demo/dates.js";
 import { assertNewPassword, hashNewPassword } from "./password.js";
@@ -76,8 +77,8 @@ async function readPipedLine(): Promise<string> {
   return first.endsWith("\r") ? first.slice(0, -1) : first;
 }
 
-async function readPassword(): Promise<string> {
-  const value = stdin.isTTY ? await promptHidden("Password: ") : await readPipedLine();
+async function readPassword(prompt = "Password: "): Promise<string> {
+  const value = stdin.isTTY ? await promptHidden(prompt) : await readPipedLine();
   assertNewPassword(value);
   return value;
 }
@@ -153,6 +154,7 @@ async function createDemoCommand(owner: Pool, values: Record<string, string | un
     if (await bypassesRowSecurity(app)) {
       fail("DATABASE_URL logs in as a superuser or a role with BYPASSRLS; the demo is written under row-level security, as the application writes");
     }
+    let password: string | undefined;
     let members = await companyMembers(owner, scope);
     if (members === undefined) {
       const missing = new Set<string>();
@@ -161,7 +163,7 @@ async function createDemoCommand(owner: Pool, values: Record<string, string | un
           missing.add(key);
         }
       }
-      const password = missing.size === 0 ? undefined : await readPassword();
+      password = missing.size === 0 ? undefined : await readPassword();
       const cast = [];
       for (const key of CAST_KEYS) {
         cast.push({ email: CAST[key].email, role: CAST[key].role, record: password !== undefined && missing.has(key) ? await hashNewPassword(password) : undefined });
@@ -181,11 +183,17 @@ async function createDemoCommand(owner: Pool, values: Record<string, string | un
     }
     const ids = Object.fromEntries(CAST_KEYS.map((key) => [key, castOf(key)!.id])) as CastIds;
 
-    const result = await buildDemo(app, scope, ids, { today, ...(chapters === undefined ? {} : { chapters: chapters as Chapter[] }) });
+    const chosen = chapters as Chapter[] | undefined;
+    let result: string = await buildDemo(app, scope, ids, { today, ...(chosen === undefined ? {} : { chapters: chosen }) });
+    // The assistant needs the owner signed in. A finished demo is recognised without a password.
+    if (wantsAssistant(chosen) && !(await assistantComplete(app, scope, ids))) {
+      const added = await runAssistant(app, scope, ids, password ?? (await readPassword(`Password of ${CAST.sari.email}: `)), today);
+      result = result === "built" || !added ? result : "already-present, and the assistant's chapter was added";
+    }
     stdout.write(`Demo company ${scope.tenantId}/${scope.companyId}: ${result}\n`);
     stdout.write(`Sign in as ${CAST_KEYS.map((key) => `${CAST[key].email} (${CAST[key].role})`).join(", ")}\n`);
   } catch (error) {
-    if (error instanceof DemoRefusedError) {
+    if (error instanceof DemoRefusedError || error instanceof DemoSignInError || error instanceof DemoAssistantGoneError || error instanceof DemoNotReadyError) {
       fail(error.message);
     }
     throw error;

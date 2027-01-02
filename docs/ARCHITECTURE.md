@@ -11,7 +11,7 @@
 | Sign-in: local accounts (scrypt), sessions, lockout, roles and enforced permissions, invitation and reset links | Built (`0005_identity.sql`, `apps/server/src/auth.ts`, `permissions.ts`) |
 | HTTP API (`Hono`): workspace and paged lists, dashboard, one route for every action, health | Built (`apps/server/src/app.ts`) |
 | Web app (`Vite` + `React 19`) | Built: setup, contacts, products, accounts, periods, deals, orders, deliveries, stock write-offs, bills, payments, journal entries, opening balances, approvals |
-| Demo company | Built, except the Assistant chapter (`admin create-demo`, `apps/server/src/demo/`, [`docs/demo.md`](./demo.md)) |
+| Demo company | Built (`admin create-demo`, `apps/server/src/demo/`, [`docs/demo.md`](./demo.md)) |
 | Typed RPC and OpenAPI (`oRPC`) | Planned |
 | MCP server at `/mcp`: paged reads, one tool per action an agent may propose, and its own proposals | Built (`apps/server/src/mcp.ts`, `apps/server/src/reads.ts`, `specs/mcp-server.spec.md`) |
 | Daily brief: figures and checks added up in PostgreSQL on each request, for the Today page and over MCP | Built (`modules/pulse`, `apps/server/src/brief.ts`, `specs/pulse-slice2.spec.md`, low stock from `specs/reorder-rules.spec.md`) |

@@ -20,9 +20,14 @@ export const CHAPTERS = {
   stock: { steps: stockSteps, needs: ["base", "buying"] },
   selling: { steps: sellingSteps, needs: ["base", "buying"] },
   books: { steps: booksSteps, needs: ["base", "buying", "selling"] },
+  // The assistant's proposals are not steps of the people's transaction: `assistant.ts` makes them afterwards.
+  assistant: { steps: () => [], needs: ["base", "buying", "stock", "selling", "books"] },
 } as const satisfies Readonly<Record<string, { readonly steps: (today: string) => readonly Step[]; readonly needs: readonly string[] }>>;
 export type Chapter = keyof typeof CHAPTERS;
 export const CHAPTER_NAMES = Object.keys(CHAPTERS) as readonly Chapter[];
+
+/** True when the Assistant chapter is among the chosen ones. Left out, it is. */
+export const wantsAssistant = (chosen: readonly Chapter[] = CHAPTER_NAMES): boolean => chosen.includes("assistant");
 
 /** The steps of the chosen chapters and of those they need, in chapter order. Left out, every chapter. */
 export function stepsFor(today: string, chosen: readonly Chapter[] = CHAPTER_NAMES): readonly Step[] {

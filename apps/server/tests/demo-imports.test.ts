@@ -11,13 +11,16 @@ const DEMO_DIR = join(import.meta.dirname, "../src/demo");
 const FILES = readdirSync(DEMO_DIR).filter((name) => name.endsWith(".ts"));
 
 /** What the kernel's database entry offers that is neither a table nor a module command. */
-const KERNEL_DB_VALUES = new Set(["assertPermitted", "ROLE_PERMISSIONS", "runCommand", "withCompanyTransaction"]);
+const KERNEL_DB_VALUES = new Set(["assertPermitted", "authorizedRead", "ROLE_PERMISSIONS", "runCommand", "withCompanyTransaction"]);
 /** Modules a demo file may take only these names from. The purchasing limits are an action with a route of its own. */
 const NAMED_ONLY: Readonly<Record<string, ReadonlySet<string>>> = {
   "@ozeno/kernel/db": KERNEL_DB_VALUES,
   "../commands.js": new Set(["savePurchasingSettings"]),
+  // The third exception of section 3: the agent is created the way the Agents screen creates one, by the owner signed in.
+  "../agents.js": new Set(["AGENT_PERMISSIONS", "createAgent", "listAgents", "revokeAgent"]),
+  "../auth.js": new Set(["loginUser", "logoutSession"]),
 };
-const ALLOWED_MODULES = [/^node:crypto$/, /^zod$/, /^\.\/[a-z]+\.js$/, /^\.\.\/actions\.js$/, /^\.\.\/commands\.js$/, /^\.\.\/reads\.js$/, /^@ozeno\/kernel$/, /^@ozeno\/kernel\/db$/];
+const ALLOWED_MODULES = [/^node:crypto$/, /^zod$/, /^\.\/[a-z]+\.js$/, /^\.\.\/actions\.js$/, /^\.\.\/commands\.js$/, /^\.\.\/agents\.js$/, /^\.\.\/auth\.js$/, /^\.\.\/reads\.js$/, /^@ozeno\/kernel$/, /^@ozeno\/kernel\/db$/];
 const IMPORT = /import\s+(type\s+)?(?:\{([^}]*)\}|[\w*\s,]+)\s+from\s+"([^"]+)"/g;
 
 describe("DEMO-01: the demo only uses actions and reads", () => {
