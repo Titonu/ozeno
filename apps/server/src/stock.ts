@@ -3,7 +3,7 @@ import { defineCommand } from "@ozeno/kernel/db";
 import { deliverLineCommand } from "@ozeno/crm/pg";
 import { postStockMove, stockMoves } from "@ozeno/inventory/pg";
 import { defaultLocation, entryOf } from "./commands.js";
-import { isoDate, newId, quantity, recordId, text } from "./inputs.js";
+import { dateOf, idOf, newId, quantity, text } from "./inputs.js";
 import { refuseRepeat } from "./postings.js";
 
 /**
@@ -18,13 +18,11 @@ export const deliverSalesLine = defineCommand({
   input: z
     .object({
       id: newId,
-      orderId: recordId,
-      /** The line's place in the order, from 1. */
-      lineNo: z.number().int().min(1).max(200),
+      orderId: idOf("the confirmed sales order"),
+      lineNo: z.number().int().min(1).max(200).describe("The line's place in the order, counted from 1. The line must name a product."),
       quantity,
-      deliveryDate: isoDate,
-      /** The warehouse's stock room when left out. */
-      sourceLocationId: recordId.optional(),
+      deliveryDate: dateOf("The day the goods left"),
+      sourceLocationId: idOf("the place the goods leave from", "Left out, they leave from the warehouse's stock room.").optional(),
     })
     .strict(),
   async run(db, ctx, input) {
@@ -53,12 +51,11 @@ export const writeOffStock = defineCommand({
   input: z
     .object({
       id: newId,
-      productId: recordId,
+      productId: idOf("the product"),
       quantity,
-      writeOffDate: isoDate,
-      reason: text(200),
-      /** The warehouse's stock room when left out. */
-      sourceLocationId: recordId.optional(),
+      writeOffDate: dateOf("The day the stock was lost"),
+      reason: text(200).describe("What happened to it, such as broken in transport."),
+      sourceLocationId: idOf("the place the goods leave from", "Left out, they leave from the warehouse's stock room.").optional(),
     })
     .strict(),
   async run(db, ctx, input) {

@@ -12,7 +12,7 @@ import { COMMANDS } from "../../src/actions.js";
 import { createOzenoApp } from "../../src/app.js";
 import { AGENT_PERMISSIONS } from "../../src/agents.js";
 import { DEMO_COMPANY_ID, DEMO_TENANT_ID, seedDemoWorkspace } from "../../src/seed.js";
-import { call, createUser, grant, provisionCompany, signIn, type AppHandle } from "./fixtures.js";
+import { call, callTool, createUser, grant, mcpClient, provisionCompany, signIn, type AppHandle } from "./fixtures.js";
 
 /** specs/setup.spec.md §9, over HTTP. */
 
@@ -57,11 +57,14 @@ async function rows(table: string, scope: Scope = HQ): Promise<readonly Record<s
   return (await test.owner.query(`SELECT * FROM ozeno."${table}" WHERE tenant_id = $1 AND company_id = $2`, [scope.tenant, scope.company])).rows as Record<string, unknown>[];
 }
 
-/** Every row of the company, bookkeeping included. */
-async function state(scope: Scope = HQ): Promise<string> {
+/** What a proposal is allowed to add to. */
+const PROPOSAL_TABLES = ["proposals", "proposal_previews", "audit_events"];
+
+/** Every row of the company, bookkeeping included, except in the tables left out. */
+async function state(scope: Scope = HQ, leftOut: readonly string[] = []): Promise<string> {
   const tables = await test.owner.query<{ name: string }>("SELECT tablename AS name FROM pg_tables WHERE schemaname = 'ozeno' AND tablename <> 'schema_migrations' ORDER BY 1");
   const out: string[] = [];
-  for (const { name } of tables.rows) {
+  for (const { name } of tables.rows.filter((table) => !leftOut.includes(table.name))) {
     out.push(name, ...(await rows(name, scope)).map((row) => JSON.stringify(row)).sort());
   }
   return out.join("\n");
@@ -433,11 +436,22 @@ describe("I-SET-05 and 06: what agents may propose", () => {
       return;
     }
     const input = await sample.agent();
-    const before = await rows("parties");
+    const before = await state(HQ, PROPOSAL_TABLES);
+    // I-MCPS-02 and 03: the tool changes no business row, and gives the same preview and the same audit event as the HTTP route.
+    const asTool = await callTool(await mcpClient(app, token), name, { input });
+    expect(asTool).toEqual({ value: expect.objectContaining({ status: "pending" }) as unknown });
+    const viaTool = (asTool as { value: { id: string; title: string; subject: string; preview: Record<string, unknown> } }).value;
     const res = await asAgent(token, "/api/v1/proposals", { action: name, input });
     const proposal = (await res.json()) as { id: string; subject: string; preview: { version: number; changes: unknown[] } };
     expect([res.status, proposal]).toEqual([201, expect.objectContaining({ status: "pending" })]);
-    expect(await rows("parties")).toEqual(before);
+    expect(await state(HQ, PROPOSAL_TABLES)).toBe(before);
+    expect([viaTool.subject, { ...viaTool.preview, createdAt: "" }]).toEqual([proposal.subject, { ...proposal.preview, createdAt: "" }]);
+    const event = async (id: string) => {
+      const found = await test.owner.query<Record<string, unknown>>("SELECT entity, action, actor_type, actor_id, agent_id, payload::text AS payload FROM ozeno.audit_events WHERE entity = 'proposal' AND record_id = $1", [id]);
+      return JSON.stringify(found.rows).replaceAll(id, "ID");
+    };
+    expect(await event(viaTool.id)).toBe(await event(proposal.id));
+    expect(await event(viaTool.id)).toContain("submit");
     expect(proposal.subject).toEqual(expect.stringMatching(/\S/));
     // No price or cost, and no id, in the line people scan.
     expect(proposal.subject).not.toMatch(/12,?345|123\.45|100\.00|777|[0-9a-f]{8}-[0-9a-f]{4}-|party-|prod-|so-|po-|opp-/);

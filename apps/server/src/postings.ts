@@ -18,7 +18,7 @@ import {
 import { loadValuationAccounts, postStockMove, requireActiveProducts, requireValuationAccounts, stockMoves } from "@ozeno/inventory/pg";
 import { isMatchedBill } from "@ozeno/purchase/pg";
 import { defaultLocation } from "./commands.js";
-import { basisPoints, isoDate, linesOf, minorUnits, newId, positiveMinorUnits, quantity, recordId, text } from "./inputs.js";
+import { amountOf, dateOf, idOf, linesOf, minorUnits, newId, percentOf, positiveMinorUnits, quantity, recordId, text } from "./inputs.js";
 
 /** Bills, payments, corrections and opening balances (specs/setup.spec.md §4). Posted entries are never edited. */
 
@@ -71,10 +71,20 @@ export const postBill = defineCommand({
   input: z
     .object({
       id: newId,
-      partyId: recordId,
-      issueDate: isoDate,
-      dueDate: isoDate.optional(),
-      lines: linesOf(z.object({ description: text(500), quantity, unitPriceMinor: minorUnits, taxRateBps: basisPoints, accountId: recordId }).strict()),
+      partyId: idOf("the supplier"),
+      issueDate: dateOf("Date on the bill, also the day it is posted"),
+      dueDate: dateOf("When it has to be paid").optional(),
+      lines: linesOf(
+        z
+          .object({
+            description: text(500).describe("What was bought. Goods for stock go through a purchase order instead."),
+            quantity,
+            unitPriceMinor: amountOf(minorUnits, "Price of one unit before tax"),
+            taxRateBps: percentOf("Tax added to this line"),
+            accountId: idOf("the account to charge, usually an expense account"),
+          })
+          .strict(),
+      ),
     })
     .strict(),
   async run(db, ctx, input) {
@@ -116,7 +126,15 @@ async function requireMoneyAccount(db: OzenoDb, ctx: AuthorizedContext, accountI
 export const recordPayment = defineCommand({
   name: "accounting.payment.record",
   permissions: ["accounting:write"],
-  input: z.object({ id: newId, invoiceId: recordId, amountMinor: positiveMinorUnits, paymentDate: isoDate, accountId: recordId }).strict(),
+  input: z
+    .object({
+      id: newId,
+      invoiceId: idOf("the posted invoice or bill"),
+      amountMinor: amountOf(positiveMinorUnits, "The amount paid, no more than what is left to pay"),
+      paymentDate: dateOf("The day the money moved"),
+      accountId: idOf("the bank or cash account the money went in or out of"),
+    })
+    .strict(),
   async run(db, ctx, input) {
     const paymentId = await refuseRepeat(db, ctx, journalEntries, input.id);
     const money = await companyMoney(db, ctx);
@@ -135,14 +153,14 @@ export const recordPayment = defineCommand({
 export const reversePayment = defineCommand({
   name: "accounting.payment.reverse",
   permissions: ["accounting:write"],
-  input: z.object({ paymentId: recordId, reversalDate: isoDate }).strict(),
+  input: z.object({ paymentId: idOf("the payment"), reversalDate: dateOf("The day the reversal is posted") }).strict(),
   run: async (db, ctx, input) => ({ invoice: await reversePaymentCommand(db, ctx, input) }),
 });
 
 export const voidDocument = defineCommand({
   name: "accounting.invoice.void",
   permissions: ["accounting:write"],
-  input: z.object({ invoiceId: recordId, voidDate: isoDate }).strict(),
+  input: z.object({ invoiceId: idOf("the posted invoice or bill"), voidDate: dateOf("The day the opposite entry is posted") }).strict(),
   async run(db, ctx, input) {
     if (await isMatchedBill(db, ctx, input.invoiceId)) {
       throw new SubledgerError("This bill belongs to a purchase order, so it cannot be voided");
@@ -159,9 +177,18 @@ export const postJournal = defineCommand({
   input: z
     .object({
       id: newId,
-      entryDate: isoDate,
-      memo: text(500),
-      lines: linesOf(z.object({ accountId: recordId, side: z.enum(["debit", "credit"]), amountMinor: positiveMinorUnits }).strict(), 2),
+      entryDate: dateOf("The day it is posted"),
+      memo: text(500).describe("What the entry is for."),
+      lines: linesOf(
+        z
+          .object({
+            accountId: idOf("the account", "Accounts that invoices, bills or stock keep up to date are refused."),
+            side: z.enum(["debit", "credit"]).describe("Which side of the account the amount goes to. Debits and credits must add up to the same."),
+            amountMinor: positiveMinorUnits,
+          })
+          .strict(),
+        2,
+      ),
     })
     .strict(),
   async run(db, ctx, input) {
@@ -187,14 +214,14 @@ export const postOpeningInvoice = defineCommand({
   input: z
     .object({
       id: newId,
-      direction: z.enum(["customer_invoice", "vendor_bill"]),
-      partyId: recordId,
+      direction: z.enum(["customer_invoice", "vendor_bill"]).describe("customer_invoice when a customer still owes it, vendor_bill when the company does."),
+      partyId: idOf("the customer or supplier"),
       /** What the document says, such as its old number. */
-      description: text(500),
-      issueDate: isoDate,
-      dueDate: isoDate.optional(),
-      postingDate: isoDate,
-      amountMinor: positiveMinorUnits,
+      description: text(500).describe("What the document says, such as its old number."),
+      issueDate: dateOf("Date on the document"),
+      dueDate: dateOf("When it has to be paid").optional(),
+      postingDate: dateOf("The day it enters the books, not before the date on the document"),
+      amountMinor: amountOf(positiveMinorUnits, "All that is still unpaid, tax included"),
     })
     .strict(),
   async run(db, ctx, input) {
@@ -222,7 +249,7 @@ export const postOpeningInvoice = defineCommand({
 export const postOpeningStock = defineCommand({
   name: "inventory.opening_stock.post",
   permissions: ["inventory:write", "accounting:write"],
-  input: z.object({ id: newId, productId: recordId, quantity, unitCostMinor: positiveMinorUnits, postingDate: isoDate }).strict(),
+  input: z.object({ id: newId, productId: idOf("the product"), quantity, unitCostMinor: amountOf(positiveMinorUnits, "What one unit cost"), postingDate: dateOf("The day it enters the books") }).strict(),
   async run(db, ctx, input) {
     const moveId = await refuseRepeat(db, ctx, stockMoves, input.id);
     const money = await companyMoney(db, ctx);

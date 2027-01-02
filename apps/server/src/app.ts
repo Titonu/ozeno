@@ -2,8 +2,8 @@
  * @ozeno/server — Hono API over PostgreSQL (AGPLv3)
  *
  * Every route except health and login needs a session cookie, or an agent's token on the few routes
- * agents may use. The company is chosen from the signed-in user's memberships (an agent has one), and
- * every command and read declares the permissions it needs.
+ * agents may use and on /mcp, which serves agents only. The company is chosen from the signed-in user's
+ * memberships (an agent has one), and every command and read declares the permissions it needs.
  * Routes call commands and reads only; none writes SQL.
  */
 import { randomUUID } from "node:crypto";
@@ -37,6 +37,7 @@ import { proposalEngine, runAction } from "./actions.js";
 import { AGENT_PERMISSIONS, agentByToken, createAgent, listAgents, revokeAgent, type AgentIdentity } from "./agents.js";
 import { savePurchasingSettings } from "./commands.js";
 import { DASHBOARD_READ_PERMISSIONS, readDashboard } from "./dashboard.js";
+import { answerMcp, SERVER_VERSION, submission } from "./mcp.js";
 import { InvalidTextError, mapDomainError } from "./errors.js";
 import { logFailure, type Log } from "./log.js";
 import { assertNewPassword } from "./password.js";
@@ -193,13 +194,25 @@ export function createOzenoApp(options: OzenoAppOptions): { readonly app: Hono<{
   const log: Log = options.log ?? console.error;
 
   /** The response for an error. Unexpected ones are logged under the request id the caller also gets. */
-  function failed(c: AppContext, err: unknown): Response {
+  function failed(c: AppContext, err: unknown, tool?: string): Response {
     return mapDomainError(c, err, (reported) => {
       const requestId = c.get("requestId");
       // The route pattern, not the path: a path can carry record ids.
-      logFailure(log, { requestId, route: `${c.req.method} ${routePath(c)}` }, reported);
+      logFailure(log, { requestId, route: `${c.req.method} ${routePath(c)}`, ...(tool === undefined ? {} : { tool }) }, reported);
       return requestId;
     });
+  }
+
+  /** The same answer in words, for a tool call. Input errors name the field. */
+  async function explain(c: AppContext, err: unknown, tool: string): Promise<string> {
+    const { error, field, details, requestId } = (await failed(c, err, tool).json()) as {
+      readonly error: string;
+      readonly field?: string;
+      readonly details?: readonly { readonly path: readonly (string | number)[]; readonly message: string }[];
+      readonly requestId?: string;
+    };
+    const issues = (details ?? []).map(({ path, message }) => (path.length === 0 ? message : `${path.join(".")}: ${message}`));
+    return [error, ...issues, ...(field === undefined ? [] : [`Field: ${field}`]), ...(requestId === undefined ? [] : [`Request id: ${requestId}`])].join("\n");
   }
 
   app.onError((err, c) => failed(c, err));
@@ -247,6 +260,33 @@ export function createOzenoApp(options: OzenoAppOptions): { readonly app: Hono<{
     }
     return next();
   });
+
+  /* ---- MCP: an agent's token only, with the same gates as /api (specs/mcp-server.spec.md §3) ---- */
+  app.use("/mcp", bodyLimit({ maxSize: MAX_BODY_BYTES, onError: (c) => c.json({ error: "Request body is larger than 1 MB" }, 413) }));
+  app.all("/mcp", async (c: AppContext) => {
+    try {
+      const origin = c.req.header("origin");
+      if (origin !== undefined && origin !== new URL(c.req.url).origin && origin !== options.publicOrigin) {
+        return c.json({ error: "Request origin refused" }, 403);
+      }
+      const token = bearerToken(c);
+      if (token !== undefined && getCookie(c, SESSION_COOKIE) !== undefined) {
+        return c.json({ error: "Send an agent token or a session cookie, not both" }, 400);
+      }
+      const agent = token === undefined ? undefined : await agentByToken(pool, token);
+      if (agent === undefined) {
+        return c.json({ error: "Agent token refused" }, 401, { "WWW-Authenticate": "Bearer" });
+      }
+      if (c.req.method === "POST" && !isJsonContentType(c.req.header("content-type"))) {
+        return c.json({ error: "Request content type refused" }, 403);
+      }
+      return await answerMcp(c.req.raw, agent, { pool, explain: (error, tool) => explain(c, error, tool), assertText: assertNoNul });
+    } catch (err) {
+      return failed(c, err);
+    }
+  });
+  // An MCP client that was refused looks here for a sign-in service. There is none, and the web app is not an answer.
+  app.all("/.well-known/:name{oauth-protected-resource|oauth-authorization-server|openid-configuration}/*", (c) => c.json({ error: "Not found" }, 404));
 
   app.use("/api/*", bodyLimit({ maxSize: MAX_BODY_BYTES, onError: (c) => c.json({ error: "Request body is larger than 1 MB" }, 413) }));
   app.use("/api/*", async (c, next) => {
@@ -301,7 +341,7 @@ export function createOzenoApp(options: OzenoAppOptions): { readonly app: Hono<{
     return c.json(
       {
         status: postgres === "ok" ? "ok" : "degraded",
-        version: "0.0.1-prealpha",
+        version: SERVER_VERSION,
         persistence: "postgres",
         postgres,
         zenblocks: P1_ZENBLOCKS.map((zb) => zb.name),
@@ -606,8 +646,7 @@ export function createOzenoApp(options: OzenoAppOptions): { readonly app: Hono<{
     .object({
       action: z.string().min(1).max(200),
       input: z.record(z.string(), z.unknown()),
-      reason: note,
-      idempotencyKey: z.string().regex(/^[\x21-\x7E]{1,128}$/).optional(),
+      ...submission,
     })
     .strict();
   const approveBody = z.object({ version: z.number().int().min(1) }).strict();

@@ -14,12 +14,12 @@ import {
   type OzenoDb,
   type Permission,
 } from "@ozeno/kernel/db";
-import { newId, recordId, text } from "./inputs.js";
+import { dateOf, idOf, newId, text } from "./inputs.js";
 import { needsSetup } from "./setup.js";
 
 /** Contacts, products, accounts and periods (specs/setup.spec.md §4). Records are made inactive, never deleted. */
 
-const name = text(200);
+const name = text(200).describe("The name people see.");
 
 const CHANGES_NOTHING = "Change at least one field";
 /** True when a field besides the record's own id is present. */
@@ -27,9 +27,13 @@ const changesSomething = (input: object): boolean => Object.values(input).filter
 
 /* ---- Contacts: sales and purchasing each have their own action because their permissions differ ---- */
 
-const email = z.email().max(254);
-const phone = text(40);
-const kind = z.enum(["person", "organization"]);
+const email = z.email().max(254).describe("Email address.");
+const phone = text(40).describe("Phone number.");
+const kind = z.enum(["person", "organization"]).describe("Whether the contact is a person or a company.");
+const isActive = z.boolean().describe("False takes it out of use without deleting it. True brings it back.");
+const barcode = text(64).describe("Barcode printed on the product.");
+/** Shown with the whole input, because the schema alone cannot say it. */
+const ONE_CHANGE = "Give the id and at least one field to change. Fields left out stay as they are.";
 
 /** What an agent may propose: a name, which the approver must see, and no other personal detail. */
 export const agentContactInput = z.object({ id: newId, kind, name }).strict();
@@ -57,9 +61,10 @@ function contactCommands(area: "crm" | "purchase", permission: Permission) {
     name: `${area}.contact.update`,
     permissions: [permission],
     input: z
-      .object({ contactId: recordId, name: name.optional(), email: email.nullable().optional(), phone: phone.nullable().optional(), isActive: z.boolean().optional() })
+      .object({ contactId: idOf("the contact"), name: name.optional(), email: email.nullable().optional(), phone: phone.nullable().optional(), isActive: isActive.optional() })
       .strict()
-      .refine(changesSomething, CHANGES_NOTHING),
+      .refine(changesSomething, CHANGES_NOTHING)
+      .describe(ONE_CHANGE),
     privateFields,
     async run(db, ctx, { contactId, ...changes }) {
       await updateParty(db, ctx, contactId, changes);
@@ -83,7 +88,7 @@ export const addProduct = defineCommand({
   name: "inventory.product.create",
   permissions: ["inventory:write"],
   input: z
-    .object({ id: newId, sku: text(64), name, uom: text(32), costingMethod: z.enum(["fifo", "avco"]), barcode: text(64).optional() })
+    .object({ id: newId, sku: text(64).describe("The product code, unique in the company."), name, uom: text(32).describe("The unit it is counted in, such as unit, kg or box."), costingMethod: z.enum(["fifo", "avco"]).describe("How its cost is worked out: fifo is first in, first out; avco is average cost."), barcode: barcode.optional() })
     .strict(),
   async run(db, ctx, { id, barcode, ...input }) {
     return visibleProduct(
@@ -97,20 +102,21 @@ export const changeProduct = defineCommand({
   name: "inventory.product.update",
   permissions: ["inventory:write"],
   input: z
-    .object({ productId: recordId, name: name.optional(), barcode: text(64).nullable().optional(), isActive: z.boolean().optional() })
+    .object({ productId: idOf("the product"), name: name.optional(), barcode: text(64).nullable().describe("Barcode printed on the product. Null removes it.").optional(), isActive: isActive.optional() })
     .strict()
-    .refine(changesSomething, CHANGES_NOTHING),
+    .refine(changesSomething, CHANGES_NOTHING)
+      .describe(ONE_CHANGE),
   run: async (db, ctx, { productId, ...changes }) => visibleProduct(ctx, await updateProduct(db, ctx, productId, changes)),
 });
 
 /* ---- Accounts ---- */
 
-const code = text(20);
+const code = text(20).describe("The account code, unique in the company, such as 5200.");
 
 export const addAccount = defineCommand({
   name: "accounting.account.create",
   permissions: ["accounting:write"],
-  input: z.object({ id: newId, code, name, type: z.enum(["asset", "liability", "equity", "revenue", "expense"]) }).strict(),
+  input: z.object({ id: newId, code, name, type: z.enum(["asset", "liability", "equity", "revenue", "expense"]).describe("What kind of account it is. It cannot be changed later.") }).strict(),
   async run(db, ctx, input) {
     // Setup only runs in an empty company, so one early account would block it for good.
     if (await needsSetup(db, ctx)) {
@@ -136,9 +142,10 @@ export const changeAccount = defineCommand({
   name: "accounting.account.update",
   permissions: ["accounting:write"],
   input: z
-    .object({ accountId: recordId, code: code.optional(), name: name.optional(), isActive: z.boolean().optional() })
+    .object({ accountId: idOf("the account"), code: code.optional(), name: name.optional(), isActive: isActive.optional() })
     .strict()
-    .refine(changesSomething, CHANGES_NOTHING),
+    .refine(changesSomething, CHANGES_NOTHING)
+      .describe(ONE_CHANGE),
   async run(db, ctx, { accountId, ...changes }) {
     if (changes.isActive === false) {
       await requireNotInSettings(db, ctx, accountId);
@@ -153,7 +160,7 @@ export const changeAccount = defineCommand({
 export const openYear = defineCommand({
   name: "accounting.period.open_year",
   permissions: ["accounting:close_period"],
-  input: z.object({ startDate: z.iso.date() }).strict(),
+  input: z.object({ startDate: dateOf("First day of the fiscal year") }).strict(),
   async run(db, ctx, input) {
     await openFiscalYear(db, ctx, input.startDate);
     return { ok: true };
@@ -163,7 +170,7 @@ export const openYear = defineCommand({
 export const closePeriod = defineCommand({
   name: "accounting.period.close",
   permissions: ["accounting:close_period"],
-  input: z.object({ periodId: recordId }).strict(),
+  input: z.object({ periodId: idOf("the fiscal period") }).strict(),
   async run(db, ctx, input) {
     await closeOldestPeriod(db, ctx, input.periodId);
     return { ok: true };
