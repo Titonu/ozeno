@@ -34,7 +34,6 @@ import {
   type FxPostingAccounts,
   type Invoice,
   type InvoiceAllocation,
-  type InvoiceLine,
   type Payment,
   type ReconciliationVariance,
   type DocumentDirection,
@@ -270,6 +269,7 @@ export interface DraftLineInput {
   readonly description: string;
   readonly quantity: string;
   readonly unitPrice: Money;
+  readonly discountBps?: number;
   readonly taxRateBps: number;
   readonly revenueOrExpenseAccountId: string;
 }
@@ -290,7 +290,7 @@ export async function createDraftInvoice(db: OzenoDb, ctx: Actor, input: DraftIn
   if (input.dueDate !== undefined && input.dueDate < input.issueDate) {
     throw new InvalidInvoiceError(`It cannot be due on ${input.dueDate}, before its date ${input.issueDate}`);
   }
-  const lines: InvoiceLine[] = input.lines.map((line) => {
+  const lines = input.lines.map((line) => {
     if (line.unitPrice.currency !== input.currency || line.unitPrice.scale !== input.scale) {
       throw new InvalidInvoiceError(`Line unitPrice must match invoice currency ${input.currency} (scale ${input.scale})`);
     }
@@ -298,6 +298,7 @@ export async function createDraftInvoice(db: OzenoDb, ctx: Actor, input: DraftIn
       description: line.description,
       quantity: canonicalQuantity(line.quantity),
       unitPrice: line.unitPrice,
+      discountBps: line.discountBps ?? 0,
       taxRateBps: line.taxRateBps,
       revenueOrExpenseAccountId: line.revenueOrExpenseAccountId,
     };
@@ -327,6 +328,7 @@ export async function createDraftInvoice(db: OzenoDb, ctx: Actor, input: DraftIn
       description: line.description,
       quantity: line.quantity,
       unitPrice: dec(line.unitPrice),
+      discountBps: line.discountBps,
       taxRateBps: line.taxRateBps,
       accountId: line.revenueOrExpenseAccountId,
     })),

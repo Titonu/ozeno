@@ -143,6 +143,8 @@ export interface InvoiceLine {
   readonly description: string;
   readonly quantity: string;
   readonly unitPrice: Money;
+  /** Integer basis points (0..10_000), taken off before tax. Left out means none. */
+  readonly discountBps?: number;
   /** Integer basis points (0..10_000). Example: 1100 = 11.00%. */
   readonly taxRateBps: number;
   readonly revenueOrExpenseAccountId: string;
@@ -307,13 +309,17 @@ export function computeInvoiceTotals(
         `taxRateBps must be an integer between 0 and 10000, got ${line.taxRateBps}`,
       );
     }
+    const discountBps = line.discountBps ?? 0;
+    if (!Number.isInteger(discountBps) || discountBps < 0 || discountBps > 10_000) {
+      throw new InvalidInvoiceError(`discountBps must be an integer between 0 and 10000, got ${discountBps}`);
+    }
     if (line.revenueOrExpenseAccountId.trim().length === 0) {
       throw new InvalidInvoiceError(
         "Line revenueOrExpenseAccountId must be non-empty",
       );
     }
 
-    const amounts = lineAmounts({ quantity: line.quantity, unitPriceMinor: line.unitPrice.minorUnits, taxRateBps: line.taxRateBps });
+    const amounts = lineAmounts({ quantity: line.quantity, unitPriceMinor: line.unitPrice.minorUnits, discountBps, taxRateBps: line.taxRateBps });
     const lineSubMoney = createMoney(amounts.net, currency, scale);
     const lineTaxMoney = createMoney(amounts.tax, currency, scale);
 

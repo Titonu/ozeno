@@ -195,6 +195,7 @@ function buildInvoice(row: InvoiceRow, lines: readonly LineRow[], settled: reado
     description: line.description,
     quantity: canonicalDecimal(line.quantity),
     unitPrice: createMoney(toMinorUnits(line.unitPrice, scale), currency, scale),
+    discountBps: line.discountBps,
     taxRateBps: line.taxRateBps,
     revenueOrExpenseAccountId: line.accountId,
   }));

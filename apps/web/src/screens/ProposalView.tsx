@@ -77,7 +77,8 @@ export function ProposalView({ proposal, data }: { readonly proposal: ProposalDe
       return null;
     }
     const name = recordName(first, names, true);
-    const fields = [...new Set(lines.flatMap((line) => line.fields.map(({ field }) => field)))].filter((field) => field === "line_no" || !(field in first.record));
+    const noDiscount = lines.every((line) => line.fields.every(({ field, after: value }) => field !== "discount_bps" || value === "0"));
+    const fields = [...new Set(lines.flatMap((line) => line.fields.map(({ field }) => field)))].filter((field) => (field === "line_no" || !(field in first.record)) && !(field === "discount_bps" && noDiscount));
     const hidden = lines.reduce((sum, line) => sum + line.hiddenFields, 0);
     return (
       <div key={name}>

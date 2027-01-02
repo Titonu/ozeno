@@ -36,14 +36,16 @@
 ### 2.2 Invoice / Bill Lifecycle & Exact Tax Math
 - `DocumentDirection`: `"customer_invoice" | "vendor_bill"`
 - `InvoiceStatus`: `"draft" | "posted" | "partially_paid" | "paid" | "voided"`
-- `InvoiceLine`: `{ readonly description: string; readonly quantity: string; readonly unitPrice: Money; readonly taxRateBps: number; readonly revenueOrExpenseAccountId: string }`
+- `InvoiceLine`: `{ readonly description: string; readonly quantity: string; readonly unitPrice: Money; readonly discountBps?: number; readonly taxRateBps: number; readonly revenueOrExpenseAccountId: string }`
+  - `discountBps` is an integer in basis points (`0..10_000`); left out means `0` ([invoice-discount](./invoice-discount.spec.md)).
   - `taxRateBps` is an integer in basis points (`0..10_000`, e.g., `1100` = `11.00%` VAT — zero floating-point tax rates!).
 - **Line Math (Deterministic `BigInt` / `decimal.js`, `ROUND_HALF_UP`):**
-  - `subtotal = roundHalfUp(quantity * unitPrice.minorUnits)`
+  - `gross = roundHalfUp(quantity * unitPrice.minorUnits)`
+  - `subtotal = gross - roundHalfUp(gross * discountBps / 10_000)`
   - `taxAmount = roundHalfUp(subtotal * taxRateBps / 10_000)`
   - `lineTotal = subtotal + taxAmount`
 - **Invariants:**
-  - **I-ACC-02 (Exact Line Totals & Zero Float Tax):** `computeInvoiceTotals(lines, currency, scale)` rejects non-integer or out-of-range `taxRateBps`, non-positive `quantity`, and mismatched currencies/scales (`InvalidInvoiceError`). Guarantees `grandTotal === subtotal + taxTotal`.
+  - **I-ACC-02 (Exact Line Totals & Zero Float Tax):** `computeInvoiceTotals(lines, currency, scale)` rejects non-integer or out-of-range `taxRateBps` or `discountBps`, non-positive `quantity`, and mismatched currencies/scales (`InvalidInvoiceError`). Guarantees `grandTotal === subtotal + taxTotal`.
   - **I-ACC-03 (Balanced Posting & State Machine):**
     - Posting a `"draft"` invoice creates a balanced `@ozeno/kernel` `JournalEntry`:
       - **`customer_invoice`:** Debit `AR` (`grandTotal`), Credit `Revenue` (`subtotal` per line), Credit `Tax Payable` (`taxTotal`, omitted if `0`).

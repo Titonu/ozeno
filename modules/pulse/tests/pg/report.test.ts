@@ -184,13 +184,13 @@ describe("I-PULSE-09: the SQL report equals the report over lists", () => {
 describe("what a report holds", () => {
   const sale: Doc = { direction: "customer_invoice", partyId: "p1", minor: 5000n, tax: 0, issued: -20, end: "open", via: "bank", later: 1 };
 
-  it("rounds every record in the decimals of its own currency", async () => {
+  it("I-DISC-06: rounds every record in the decimals of its own currency", async () => {
     const ctx = await freshCompany(test);
     await tx(test, ctx, async (db) => {
       await addGoods(db, ctx);
       for (const [code, scale] of [["JPY", 0], ["USD", 2], ["KWD", 3]] as const) {
         const line = { description: "Work", quantity: "0.333333", unitPrice: createMoney(1001n, code, scale), taxRateBps: 1100 };
-        await createDraftInvoice(db, ctx, { id: `draft-${code}`, direction: "customer_invoice", partyId: "p1", currency: code as CurrencyCode, scale, issueDate: dayOf(-5), lines: [{ ...line, revenueOrExpenseAccountId: "sales" }] });
+        await createDraftInvoice(db, ctx, { id: `draft-${code}`, direction: "customer_invoice", partyId: "p1", currency: code as CurrencyCode, scale, issueDate: dayOf(-5), lines: [{ ...line, discountBps: 3333, revenueOrExpenseAccountId: "sales" }] });
         await createPurchaseOrder(db, ctx, { id: `po-${code}`, vendorPartyId: "p1", currency: code as CurrencyCode, scale, orderDate: dayOf(-5), lines: [{ lineId: `${code}-L1`, productId: "widget", description: "Goods", orderedQty: line.quantity, unitPrice: line.unitPrice, taxRateBps: 1100, accountId: "rent" }] });
         await createOpportunity(db, ctx, { id: `deal-${code}`, partyId: "p1", ownerId: "someone", title: "Deal", stageId: "lead", expectedRevenue: createMoney(1001n, code, scale), probabilityBps: 3333, probabilitySource: "manual" });
       }

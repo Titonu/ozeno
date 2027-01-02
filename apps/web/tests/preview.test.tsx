@@ -181,3 +181,18 @@ describe("a stock level in a preview (I-REORD-11)", () => {
     expect(fieldValue("reorder_rules", "location_id", "l-1", named, 2)).toBe("Main");
   });
 });
+
+it("shows the discount of new document lines only when one of them has it", () => {
+  const line = (no: string, discount: string): PreviewChangeDto => ({
+    module: "accounting",
+    table: "invoice_lines",
+    operation: "insert",
+    record: { invoice_id: "new #1", line_no: no },
+    fields: [{ field: "quantity", before: null, after: "2.000000" }, { field: "discount_bps", before: null, after: discount }],
+    hiddenFields: 0,
+  });
+  expect(html(proposal("pending", { changes: [line("1", "0"), line("2", "0")] }))).not.toContain("Discount");
+  const shown = html(proposal("pending", { changes: [line("1", "0"), line("2", "1000")] }));
+  expect(shown).toContain("Discount");
+  expect(shown).toContain("10.00%");
+});
